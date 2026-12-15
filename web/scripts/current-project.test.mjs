@@ -19,7 +19,7 @@ beforeEach(() => {
   globalThis.localStorage = fake;
 });
 
-const { currentProject, setCurrentProject, forgetCurrentProject, onCurrentProject, entryPath } = await import("../src/platform/current-project.ts");
+const { currentProject, setCurrentProject, forgetCurrentProject, onCurrentProject, entryPath, homeProject } = await import("../src/platform/current-project.ts");
 
 test("a project's page makes it current, under the key the rail used", () => {
   assert.equal(currentProject(), null);
@@ -76,6 +76,21 @@ test("each entry point opens the current project's page, or the global one witho
   for (const [entry, path] of [["projects", "/"], ["docs", "/docs"], ["boards", "/boards"], ["chat", "/chat"], ["runs", "/"]]) {
     assert.equal(entryPath(entry, undefined), path, entry);
   }
+});
+
+test("a door with no project named opens a kept one, else your only one, else none (#2077, #2162)", () => {
+  const one = [{ id: P }];
+  const two = [{ id: P }, { id: Q }];
+  // A new account: its one project.
+  assert.equal(homeProject(one), P);
+  assert.equal(homeProject(one, null, null), P);
+  // Several, none kept: the list.
+  assert.equal(homeProject(two, null), null);
+  assert.equal(homeProject([]), null);
+  // The first kept that's still yours wins.
+  assert.equal(homeProject(two, Q, P), Q);
+  assert.equal(homeProject(two, "prj_gone", P), P);
+  assert.equal(homeProject(one, "prj_gone"), P);
 });
 
 // Chat's own choices (Arugula #882).

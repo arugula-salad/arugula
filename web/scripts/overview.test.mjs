@@ -331,8 +331,29 @@ test("the chief of staff starts on your reached, new-enough machines, here by de
   assert.equal(staffSpots(hosts, { ...o, here: null }).pick, "geek");
   // Here can't: your first that can.
   assert.equal(staffSpots(hosts, { ...o, here: "old" }).pick, "geek");
-  // Only a Cloud workspace can: offered, not picked.
-  const cloudOnly = staffSpots([host("ws", { hosted: true }), host("away", { state: "offline" })], o);
-  assert.deepEqual(cloudOnly.can.map((s) => s.name), ["ws"]);
-  assert.equal(cloudOnly.pick, null);
+  assert.deepEqual(r.asleep, []);
+});
+
+test("a lone Cloud workspace is the chief of staff's pick, and a paused one is asleep, to wake (Arugula #2198)", () => {
+  const host = (name, more = {}) => ({ name, id: `m_${name}`, state: "connected", ...more });
+  const features = () => ({ chief_of_staff: true });
+  const hostedIn = (id) => ({ m_ws: "prj_1", m_ws2: "prj_1", "m_other-ws": "prj_2" })[id];
+  const o = { project: "prj_1", here: null, features, hostedIn };
+  // A browser-only person's only machine: picked, so Start can go.
+  const only = staffSpots([host("ws", { hosted: true })], o);
+  assert.deepEqual(only.can.map((s) => [s.name, s.cloud]), [["ws", true]]);
+  assert.equal(only.pick, "ws");
+  assert.deepEqual([only.cannot, only.asleep], [[], []]);
+  // Beside a laptop that's down, still the only one that can: picked.
+  const away = staffSpots([host("ws", { hosted: true }), host("away", { state: "offline" })], o);
+  assert.equal(away.pick, "ws");
+  assert.deepEqual(away.cannot, [{ name: "away", why: "offline" }]);
+  // Beside a laptop that can, the laptop; two Cloud workspaces, neither.
+  assert.equal(staffSpots([host("ws", { hosted: true }), host("lap")], o).pick, "lap");
+  assert.equal(staffSpots([host("ws", { hosted: true }), host("ws2", { hosted: true })], o).pick, null);
+  // Paused: not a spot, not "cannot", but asleep; another project's never.
+  const paused = staffSpots([host("ws", { hosted: true, state: "asleep" }), host("other-ws", { hosted: true, state: "asleep" })], o);
+  assert.deepEqual([paused.can, paused.pick, paused.cannot, paused.asleep], [[], null, [], [{ name: "ws", id: "m_ws" }]]);
+  // One that's offline (its box failed, not paused) isn't offered a wake.
+  assert.deepEqual(staffSpots([host("ws", { hosted: true, state: "offline" })], o).asleep, []);
 });

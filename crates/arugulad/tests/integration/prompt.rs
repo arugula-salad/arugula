@@ -35,10 +35,7 @@ fn prompt(d: &Daemon, pane: u64, body: Value) -> Value {
 }
 
 fn cli() -> PathBuf {
-    let bin = Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 /// Claude Code (recorded) in pane 1, past its trust dialog, at its prompt.

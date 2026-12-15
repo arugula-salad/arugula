@@ -270,6 +270,9 @@ pub struct Ask {
     /// A check: a shell command run at each slot, which wakes the session
     /// only when its result changes.
     pub check: Option<String>,
+    /// The board it's for (`brd_…`), when its session made it as that
+    /// board's lead: a new lead takes over only those (Arugula #2073).
+    pub board: Option<String>,
 }
 
 /// What a check's command did: its exit code (none: it didn't finish, or
@@ -318,6 +321,9 @@ struct Schedule {
     last: Option<Ran>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     due_ms: Option<i64>,
+    /// The board it's for: only a lead handover of that board moves it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    board: Option<String>,
 }
 
 /// A schedule's fire.
@@ -439,6 +445,9 @@ impl Schedule {
                 when(f.slot_ms, &tz)
             ));
         }
+        if let Some(b) = &self.board {
+            then.push_str(&format!("; for board {b}"));
+        }
         WatchRow {
             id: self.id.clone(),
             session: self.session.clone(),
@@ -535,6 +544,7 @@ impl Store {
             check: ask.check,
             last: None,
             due_ms: None,
+            board: ask.board,
         };
         let next = s.next().ok_or("that schedule never fires: no such day comes")?;
         let id = s.id.clone();
@@ -692,14 +702,19 @@ impl Store {
         }
     }
 
-    /// A board's lead handed over (Arugula #1829): the live schedules of the
-    /// session named `from` are the session named `to`'s now, in
-    /// conversation `conversation` when it has one yet. How many moved.
-    pub fn hand_over(&self, from: &str, to: &str, conversation: Option<&str>) -> usize {
+    /// Board `board`'s lead handed over (Arugula #1829): the live schedules
+    /// the session named `from` made for that board are the session named
+    /// `to`'s now, in conversation `conversation` when it has one yet. Its
+    /// others stay its own (Arugula #2073): a chief of staff that hands a
+    /// board it made to a new lead keeps its stand-ups. How many moved.
+    pub fn hand_over(&self, board: &str, from: &str, to: &str, conversation: Option<&str>) -> usize {
         let key = agent_mentions::slug(from);
         let moved = self.with(|all| {
             let mut moved = 0;
-            for s in all.iter_mut().filter(|s| !s.done() && agent_mentions::slug(&s.session_name) == key) {
+            let ours = |s: &Schedule| {
+                !s.done() && s.board.as_deref() == Some(board) && agent_mentions::slug(&s.session_name) == key
+            };
+            for s in all.iter_mut().filter(|s| ours(s)) {
                 s.session_name = to.to_owned();
                 s.session = conversation.unwrap_or_default().to_owned();
                 moved += 1;
@@ -892,6 +907,7 @@ mod tests {
             tz: "America/New_York".into(),
             prompt: "Sweep the feedback.".into(),
             check: None,
+            board: None,
         }
     }
 
@@ -922,19 +938,48 @@ mod tests {
     }
 
     /// Arugula #1829: a board's new lead takes its old lead's live
-    /// schedules, by name, and no one else's.
+    /// schedules for that board, by name, and no one else's.
     #[test]
     fn a_hand_over_moves_one_sessions_schedules_to_another() {
         let s = store();
-        let (mine, _) = s.make(ask("47 8 * * *"), ms("2026-12-02T14:00:00Z")).unwrap();
+        let board = |b: &str, a: Ask| Ask { board: Some(b.into()), ..a };
+        let (mine, _) = s.make(board("brd_feedback", ask("47 8 * * *")), ms("2026-12-02T14:00:00Z")).unwrap();
         let other = Ask { session_name: "Docs".into(), ..ask("0 9 * * *") };
-        s.make(other, ms("2026-12-02T14:00:00Z")).unwrap();
-        assert_eq!(s.hand_over("feedback-intake", "Lead · Feedback", Some("c-9")), 1);
+        s.make(board("brd_feedback", other), ms("2026-12-02T14:00:00Z")).unwrap();
+        assert_eq!(s.hand_over("brd_feedback", "feedback-intake", "Lead · Feedback", Some("c-9")), 1);
         let theirs = s.list(Some(("", Some("Lead · Feedback"))));
         assert_eq!(theirs.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [mine.as_str()]);
         assert!(s.list(Some(("", Some("Feedback intake")))).is_empty());
         assert_eq!(s.list(Some(("", Some("Docs")))).len(), 1);
-        assert_eq!(s.hand_over("Feedback intake", "Anyone", None), 0);
+        assert_eq!(s.hand_over("brd_feedback", "Feedback intake", "Anyone", None), 0);
+    }
+
+    /// Arugula #2073: a chief of staff makes a board, which makes it the
+    /// lead, then hands it to a new lead. Its digests, stand-ups and disk
+    /// check were never the board's: they stay its own. Only the one it made
+    /// for the board moves.
+    #[test]
+    fn a_hand_over_leaves_a_sessions_other_schedules() {
+        let s = store();
+        let cos = |cron: &str, board: Option<&str>| Ask {
+            session_name: "Chief of staff".into(),
+            board: board.map(Into::into),
+            ..ask(cron)
+        };
+        let now = ms("2026-12-09T14:00:00Z");
+        let digest = s.make(cos("0 10-22/3 * * *", None), now).unwrap().0;
+        let daily = s.make(cos("0 9 * * mon-fri", None), now).unwrap().0;
+        let weekly = s.make(cos("0 9 * * mon", None), now).unwrap().0;
+        let elsewhere = s.make(cos("0 8 * * *", Some("brd_other")), now).unwrap().0;
+        let sweep = s.make(cos("30 9 * * *", Some("brd_new")), now).unwrap().0;
+        assert_eq!(s.hand_over("brd_new", "Chief of staff", "Lead · New", Some("c-7")), 1);
+        let kept: Vec<String> = s.list(Some(("", Some("Chief of staff")))).into_iter().map(|r| r.id).collect();
+        assert_eq!(kept.len(), 4, "{kept:?}");
+        for id in [&digest, &daily, &weekly, &elsewhere] {
+            assert!(kept.contains(id), "{id} moved: {kept:?}");
+        }
+        let lead: Vec<String> = s.list(Some(("c-7", Some("Lead · New")))).into_iter().map(|r| r.id).collect();
+        assert_eq!(lead, [sweep]);
     }
 
     #[test]

@@ -1,5 +1,5 @@
-// Settings (Arugula #1104, Lift 7 #1487): one page, three scopes in its
-// tabs (You, Project, Team; a machine's settings are Machines', with no tab),
+// Settings (Arugula #1104, Lift 7 #1487): one page, four scopes in its
+// tabs (You, Machine, Project, Team; Machine since Arugula #2186),
 // each one list of its sections, a row each with what's set, opening in
 // place. The section is the address: a link opens its row, a click on a
 // closed row goes to its address and opens it, and on the open one goes back
@@ -73,7 +73,7 @@ test.describe("on a computer", () => {
     await open(page, "/settings", () => page.route(/\/api\/push\/prefs$/, (r) => json(r, { chat: true, machines: true, projects: false })));
     await expect(page.locator("h1")).toHaveText("Settings");
     await expect(tab(page, "you")).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("[data-settings-scopes] [data-tab]")).toHaveText(["You", "Project", "Team"]);
+    await expect(page.locator("[data-settings-scopes] [data-tab]")).toHaveText(["You", "Machine", "Project", "Team"]);
     // What's set, read from what each section's parts load, in their order.
     await expect(row(page, "notifications")).toHaveAttribute("data-settings-summary", "Pushed: Chat, Machines · Mentions only · not paused · Weeknights 10 PM – 8 AM · New York");
     await expect(row(page, "connected")).toHaveAttribute("data-settings-summary", "None · 1 token");
@@ -112,11 +112,11 @@ test.describe("on a computer", () => {
     await page.goto("/settings#quiet-hours");
     await expect(page).toHaveURL(/\/settings\/you\/notifications$/);
     await expect(section(page, "notifications").locator('[data-settings-part="quiet-hours"]')).toBeVisible();
-    // The old Agents on your machines' address opens a machine's settings (Arugula #1107): no tab of their own.
+    // The old Agents on your machines' address opens a machine's settings (Arugula #1107), Settings' Machine (Arugula #2186).
     await page.goto("/settings#agents");
     await expect(page).toHaveURL(/\/settings\/machine/);
-    await expect(page.locator("h1")).toHaveText("Machine settings");
-    await expect(page.locator("[data-settings-scopes]")).toHaveCount(0);
+    await expect(page.locator("h1")).toHaveText("Settings");
+    await expect(tab(page, "machine")).toHaveAttribute("aria-selected", "true");
   });
 
   test("You: control's device and preference rows join it in one flat list, only what control's origin keeps is a ↗ row, and there's no second index or Help", async ({ page }) => {
@@ -324,7 +324,7 @@ test.describe("on a computer", () => {
     await expect(row(page, "status-page")).toHaveCount(0);
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // Each scope of Settings, then the rest (Lift 7).
-    await expect(await menu()).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign out of this page"]);
+    await expect(await menu()).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
     await page.keyboard.press("Escape");
 
     // Hosted Arugula: control says it's the hub on every answer on the app's host.
@@ -341,7 +341,7 @@ test.describe("on a computer", () => {
     await expect(page.locator("[data-status-page]")).toHaveCount(0);
     // The menu: Status after Settings' scopes, opening a tab that can't reach back into this one.
     const items = await menu();
-    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign out of this page"]);
+    await expect(items).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", /^Status/, "Send feedback…", "Sign in as someone else", "Sign out"]);
     const tab = context.waitForEvent("page");
     await page.getByRole("menuitem").and(page.locator("[data-status-page]")).click();
     const status = await tab;
@@ -432,6 +432,28 @@ test.describe("on a computer", () => {
 test.describe("a project's settings", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
+  /** The project's Access view, with Jo's chief of staff's two grants. */
+  const access = {
+    project: { id: SITE, name: "Site", owner: { kind: "team", id: "tm_1", name: "Acme" } },
+    role: "owner",
+    roles: { says: "", members: [] },
+    cloud_drive: { says: "", members: [] },
+    powers: {
+      says: "",
+      grants: ["threads.read", "issues.write"].map((power, i) => ({
+        id: `grt_${i}`,
+        subject: { kind: "character", id: "chr_jo", name: "Chief of staff" },
+        owner: { account: "acct_b", name: "Jo" },
+        owner_role: "editor",
+        power,
+        created_at: 1 + i,
+        limited: null,
+      })),
+    },
+    allow: { says: "", delegation: null, run_grant: null },
+    workspaces: { says: "", full_use: "", list: [] },
+  };
+
   /** A project with an environment, a secret, an agent token and a model. */
   const project = (page: Page) =>
     Promise.all([
@@ -441,6 +463,8 @@ test.describe("a project's settings", () => {
       page.route(/\/api\/projects\/[^/]+\/agent-tokens$/, (r) =>
         json(r, { tokens: [{ id: "tok_2", name: "deploy-bot", created_at: 1, last_used_at: null, revoked_at: null, live: true, grants: [], owner: { account: "acct_b", name: "Jo" } }] }),
       ),
+      // Its Access view: Jo's chief of staff holds two powers here, with ids for an owner (Arugula #1929).
+      page.route(/\/api\/projects\/[^/]+\/grants$/, (r) => json(r, access)),
       page.route(/\/api\/projects\/[^/]+\/sessions\/settings$/, (r) => json(r, { model: null, models: ["opus", "sonnet"] })),
       page.route(/\/api\/projects\/[^/]+\/runs\/grant$/, (r) => json(r, { role: "owner", grant: null, past: [], stale: false, renew: false, workspaces: 0, offer: false })),
       page.route(/\/api\/projects\/[^/]+\/run-specs$/, (r) => json(r, { project: SITE, specs: [{ id: "rsp_0001", project: SITE, name: "nightly", workspace: "ws_1", kind: "command", argv: ["npm", "test"], schedules: [], rules: [] }] })),
@@ -454,7 +478,7 @@ test.describe("a project's settings", () => {
     // Apps from products shows once a product keeps one here.
     await expect.poll(() => rowIds(page)).toEqual(["general", "access", "repos", "issues", "agents", "runs", "secrets"]);
     await expect(row(page, "repos")).toHaveAttribute("data-settings-summary", "acme/site");
-    await expect(row(page, "agents")).toHaveAttribute("data-settings-summary", /^The strongest \(Opus\) · .* · 1 token$/);
+    await expect(row(page, "agents")).toHaveAttribute("data-settings-summary", /^The strongest \(Opus\) · .* · 1 token · 1 character$/);
     // Runs is a row of its own (Lift 6a, #1483): its specs, with what the Runs list had, and its standing grant.
     await expect(row(page, "runs")).toHaveAttribute("data-settings-summary", /^1 spec · .*No standing grant/);
     expect(await section(page, "runs").locator("[data-settings-part]").evaluateAll((els) => els.map((e) => e.id))).toEqual(["run-specs", "run-grant"]);
@@ -468,6 +492,7 @@ test.describe("a project's settings", () => {
       "ci-alerts",
       "spend",
       "agent-tokens",
+      "project-characters",
     ]);
     await line(page, "secrets").click();
     await expect(page).toHaveURL(new RegExp(`/settings/project/${SITE}[^/]*/secrets$`));
@@ -476,6 +501,32 @@ test.describe("a project's settings", () => {
     await expect(row(page, "secrets").locator("[data-row-title]")).toHaveText("Secrets and environments");
     await expect(secrets.locator("[data-settings-part] > h3")).toHaveText([/^Environments/, /^Project secrets/]);
     await expect(secrets.locator("[data-project-secret]")).toHaveText(/API_KEY/);
+  });
+
+  test("a project owner revokes a character's reach here in one click, as an agent token's (Arugula #1929)", async ({ page }) => {
+    const revoked: string[] = [];
+    await open(page, `/settings/project/${SITE}/agents`, async () => {
+      await project(page);
+      // Once revoked, the Access view has no row of it.
+      await page.route(/\/api\/projects\/[^/]+\/grants$/, (r) => json(r, revoked.length ? { ...access, powers: { says: "", grants: [] } } : access));
+      await page.route(/\/api\/projects\/[^/]+\/characters\/[^/]+\/revoke$/, (r) => {
+        revoked.push(new URL(r.request().url()).pathname);
+        return json(r, { project: SITE, character: "chr_jo", revoked: 2 });
+      });
+    });
+    const part = section(page, "agents").locator('[data-settings-part="project-characters"]');
+    const card = part.locator('[data-project-character="chr_jo"]');
+    await expect(card).toContainText("Chief of staff");
+    await expect(card).toContainText("Jo's chief of staff");
+    await expect(card).toContainText("Read threads, write issues");
+    await card.locator('[data-project-character-revoke="chr_jo"]').click();
+    const confirm = page.locator("[data-confirm-dialog]");
+    await expect(confirm).toContainText("Revoke Jo's chief of staff here?");
+    await expect(confirm).toContainText("Jo's machines' later grants here don't give it back");
+    await confirm.getByRole("button", { name: "Revoke" }).click();
+    await expect.poll(() => revoked).toEqual([`/api/projects/${SITE}/characters/chr_jo/revoke`]);
+    await expect(part.locator("[data-project-character]")).toHaveCount(0);
+    await expect(part).toContainText("None yet.");
   });
 
   test("an old section's address lands on the row it's part of now", async ({ page }) => {

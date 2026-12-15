@@ -23,8 +23,10 @@ import { control } from "../controls";
 import { useBinding } from "../keys";
 import { isAgentRoom } from "./agent-rooms";
 import { escapeTaken } from "../ui/menu";
+import { CallLive } from "./call-bar";
 import { dialogUp } from "../ui/modal";
 import { composerLine } from "./tags";
+import { useThreadWidth } from "./thread-width";
 
 /** The head's width under which Follow goes into ⋯ (Close stays). Measured:
  * the title (52px), Follow (75), Close (25), the gaps and padding fit in
@@ -48,7 +50,8 @@ function keysHere(el: HTMLElement | null): boolean {
  * where you are and whose one Back (and Esc) closes it, with Follow in its
  * ⋯ (`followThread`): no head of its own. `inPlace`: in the room's own
  * column (#agents and a board's channel, Arugula #1522): "‹ #room" and Esc
- * go back to it. */
+ * go back to it. `resizable`: beside a room in Chat, with a handle on its
+ * edge (./thread-width, Arugula #2172). */
 export function ThreadPanel({
   store,
   room,
@@ -58,6 +61,7 @@ export function ThreadPanel({
   close,
   inPanel,
   inPlace,
+  resizable,
 }: {
   store: ChatStore;
   room: ChatRoom;
@@ -67,6 +71,7 @@ export function ThreadPanel({
   close: () => void;
   inPanel?: boolean;
   inPlace?: boolean;
+  resizable?: boolean;
 }) {
   useSubscribe((fn) => store.subscribe(fn));
   const api = usePlatformApi();
@@ -75,6 +80,7 @@ export function ThreadPanel({
   // when it's the focused one (Arugula #1643). The panel's thread is the
   // panel's Back.
   const self = useRef<HTMLElement>(null);
+  const sized = useThreadWidth(self, store.me, !!resizable && !inPlace && !inPanel && !phone);
   // Back to the room with the keys on its list, in the same pane or column,
   // not on the page's body, so a shortcut works next (Arugula #1643).
   const back = () => {
@@ -179,6 +185,7 @@ export function ThreadPanel({
       data-thread-in-place={inPlace ? "" : undefined}
       aria-label="Thread"
       data-thread-panel={parent}
+      style={sized.style}
       onKeyDown={(e) => {
         // A menu in the thread that shut on this Escape took it (Arugula #1643).
         if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || escapeTaken(e)) return;
@@ -236,6 +243,9 @@ export function ThreadPanel({
           ) : undefined
         }
       />}
+      {/* In the room's place (a phone, #agents, a board's channel), its call
+          too (Arugula #2216); beside the room, the room's head has it. */}
+      {!inPanel && (phone || inPlace) && <CallLive room={room.id} now={room.call} />}
       <ThreadAgents agents={agents} newest={newest} phone={phone} />
       <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}>
         {t === undefined && !error && <BlockLoading inline what="the thread" />}
@@ -293,8 +303,9 @@ export function ThreadPanel({
         )}
       </div>
       {room.writable && first ? (
-        <RoomCompose room={room} phone={phone} setQuote={() => {}} setError={setError} name="Reply" thread={{ parent }} threadAgents={agents} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} target={inPanel ? `thread · ${label}` : isAgentRoom(room) && (inPlace || phone) ? composerLine("agents", true) : ""} />
+        <RoomCompose key={`${room.id}:${parent}`} room={room} phone={phone} setQuote={() => {}} setError={setError} name="Reply" thread={{ parent }} threadAgents={agents} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} target={inPanel ? `thread · ${label}` : isAgentRoom(room) && (inPlace || phone) ? composerLine("agents", true) : ""} />
       ) : null}
+      {sized.handle}
     </aside>
     </ComposeAt.Provider>
   );

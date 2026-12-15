@@ -25,9 +25,10 @@
 use std::time::Duration;
 
 use arugula_control_wire::chat::{
-    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, ChatPin, ChatReached, ChatReaction, ChatStaffReach, ChatSystem, LeadRoom,
-    MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions, agent_messages, agent_pin,
-    agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line, reactions_line, system_text,
+    AGENT_REPLIES, AGENT_ROOMS, AGENT_SEARCH, CALL_ITEM_VIA, ChatPin, ChatReached, ChatReaction, ChatStaffReach,
+    ChatSystem, LeadRoom, MAX_FILE_BYTES, MAX_FILES, SYSTEM_VIA, agent_files, agent_held, agent_machine_sessions,
+    agent_messages, agent_pin, agent_reactions, agent_room_lead, agent_staff_room, agent_thread_agents, pins_line,
+    reactions_line, system_text, talker_of,
 };
 use reqwest::Method;
 use rmcp::handler::server::common::schema_for_type;
@@ -37,7 +38,7 @@ use serde_json::{Value, json};
 
 use crate::mcp::{
     results::{ThreadScope, ThreadsReach},
-    tools::{Call, Kind, NoArgs, Out, done},
+    tools::{Call, Kind, Out, done},
 };
 use crate::{control::CloudRefused, mux::Api, server::App};
 
@@ -168,13 +169,54 @@ pub struct SearchThreadsArgs {
     pub team: Option<String>,
 }
 
+#[derive(Deserialize, JsonSchema, Default)]
+pub struct ListThreadsArgs {
+    /// Only rooms of this kind: channel, dm, staff (your person's staff
+    /// rooms, with who leads each), board (a board's channel), agents (a
+    /// project's #agents) or object (the threads on issues, PRs, Plane
+    /// items and Cloud workspaces).
+    #[serde(default)]
+    pub room_kind: Option<String>,
+    /// Also list the threads on issues, PRs, Plane items and Cloud
+    /// workspaces, left out by default: there can be thousands. Read or
+    /// post on one by its object's id (iss_…, fi_…, hw_…) without listing it.
+    #[serde(default)]
+    pub objects: bool,
+    /// Only rooms in this project (prj_…): its staff rooms, boards' channels,
+    /// #agents and object threads.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// Words in a room's name, topic or the person a DM is with.
+    #[serde(default)]
+    pub query: Option<String>,
+    /// At most this many (default 50, at most 200). A page is cut shorter
+    /// to stay small enough to read.
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// The next page: a previous answer's `next`.
+    #[serde(default)]
+    pub after: Option<usize>,
+}
+
 /// `list`'s kind.
 pub(crate) const LIST: Kind = Kind {
     name: "threads",
-    description: "The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.",
-    schema: schema_for_type::<NoArgs>,
+    description: "Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after",
+    schema: schema_for_type::<ListThreadsArgs>,
     flag: None,
 };
+
+/// The room kinds `list` kind `threads` takes as `room_kind`.
+const ROOM_KINDS: [&str; 6] = ["channel", "dm", "staff", "board", "agents", "object"];
+
+/// The most rooms a page of `list` kind `threads` holds, and its default.
+const LIST_MAX: usize = 200;
+const LIST_DEFAULT: usize = 50;
+
+/// About how many characters a page of `list` kind `threads` may take, its
+/// summary and its rooms together, so an agent can read it whole (Arugula
+/// #2166: an account's every object room came to ~920K).
+const LIST_BUDGET: usize = 40_000;
 
 pub(crate) const READ_TOOL: &str = "read_thread";
 pub(crate) const POST_TOOL: &str = "post_thread";
@@ -225,9 +267,9 @@ fn lead_line(r: &Value) -> Option<String> {
 /// Who wrote it: a person, or "<owner>'s agent on <machine>"; and
 /// "via <product>" when a product posted it for them (M237: a hud box's
 /// review). A line the platform wrote (a grant reached the room, #122) is
-/// "Arugula".
+/// "Arugula", and so is a call's item (Arugula #2219).
 fn by(m: &Value) -> String {
-    if m["via"] == SYSTEM_VIA && m["author"].as_str().is_none_or(str::is_empty) {
+    if (m["via"] == SYSTEM_VIA || m["via"] == CALL_ITEM_VIA) && m["author"].as_str().is_none_or(str::is_empty) {
         return "Arugula".to_owned();
     }
     let name = m["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("someone");
@@ -255,6 +297,19 @@ fn message(m: &Value, mention: &str, room: &str) -> Value {
     let sent = mention_states(&m["mention_status"]);
     if !sent.is_empty() {
         out["mentions"] = json!(sent);
+    }
+    // A call's item (Arugula #2219): when it started and ended, who was on
+    // it and its summary's place; what the call posted is in its thread.
+    if m["call"].is_object() {
+        out["call"] = m["call"].clone();
+    }
+    // A call's talker's post (Arugula #2006): whether it's the reading
+    // session's own character's talker, by the character control stamped
+    // from the talker's credential; a legacy chief of staff's, by the one
+    // its call brought it on as (Arugula #2236).
+    if let Some(chr) = m["via"].as_str().and_then(talker_of) {
+        let yours = arugulad_base::acting::talker().is_some_and(|c| c == chr);
+        out["talker"] = json!(if yours { "yours" } else { "another character's" });
     }
     out
 }
@@ -601,6 +656,12 @@ async fn lead_room(c: &Call<'_>, room: &str, release: bool) -> Out {
 pub(crate) async fn lead_staff(app: &App, project: &str, session: &str, conversation: Option<&str>) -> Out {
     let room = app.control.cloud(Method::POST, &agent_staff_room(project), None).await.map_err(said)?;
     let id = room["id"].as_str().ok_or("Arugula cloud named no staff room")?;
+    lead_home(app, id, session, conversation).await
+}
+
+/// `start_agent` `character` (Arugula #1907): `session` leads `room`, its
+/// character's room in the project, as [`lead_staff`] the staff room.
+pub(crate) async fn lead_home(app: &App, id: &str, session: &str, conversation: Option<&str>) -> Out {
     let lead =
         LeadRoom { session: Some(session.to_owned()), conversation: conversation.map(str::to_owned), release: false };
     let body = serde_json::to_value(lead).map_err(|e| e.to_string())?;
@@ -615,6 +676,17 @@ pub(crate) async fn staff_room(app: &App, project: &str) -> Out {
     done(room_name(&v), v)
 }
 
+/// `start_agent` `character` (Arugula #1907): the owner's character of
+/// `template` for `project`, made the first time, with its room there and
+/// the room's lead ([`AGENT_CHARACTERS`]).
+pub(crate) async fn character(app: &App, template: &str, project: &str) -> Out {
+    use arugula_control_wire::sessions::{AGENT_CHARACTERS, AgentCharacterOpen};
+    let open = AgentCharacterOpen { template: template.to_owned(), project: project.to_owned() };
+    let body = serde_json::to_value(open).map_err(|e| e.to_string())?;
+    let v = app.control.cloud(Method::POST, AGENT_CHARACTERS, Some(&body)).await.map_err(said)?;
+    done(format!("{} is {}", v["session"].as_str().unwrap_or_default(), v["id"].as_str().unwrap_or_default()), v)
+}
+
 /// `start_agent` `recipe` chief-of-staff (Arugula #1340): the staff room's
 /// lead `session` is told it's moved. A machine's hears `notice`, posted in
 /// `room` by `by` while it still leads, so control tells it; a hosted one
@@ -627,14 +699,25 @@ pub(crate) async fn stand_down(app: &App, room: &str, session: &str, notice: &st
         let v = app.control.cloud(Method::POST, &agent_session_stop(session), Some(&body)).await.map_err(said)?;
         return done(format!("Stopped session {session}"), v);
     }
-    post_as(app, room, by, notice).await
+    post_as(app, room, by, notice, false).await
 }
 
-/// `text` in `room` as this machine's agent `session`.
-pub(crate) async fn post_as(app: &App, room: &str, session: &str, text: &str) -> Out {
-    let body = json!({ "text": text, "session": session });
+/// `text` in `room` as this machine's agent `session`; a log `line`
+/// ([`ChatPost::line`](arugula_control_wire::chat::ChatPost::line),
+/// Arugula #2091) is drawn as a system line and never unread.
+pub(crate) async fn post_as(app: &App, room: &str, session: &str, text: &str, line: bool) -> Out {
+    let body = post_as_body(session, text, line);
     let v = app.control.cloud(Method::POST, &agent_messages(room), Some(&body)).await.map_err(said)?;
     done(format!("Posted as seq {} in {room}", v["seq"]), v)
+}
+
+/// [`post_as`]'s body; a plain post leaves `line` out.
+fn post_as_body(session: &str, text: &str, line: bool) -> Value {
+    let mut body = json!({ "text": text, "session": session });
+    if line {
+        body["line"] = json!(true);
+    }
+    body
 }
 
 /// How this machine's agents are named in a message's mentions.
@@ -644,35 +727,136 @@ fn mention(c: &Call<'_>) -> String {
 }
 
 /// `list` kind `threads`.
-pub(crate) async fn list_threads(c: &Call<'_>) -> Out {
+pub(crate) async fn list_threads(c: &Call<'_>, a: ListThreadsArgs) -> Out {
     owners_agent(c, "list kind threads").await?;
+    if let Some(k) = a.room_kind.as_deref()
+        && !ROOM_KINDS.contains(&k)
+    {
+        return Err(format!("room_kind: one of {}, not {k:?}", ROOM_KINDS.join(", ")));
+    }
     let v = threads_call(c, Method::GET, AGENT_ROOMS, None).await?;
     let rooms = v["rooms"].as_array().cloned().unwrap_or_default();
     let reached = v["reach"].as_array().is_some_and(|r| !r.is_empty());
-    let summary = match rooms.len() {
+    let total = rooms.len();
+    let page = rooms_page(rooms, &a);
+    let summary = match (total, page.rooms.len()) {
         // A grant reaches a project with no rooms yet: an issue's thread
         // is made on its first message.
-        0 if reached => "No rooms yet where this machine's grants reach (an issue's thread starts with its first comment).".to_owned(),
-        0 => "No rooms: this machine's owner hasn't given its agents a thread grant (`arugula grants add <machine> threads.read --project <id>` or `--dms`, or Settings, Agents in conversations, on your machines page).".to_owned(),
-        n => format!(
-            "{n}: {}",
-            rooms
-                .iter()
-                .map(|r| {
-                    let mut s = format!("{} {} ({})", r["id"].as_str().unwrap_or("?"), room_name(r), r["powers"]
-                        .as_array()
-                        .map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-                        .unwrap_or_default());
-                    if let Some(m) = r["last_mention"].as_i64() {
-                        s += &format!(", mentioned you at seq {m} of {}", r["last"]);
-                    }
-                    s
-                })
-                .collect::<Vec<_>>()
-                .join("; ")
+        (0, _) if reached => "No rooms yet where this machine's grants reach (an issue's thread starts with its first comment).".to_owned(),
+        (0, _) => "No rooms: this machine's owner hasn't given its agents a thread grant (`arugula grants add <machine> threads.read --project <id>` or `--dms`, or Settings, Agents in conversations, on your machines page).".to_owned(),
+        (_, 0) if page.objects_left > 0 => format!(
+            "No rooms match; {} issue and PR threads were left out: pass objects: true for them.",
+            page.objects_left
         ),
+        (_, 0) => "No rooms match.".to_owned(),
+        _ => page.summary.clone(),
     };
-    done(summary, json!({ "threads": rooms, "reach": v["reach"] }))
+    done(summary, json!({ "threads": page.rooms, "reach": v["reach"], "more": page.next.is_some(), "next": page.next }))
+}
+
+/// Which of [`ROOM_KINDS`] a room is: `None` for one of none (a pane's,
+/// a session's or an archive), which only an unnarrowed list shows.
+fn room_class(r: &Value) -> Option<&'static str> {
+    if r["staff"] == true {
+        return Some("staff");
+    }
+    match r["kind"].as_str()? {
+        "channel" => Some("channel"),
+        "dm" => Some("dm"),
+        "object" => match r["target"].as_str().and_then(|t| t.split_once('_')).map(|(p, _)| p) {
+            Some("brd") => Some("board"),
+            Some("prj") => Some("agents"),
+            Some(_) => Some("object"),
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+/// Whether `r` has every word of `q`, in its name, topic or people.
+fn room_matches(r: &Value, q: &str) -> bool {
+    let mut hay = room_name(r).to_lowercase();
+    for k in ["name", "topic", "description", "target"] {
+        hay += " ";
+        hay += &r[k].as_str().unwrap_or_default().to_lowercase();
+    }
+    for p in r["others"].as_array().into_iter().flatten().chain([&r["with"]]) {
+        hay += " ";
+        hay += &p["name"].as_str().unwrap_or_default().to_lowercase();
+    }
+    q.to_lowercase().split_whitespace().all(|w| hay.contains(w))
+}
+
+/// One room's line in `list` kind `threads`' summary.
+fn room_line(r: &Value) -> String {
+    let powers = r["powers"].as_array().map(|p| p.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
+    let mut s = format!("{} {} ({})", r["id"].as_str().unwrap_or("?"), room_name(r), powers.unwrap_or_default());
+    if let Some(m) = r["last_mention"].as_i64() {
+        s += &format!(", mentioned you at seq {m} of {}", r["last"]);
+    }
+    if let Some(l) = r.get("lead").filter(|l| l.is_object()) {
+        let on = l["machine_name"].as_str().filter(|n| !n.is_empty()).unwrap_or("a machine");
+        s += &format!(", led by {} on {on}", l["session"].as_str().unwrap_or("?"));
+    }
+    s
+}
+
+/// A page of `list` kind `threads`.
+struct RoomsPage {
+    rooms: Vec<Value>,
+    summary: String,
+    /// Where the next page starts, when there's one.
+    next: Option<usize>,
+    /// The object threads left out for want of `objects`.
+    objects_left: usize,
+}
+
+/// The rooms `a` asks for, from `after`, cut at `limit` or at
+/// [`LIST_BUDGET`], whichever comes first (at least one, so a page always
+/// moves on).
+fn rooms_page(rooms: Vec<Value>, a: &ListThreadsArgs) -> RoomsPage {
+    let want_objects = a.objects || a.room_kind.as_deref() == Some("object");
+    let mut objects_left = 0;
+    let picked: Vec<Value> = rooms
+        .into_iter()
+        .filter(|r| {
+            let class = room_class(r);
+            let rest = a.project.as_deref().is_none_or(|p| r["project"].as_str() == Some(p))
+                && a.query.as_deref().is_none_or(|q| room_matches(r, q));
+            if class == Some("object") && !want_objects {
+                objects_left += usize::from(rest && a.room_kind.is_none());
+                return false;
+            }
+            rest && a.room_kind.as_deref().is_none_or(|k| class == Some(k))
+        })
+        .collect();
+    let total = picked.len();
+    let start = a.after.unwrap_or(0).min(total);
+    let limit = a.limit.unwrap_or(LIST_DEFAULT).clamp(1, LIST_MAX);
+    let (mut lines, mut page, mut used) = (vec![], vec![], 0);
+    for r in picked.into_iter().skip(start).take(limit) {
+        let line = room_line(&r);
+        let cost = line.len() + r.to_string().len();
+        if !page.is_empty() && used + cost > LIST_BUDGET {
+            break;
+        }
+        used += cost;
+        lines.push(line);
+        page.push(r);
+    }
+    let end = start + page.len();
+    let next = (end < total).then_some(end);
+    let mut summary = match (start, next) {
+        (0, None) => format!("{total}: {}", lines.join("; ")),
+        _ => format!("{}–{end} of {total}: {}", start + 1, lines.join("; ")),
+    };
+    if let Some(n) = next {
+        summary += &format!(". More: pass after: {n} for the next page, or narrow it with room_kind, project or query");
+    }
+    if objects_left > 0 {
+        summary += &format!(". Left out: {objects_left} threads on issues and PRs (objects: true lists them)");
+    }
+    RoomsPage { rooms: page, summary, next, objects_left }
 }
 
 /// How long ago, in a word: `now`, `3m`, `2h`, `4d`.
@@ -975,6 +1159,60 @@ fn post_body(a: &PostThreadArgs, files: &[String]) -> Value {
     body
 }
 
+/// How long a post whose answer was lost keeps its key here
+/// ([`Lost`]): an agent sends it again within this, or not at all.
+const LOST_FOR: Duration = Duration::from_secs(60 * 60);
+
+/// Posts whose answer was lost (Arugula #2032): control may have made one
+/// and then not answered in time. Each is kept by what was posted where
+/// (its [`fingerprint`]) with the key it went with, for [`LOST_FOR`]: sent
+/// again, it goes with the same key, and control answers the post it made
+/// instead of making another. One that was answered is forgotten, so the
+/// same words posted again on purpose are a new post.
+#[derive(Default)]
+struct Lost(std::sync::Mutex<std::collections::HashMap<u64, (String, std::time::Instant)>>);
+
+static LOST: std::sync::LazyLock<Lost> = std::sync::LazyLock::new(Lost::default);
+
+impl Lost {
+    /// The key for a post: a lost one's again, or a new one.
+    fn key(&self, print: u64) -> String {
+        let mut lost = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        lost.retain(|_, (_, at)| at.elapsed() < LOST_FOR);
+        match lost.get(&print) {
+            Some((key, _)) => key.clone(),
+            None => arugula_e2e::random::<16>().iter().map(|b| format!("{b:02x}")).collect(),
+        }
+    }
+
+    /// What became of it: kept while its answer was lost, forgotten once
+    /// control answered either way.
+    fn settled(&self, print: u64, key: &str, lost: bool) {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        match lost {
+            true => _ = all.insert(print, (key.to_owned(), std::time::Instant::now())),
+            false => _ = all.remove(&print),
+        }
+    }
+}
+
+/// What a post is, for [`Lost`]: the pane that sends it, where, and what
+/// it says (its files by their paths here, since each try uploads them
+/// again).
+fn fingerprint(pane: Option<u32>, room: &str, a: &PostThreadArgs) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (pane, room, a.parent, a.also, &a.text, &a.files, &a.signal).hash(&mut h);
+    h.finish()
+}
+
+/// What a post whose answer was lost says to do (Arugula #2032).
+fn lost_note(room: &str) -> String {
+    format!(
+        "It may have been posted. post_thread the same again (the same text, room and parent) and it won't be posted twice; or read_thread {room} to see."
+    )
+}
+
 /// `post_thread`.
 pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     owners_agent(c, POST_TOOL).await?;
@@ -1024,14 +1262,19 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     if let Some(s) = &a.signal {
         arugula_control_wire::chat::signal_check(s)?;
     }
+    let pane = c.own_pane();
+    // Sent again after its answer was lost, it goes with the same key
+    // (Arugula #2032).
+    let print = fingerprint(pane, room, &a);
+    let key = LOST.key(print);
     let mut ids = vec![];
     for path in &a.files {
         ids.push(upload_file(c, room, path).await?);
     }
     let mut body = post_body(&a, &ids);
+    body["key"] = json!(key);
     // The posting session's name, shown beside "<owner>'s agent on <machine>"
     // (#429): display only, so a pane with no name posts without one.
-    let pane = c.own_pane();
     if let Some(pane) = pane
         && let Some(name) = arugulad_base::agent_mentions::session_name(c.app(), pane).await
     {
@@ -1050,7 +1293,12 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     if let Some(pane) = pane {
         body["from_pane"] = json!(pane);
     }
-    let v = threads_call(c, Method::POST, &agent_messages(room), Some(body)).await?;
+    let sent = c.app().control.cloud(Method::POST, &agent_messages(room), Some(&body)).await;
+    LOST.settled(print, &key, matches!(sent, Err(CloudRefused::Unreachable(_))));
+    let v = sent.map_err(|e| match e {
+        CloudRefused::Unreachable(_) => format!("{}\n{}", said(e), lost_note(room)),
+        e => said(e),
+    })?;
     // The session that posts is the one a mention in this thread is for
     // (#394): the room's last poster, and the thread's, whose root is the
     // message it replies under or this one (#429).
@@ -1060,6 +1308,15 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
         if let Some(root) = a.parent.or_else(|| v["seq"].as_i64()) {
             mentions.note_thread(room, root, pane);
         }
+    }
+    if v["again"].as_bool() == Some(true) {
+        return done(
+            format!(
+                "Already posted as seq {} in {room}: an earlier try got there and its answer was lost. It wasn't posted again.",
+                v["seq"]
+            ),
+            v,
+        );
     }
     let mut summary = format!(
         "Posted as seq {}{} in {room}, labelled as your person's agent on this machine",
@@ -1246,7 +1503,9 @@ pub(super) async fn threads_reach(app: &crate::server::App) -> ThreadsReach {
 mod tests {
     use serde_json::json;
 
-    use super::{PostThreadArgs, ago, file_id, post_body, reach_note, saved_ext, sessions_text};
+    use super::{
+        Lost, PostThreadArgs, ago, file_id, fingerprint, post_as_body, post_body, reach_note, saved_ext, sessions_text,
+    };
     use arugula_control_wire::chat::signal_check;
 
     fn post(v: serde_json::Value) -> PostThreadArgs {
@@ -1264,6 +1523,35 @@ mod tests {
         assert_eq!(reply["signal"], "done");
         let without = post_body(&post(json!({ "room": "r", "text": "up" })), &[]);
         assert_eq!(without, json!({ "text": "up" }));
+    }
+
+    /// A chief of staff's log line says so to control (Arugula #2091); a
+    /// plain post as a session doesn't.
+    #[test]
+    fn a_log_line_is_marked_in_the_post_body() {
+        let line = post_as_body("cos", "Done alone (1 of 50 today): read %3", true);
+        assert_eq!(line, json!({ "text": "Done alone (1 of 50 today): read %3", "session": "cos", "line": true }));
+        let post: arugula_control_wire::chat::ChatPost = serde_json::from_value(line).unwrap();
+        assert_eq!((post.line, post.session.as_deref()), (Some(true), Some("cos")));
+        assert_eq!(post_as_body("cos", "moved", false), json!({ "text": "moved", "session": "cos" }));
+    }
+
+    /// A post whose answer was lost goes again with the same key; one that
+    /// was answered, or another post, with a new one (Arugula #2032).
+    #[test]
+    fn a_lost_post_goes_again_with_its_key() {
+        let lost = Lost::default();
+        let a = post(json!({ "room": "r", "text": "up" }));
+        let print = fingerprint(Some(3), "r", &a);
+        let first = lost.key(print);
+        assert_eq!(first.len(), 32);
+        lost.settled(print, &first, true);
+        assert_eq!(lost.key(print), first, "sent again after a lost answer");
+        let other = fingerprint(Some(3), "r", &post(json!({ "room": "r", "text": "up!" })));
+        assert_ne!(lost.key(other), first, "other words");
+        assert_ne!(fingerprint(Some(4), "r", &a), print, "another pane");
+        lost.settled(print, &first, false);
+        assert_ne!(lost.key(print), first, "answered: the same words again are a new post");
     }
 
     #[test]
@@ -1364,9 +1652,136 @@ mod tests {
         assert_eq!(super::by(&json!({ "name": "Ada", "agent": { "machine_name": "geek" } })), "Ada's agent on geek");
         assert_eq!(super::by(&json!({ "name": "Ada", "via": "notes (hud)" })), "Ada via notes (hud)");
         let m = super::message(&json!({ "name": "Ada", "via": "notes (hud)", "mentions": [] }), "a", "ch_x");
+        assert!(m.get("talker").is_none(), "{m}");
         assert_eq!(m["via"], "notes (hud)");
         let line = json!({ "author": "", "name": "", "via": "system", "text": "a's agents on geek can now read here" });
         assert_eq!(super::by(&line), "Arugula");
+        // A call's item (Arugula #2219): Arugula's, with the call as it is.
+        let item = json!({ "author": "", "name": "", "via": "call", "text": "📞 Call", "mentions": [],
+            "call": { "started_at": 1, "people": ["Ada"] } });
+        assert_eq!(super::by(&item), "Arugula");
+        assert_eq!(super::message(&item, "a", "ch_x")["call"]["people"], json!(["Ada"]));
+    }
+
+    /// An account as Jake's was (Arugula #2166): a few channels, DMs, staff
+    /// rooms and boards' channels, and thousands of issue and PR threads.
+    fn seeded() -> Vec<serde_json::Value> {
+        let room = |id: String, kind: &str, name: String, target: Option<String>, project: Option<&str>| {
+            json!({
+                "id": id, "kind": kind, "team": "tm_1", "name": name, "target": target, "project": project,
+                "with": null, "others": [], "last": 40, "last_mention": null,
+                "powers": ["threads.post", "threads.read"], "writable": true, "topic": "", "description": "",
+                "staff": false,
+            })
+        };
+        let mut rooms = vec![
+            room("ch_general".into(), "channel", "general".into(), None, None),
+            room("ch_ops".into(), "channel", "ops".into(), None, None),
+            room("dm_sam".into(), "dm", String::new(), None, None),
+            room("ob_board".into(), "object", "Launch".into(), Some("brd_1".into()), Some("prj_a")),
+            room("ob_agents".into(), "object", "agents".into(), Some("prj_a".into()), Some("prj_a")),
+        ];
+        rooms[2]["with"] = json!({ "name": "Sam" });
+        for (i, p) in ["prj_a", "prj_b"].into_iter().enumerate() {
+            let mut staff = room(format!("ob_staff{i}"), "object", "staff".into(), None, Some(p));
+            staff["staff"] = json!(true);
+            staff["lead"] = json!({ "session": "cos", "machine_name": "dust" });
+            rooms.push(staff);
+        }
+        for n in 0..3000 {
+            let (target, project) =
+                if n % 2 == 0 { (format!("iss_{n}"), "prj_a") } else { (format!("fi_{n}"), "prj_b") };
+            let name = format!("issue #{n:04} Fix the {} thing", if n % 7 == 0 { "deploy" } else { "other" });
+            rooms.push(room(format!("ob_{n}"), "object", name, Some(target), Some(project)));
+        }
+        rooms
+    }
+
+    fn page(a: super::ListThreadsArgs) -> super::RoomsPage {
+        super::rooms_page(seeded(), &a)
+    }
+
+    fn ids(p: &super::RoomsPage) -> Vec<&str> {
+        p.rooms.iter().map(|r| r["id"].as_str().unwrap()).collect()
+    }
+
+    /// By default the issue and PR threads are left out and said so, and
+    /// what's left fits on one page; a staff room says who leads it.
+    #[test]
+    fn a_list_of_threads_leaves_object_rooms_out() {
+        let p = page(Default::default());
+        assert_eq!(ids(&p), ["ch_general", "ch_ops", "dm_sam", "ob_board", "ob_agents", "ob_staff0", "ob_staff1"]);
+        assert_eq!((p.next, p.objects_left), (None, 3000));
+        assert!(p.summary.starts_with("7: ch_general #general"), "{}", p.summary);
+        assert!(
+            p.summary.contains("ob_staff0 staff (threads.post, threads.read), led by cos on dust"),
+            "{}",
+            p.summary
+        );
+        assert!(p.summary.contains("Left out: 3000 threads on issues and PRs (objects: true lists them)"));
+    }
+
+    /// Filters: a room kind, a project, words.
+    #[test]
+    fn a_list_of_threads_narrows() {
+        let kind = |k: &str| super::ListThreadsArgs { room_kind: Some(k.into()), ..Default::default() };
+        assert_eq!(ids(&page(kind("staff"))), ["ob_staff0", "ob_staff1"]);
+        assert_eq!(ids(&page(kind("board"))), ["ob_board"]);
+        assert_eq!(ids(&page(kind("agents"))), ["ob_agents"]);
+        assert_eq!(ids(&page(kind("dm"))), ["dm_sam"]);
+        assert_eq!(ids(&page(kind("channel"))), ["ch_general", "ch_ops"]);
+        let staff_b = super::ListThreadsArgs {
+            room_kind: Some("staff".into()),
+            project: Some("prj_b".into()),
+            ..Default::default()
+        };
+        assert_eq!(ids(&page(staff_b)), ["ob_staff1"]);
+        let sam = super::ListThreadsArgs { query: Some("sam".into()), ..Default::default() };
+        assert_eq!(ids(&page(sam)), ["dm_sam"]);
+        // Words find object threads too, once asked for, and a miss without
+        // objects says how many it left out.
+        let deploy = |objects| super::ListThreadsArgs {
+            query: Some("DEPLOY issue #0014".into()),
+            objects,
+            ..Default::default()
+        };
+        let miss = page(deploy(false));
+        assert_eq!((miss.rooms.len(), miss.objects_left), (0, 1));
+        assert_eq!(ids(&page(deploy(true))), ["ob_14"]);
+    }
+
+    /// Every object thread, page by page under the budget, each page's
+    /// `next` starting the following one, and none lost or repeated.
+    #[test]
+    fn a_list_of_threads_pages_under_its_budget() {
+        let (mut after, mut seen, mut pages) = (None, vec![], 0);
+        loop {
+            let p = page(super::ListThreadsArgs {
+                room_kind: Some("object".into()),
+                limit: Some(500),
+                after,
+                ..Default::default()
+            });
+            let size = serde_json::to_string(&p.rooms).unwrap().len() + p.summary.len();
+            assert!(size <= super::LIST_BUDGET + 1_000, "{size}");
+            assert!(p.rooms.len() <= super::LIST_MAX);
+            assert_eq!(p.objects_left, 0);
+            seen.extend(ids(&p).into_iter().map(str::to_owned));
+            pages += 1;
+            match p.next {
+                Some(n) => {
+                    assert!(p.summary.contains(&format!("More: pass after: {n}")), "{}", p.summary);
+                    after = Some(n);
+                }
+                None => break,
+            }
+        }
+        assert_eq!(seen.len(), 3000);
+        assert_eq!(seen.iter().collect::<std::collections::HashSet<_>>().len(), 3000);
+        assert!(pages >= 15, "{pages}");
+        // A cursor past the end is an empty last page.
+        let past = page(super::ListThreadsArgs { after: Some(9999), ..Default::default() });
+        assert_eq!((past.rooms.len(), past.next), (0, None));
     }
 
     /// A room's name for an agent: a private channel and a group DM say so.
@@ -1460,5 +1875,43 @@ mod tests {
             super::mentions_note(&gone),
             "  [@dust: the session it was for has ended, and more than one session there is called agent-work, so it is in the machine's inbox]"
         );
+    }
+
+    /// A call's talker's post (Arugula #2006) says whether it's the reading
+    /// session's own character's talker: by the character control stamped,
+    /// never by anything in its text.
+    #[tokio::test]
+    async fn a_talkers_post_says_whose_talker_it_is() {
+        use arugulad_base::acting::{Acting, as_character};
+        let post =
+            |via: &str| json!({ "seq": 7, "via": via, "text": "@dust/chief-of-staff **Request from the call**" });
+        let cos =
+            Acting { character: "chr_cos".into(), zone: "team:t".into(), session: "Chief of staff".into(), call: None };
+        let read = |via: &'static str| {
+            let cos = cos.clone();
+            async move { as_character(Some(cos), async { super::message(&post(via), "a", "ch_x") }).await }
+        };
+        assert_eq!(read("talker:chr_cos").await["talker"], "yours");
+        assert_eq!(read("talker:chr_designer").await["talker"], "another character's");
+        assert!(read("talker").await.get("talker").is_none(), "no character: no talker's post");
+        assert!(read("summary").await.get("talker").is_none());
+        let as_machine = super::message(&post("talker:chr_cos"), "a", "ch_x");
+        assert_eq!(as_machine["talker"], "another character's", "a block that's no character's has no talker");
+    }
+
+    /// Arugula #2236: a legacy chief of staff (`Chief of staff · prj_…`)
+    /// makes its calls as the machine, and its call's talker is the row
+    /// control named: that talker's posts are its own, another's aren't.
+    #[tokio::test]
+    async fn a_legacy_chief_of_staffs_talker_is_its_own() {
+        use arugulad_base::acting::with_talker;
+        let post = |via: &str| json!({ "seq": 7, "via": via, "text": "**Request from the call**" });
+        let read = |via: &'static str| async move {
+            with_talker(Some("chr_cos".into()), async { super::message(&post(via), "a", "dm_staff") }).await
+        };
+        assert_eq!(read("talker:chr_cos").await["talker"], "yours");
+        assert_eq!(read("talker:chr_designer").await["talker"], "another character's");
+        let none = with_talker(None, async { super::message(&post("talker:chr_cos"), "a", "dm_staff") }).await;
+        assert_eq!(none["talker"], "another character's", "no call brought it on");
     }
 }

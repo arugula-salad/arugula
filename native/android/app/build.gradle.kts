@@ -5,6 +5,7 @@ import java.security.MessageDigest
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.mikepenz.aboutlibraries.plugin")
 }
 
 android {
@@ -105,6 +106,22 @@ dependencies {
     androidTestImplementation("androidx.test:core:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("junit:junit:4.13.2")
+}
+
+// The release build's runtime dependencies and their licences, for
+// scripts/native-notices (`:app:exportLibraryDefinitions`), which turns them
+// into assets/notices/notices-gradle.txt: Acknowledgements (Arugula #2193).
+aboutLibraries {
+    collect {
+        // What a POM leaves out: rustls-platform-verifier's names no licence.
+        configPath = file("notices")
+        includePlatform = false
+    }
+    export {
+        outputFile = layout.buildDirectory.file("notices/aboutlibraries.json").get().asFile
+        variant = "release"
+        prettyPrint = true
+    }
 }
 
 // The swarm's fonts, as the web sets them and the iPhone's build.sh fetches

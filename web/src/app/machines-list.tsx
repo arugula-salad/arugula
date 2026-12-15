@@ -36,9 +36,9 @@ import { session as platform } from "../platform/session";
 import { useProjectInbox } from "../platform/inbox";
 import { paneOf } from "../platform/places-kept";
 import { follow, go, pathOf } from "../platform/router";
-import { machineSections, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
+import { machineSections, newSessionSpots, pinnedCards, statsLine, type MachineSection, type SessionCard, type SessionTab } from "./machine-list";
 import { inShown, onShownProject } from "../shell/project-view";
-import { AddMachine } from "./add-machine";
+import { AddMachine, type AddWhere } from "./add-machine";
 import type { AppSession } from "./session";
 
 type Last = { machine?: string; pane: number } | null;
@@ -160,14 +160,16 @@ export function MachinesList({
   show,
   card,
   add,
+  cloud,
   session,
 }: {
   project: string;
   fleet: Fleet;
   show?: string;
   card?: number;
-  /** Add a machine open (`?add`). */
+  /** Add a machine open (`?add`), on "In the cloud" (`?add&cloud`, Arugula #2200). */
   add: boolean;
+  cloud: boolean;
   session: AppSession | null;
 }) {
   useSubscribe((fn) => directory.subscribe(fn));
@@ -179,7 +181,7 @@ export function MachinesList({
   const phone = usePhone();
   const { toast } = usePlatformApi();
   const to: To = (at) => pathOf({ page: "machines", project, at }, names);
-  const here = (adding = false) => to({ at: "machines", ...(adding ? { add: true } : {}) });
+  const here = (adding: false | AddWhere = false) => to({ at: "machines", ...(adding ? { add: true } : {}), ...(adding === "cloud" ? { cloud: true } : {}) });
   const p = platform.project(project);
   const name = platform.project(project)?.name ?? "this project";
   const last = lastPane(project);
@@ -220,21 +222,38 @@ export function MachinesList({
         actions={
           <>
             {p && (
-              <button class="secondary" data-machines-add onClick={() => go(here(true))}>
+              <button class="secondary" data-machines-add onClick={() => go(here("here"))}>
                 Add a machine
               </button>
             )}
-            <NewSession fleet={fleet} to={to} />
+            <NewSession project={project} fleet={fleet} session={session} to={to} />
           </>
         }
       />
-      {add && p && <AddMachine p={p} onClose={() => go(here(), true)} />}
+      {add && p && <AddMachine p={p} cloud={cloud} onClose={() => go(here(), true)} />}
       {/* Needs you, the one list (Arugula #1654): what your machines' agents ask first. */}
       <NeedsYou project={project} fleet={fleet} toast={toast} here={{ label: "On your machines", has: (i) => i.subject.type === "pane" || i.subject.type === "session" }} />
       {directory.list === null ? (
         <p class="dim">Loading…</p>
       ) : !fleet.list.length ? (
-        <EmptyState where="page" title="No machines yet." why="A machine shows here once it has joined your team. Its sessions and who may steer them come with it." data-machines-empty />
+        <EmptyState
+          where="page"
+          title="No machines yet."
+          why="Add this computer, or one in the cloud with nothing to install. Its sessions and who may steer them come with it."
+          action={
+            p && (
+              <>
+                <button class="secondary" data-machines-empty-add="here" onClick={() => go(here("here"))}>
+                  This computer
+                </button>{" "}
+                <button class="secondary" data-machines-empty-add="cloud" onClick={() => go(here("cloud"))}>
+                  In the cloud: nothing to install
+                </button>
+              </>
+            )
+          }
+          data-machines-empty
+        />
       ) : (
         <>
           {!machines.length && <EmptyState where="page" title={`No ${name} sessions yet.`} why="Start one with New session." data-machines-empty data-project-empty />}
@@ -441,16 +460,34 @@ function Quiet({ quiet, to, name, picked }: { quiet: MachineSection[]; to: To; n
 }
 
 /** New session: on this computer, else your one machine that's on, else
- * the one you pick; its first pane opens once it's there. */
-function NewSession({ fleet, to }: { fleet: Fleet; to: To }) {
-  const yours = fleet.list.filter((h) => !h.owner && !h.hosted && (h.status ? h.status !== "offline" : h.state === "connected") && fleet.clientOf(h.name));
+ * the one you pick; its first pane opens once it's there. The project's
+ * Cloud workspaces are yours here too (Arugula #2199): a paused one's page
+ * opens first, which wakes it, and the session starts once it answers. */
+function NewSession({ project, fleet, session, to }: { project: string; fleet: Fleet; session: AppSession | null; to: To }) {
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const yours = newSessionSpots(fleet.list, { project, hosted }).filter((h) => fleet.clientOf(h.name));
   if (!yours.length) return null;
   const start = (name: string) => {
     const c = fleet.clientOf(name);
-    if (!c) return;
-    const before = new Set(fleet.host(name)?.summary?.sessions.map((s) => s.id) ?? []);
-    c.intent({ op: "new_session", name: null, from_pane: null });
+    const h = fleet.host(name);
+    if (!c || !h) return;
+    // A paused box: its page wakes it (the list's link never does, #1658),
+    // and the fleet's link dials it now rather than at its slow retry.
+    const page = h.state === "asleep" && h.id ? to(machineAt({ id: h.id, name })) : null;
+    if (page) {
+      go(page);
+      c.wake();
+    }
+    const before = new Set(h.summary?.sessions.map((s) => s.id) ?? []);
+    let asked = false;
+    const ask = () => {
+      if (asked || !c.connected) return;
+      asked = true;
+      c.intent({ op: "new_session", name: null, from_pane: null });
+    };
+    ask();
     const off = fleet.subscribe(() => {
+      ask();
       const h = fleet.host(name);
       const st = h?.summary;
       const s = st?.sessions.find((x) => !before.has(x.id));
@@ -458,9 +495,12 @@ function NewSession({ fleet, to }: { fleet: Fleet; to: To }) {
       if (pane === undefined) return;
       off();
       clearTimeout(timer);
+      // Not if they've gone elsewhere while it woke.
+      if (page && location.pathname !== new URL(page, location.origin).pathname) return;
       go(to(machineAt({ id: h!.id, name }, pane)));
     });
-    const timer = setTimeout(off, 15_000);
+    // A paused box takes a while: its wake, then its daemon joining.
+    const timer = setTimeout(off, page ? 90_000 : 15_000);
   };
   const here = yours.find((h) => h.name === directory.home);
   const pick = (e: MouseEvent) => {

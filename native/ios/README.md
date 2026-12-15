@@ -8,13 +8,21 @@ to Swift through a small C interface, `Arugula/arugula_core.h` and
 One app for both: on an iPhone each screen is one at a time, and on an iPad
 a list sits beside what's open from it (a project, a chat room, a machine).
 
-The tab bar is always there (#1262), with the web's five places (#1361):
-**Overview · Boards · Docs · Machines · Chat**. On an iPad it's
-`.sidebarAdaptable`: a sidebar in landscape that folds into the floating bar
-in portrait. Every place is headed by the project's menu, **New**, the
-**bell** (the Inbox) and **your picture** (your name, Settings, Send feedback,
-the version and Sign out: `Arugula/Account.swift`), which fit on a 390pt
-phone. Settings opens the web's page in a web view, its sign-in handed over
+The tab bar is always there (#1262). On an iPhone it's navigation option B
+(`Arugula/Places.swift`, #1928), as the web phone's and Android's: **Home ·
+Boards · ＋ · Chat · More**. Home is the Overview's place, and the app opens
+on it; in a team's project the chief of staff is one swipe right of it. ＋
+opens New (Call your chief of staff, Tell a board, New idea). More is a
+sheet of **Docs, Machines, Running and Settings**, and stays lit while Docs
+or Machines is open; Running is the web's page, signed in as Settings is.
+A board's row on Home opens its thread, with **Lanes** one tap away, and its
+**Board** button the Board level. On an iPad the bar keeps the web's five places (#1361), **Overview ·
+Boards · Docs · Machines · Chat**, `.sidebarAdaptable`: a sidebar in
+landscape that folds into the floating bar in portrait. Every place is
+headed by the project's menu, **New** (an iPad's; an iPhone's is on its bar),
+the **bell** (the Inbox) and **your picture** (your name, Settings, Send
+feedback, the version and Sign out: `Arugula/Account.swift`), which fit on a
+390pt phone. Settings opens the web's page in a web view, its sign-in handed over
 by control (`POST /api/handoff`, Arugula #1420). Issues aren't a place: a board's rows open their
 issues, and the project's menu opens its list. Docs lists the project's Docs
 with #1363; until then it says so.
@@ -149,7 +157,7 @@ runner loads.
   the app reads it approved; then the project's Runs shows its grant.
   `ARUGULA_SIM_FAMILY=iPad` on the Mac runs it on an iPad.
 - **Screenshots without signing in** (debug builds only): `xcrun simctl launch
-  booted io.arugula.ios -fixture session` (or `needs`, `work`) draws the app's own views
+  booted io.arugula.ios -fixture session` (or `needs`, `work`, `heading`) draws the app's own views
   over a machine summary held in `Arugula/Fixture.swift`: a Doc that asks, a
   PR, a board, changes and a kind this build doesn't know, as cards (#1795).
   Then `xcrun simctl io booted screenshot FILE`. Release builds leave it out.
@@ -160,6 +168,98 @@ runner loads.
   Keychain. A machine is reached with a machine token from control, to the Noise
   key control's directory lists for it. It needs `ARUGULA_NATIVE_CLIENTS` on the
   hub; without it the app says this Arugula isn't taking its sign-in yet.
+
+## Talking to the chief of staff
+
+The chief of staff's row on Home and its room have a call button
+(`Arugula/CallBar.swift`, Arugula #2177). A tap joins the call in the
+staff room, and on the call it mutes or unmutes. A hold is "Hold to ask",
+which joins first if you're off the call. The room's call bar says who's
+on, with Mute, Hold to ask and Leave. `ChiefCall` (`Arugula/ChiefCall.swift`)
+keeps the one call. It joins with one request,
+`POST /api/chat/projects/{project}/staff/call` (#2180), which brings the
+chief of staff on, and it remembers the staff room opened last for a call
+with no screen to start from (#2178).
+
+- **LiveKit's Swift SDK** (`Arugula/CallLiveKit.swift`) is the project's
+  one Swift package, pinned in the pbxproj and `Package.resolved`. Its WebRTC
+  and FFI frameworks are embedded, and `build.sh archive` signs them ad hoc
+  before the export re-signs them.
+- **The web's packets** (`Arugula/CallPeople.swift`): `ptt` to the call's
+  worker while Hold to ask is held, and the `call.mic` claim between one
+  person's joins (#2153). The newest join speaks.
+- **CallKit** (`Arugula/CallSystem.swift`) reports each join as an
+  outgoing call, not in Recents. So the call keeps going while the phone is
+  locked, and shows in the Dynamic Island and on the lock screen. LiveKit's
+  audio engine runs only between CallKit's didActivate and didDeactivate.
+  The `audio` background mode and the microphone's purpose are in the
+  Info.plists and the project, and `check-info.sh` checks them. There's no
+  `voip` mode: it's for PushKit's pushes, which nothing sends yet, and App
+  Review refuses it without them. If CallKit refuses a call, it goes on
+  without CallKit.
+- **In China** (the App Store's storefront `CHN`, or the phone's region
+  `CN`), and in the simulator, there's no CallKit. The call runs on the
+  `audio` background mode alone.
+- **The Action Button, Shortcuts and Siri** (#2178): `TalkToChiefIntent`
+  ("Talk to Chief of Staff", `TalkToChief.swift`) and its
+  `AppShortcutsProvider` need no entitlement. CallKit won't start a call
+  from an intent in the background, so it opens the app and Home presses
+  the call: off it, it joins in the staff room opened last; on it, it
+  mutes or unmutes.
+- **＋'s Call your chief of staff** (#2214) leaves the same press with
+  `TalkCenter`, marked as the menu's: off the call it joins in the staff
+  room opened last (the current project's, if none has been); on it, it
+  opens that staff room and its call bar, and doesn't mute.
+- **A thread's call** (#2228): a DM's, a channel's or an object's thread
+  has a 📞 in its toolbar where control offers a call (`ChatRoom.call`). It
+  joins the web's call for that room (`POST /api/chat/rooms/{id}/call`,
+  the same ticket and LiveKit room) through the same `ChiefCall`, held by
+  `CallSystem`, so the microphone keeps sending while the phone is locked.
+  On it, a bar over the composer says who's on, with Mute and Leave. The
+  app has one call at a time: a staff room's Talk and a thread's 📞 wait
+  while you're on the other's. `ChiefCall.shared.join(room:_:)` is the way
+  in for anything that joins a thread's call.
+- **A call going on** (#2216): Chat's list marks a room whose call has
+  someone on it (📞 and a count), and the room says "On a call: …" under
+  its head. Both follow the room event: the list reads again, and an open
+  room reads its row again (`ChatRoomView.reread`). `ChatRoom`'s `==`
+  compares what a row shows, not only its id, so a change to its call
+  alone redraws; Chat picks a room by its id.
+- **A guided session on the call** (#2256, the web's #2241): both call
+  bars show the one running on the room's call (`Arugula/GuidedBar.swift`):
+  the step's id and title, one clock, Back and Next, and under a tap on
+  the step, Passed, Snag and Skip for now with a note, every step's mark,
+  and the skipped and unrun steps offered again at the end.
+  `Arugula/GuidedRead.swift` reads and moves it as the web's
+  `shared/chat/guided.ts` does: `GET /api/chat/rooms/{room}/guided`, again
+  with `?after=` on the stream's `guided {room, id, rev}`, and each move
+  with its own key (`from` on Next and Back). While the bar shows,
+  `LiveChat.keep` holds its room in `/api/chat/live/open`'s `more`, so the
+  stream carries its events. A control without guided routes (a bare 404
+  or a 405) shows nothing. Starting one is the desktop's and the web's.
+  `PushTests/guided.swift` checks it.
+- **Tests:** `ArugulaTests`, a unit test target in the scheme, covers the
+  call model, the intent's press and the CallKit provider with fakes for
+  LiveKit and CallKit.
+  `xcodebuild test -scheme Arugula -only-testing:ArugulaTests` runs them
+  on a simulator. `-fixture call` draws the bar off and on a call, and a
+  thread's with a guided session on it.
+  CallKit, the lock screen and real audio need a phone.
+
+## Acknowledgements
+
+Your picture's menu opens Acknowledgements (`Notices.swift`): every crate,
+Swift package and font the app carries, with its licence (Arugula #2193). It
+reads `Arugula/Notices/notices-*.txt`, which `just native-notices` writes:
+`core` (cargo-about over `native/core` for `aarch64-apple-ios`), `swift`
+(each pin in `Package.resolved`, its LICENSE and NOTICE from SwiftPM's
+checkouts and a binary target's from its artifact, resolved into
+`build/SourcePackages`), `swift-bundled` (Arugula #2195: the third-party
+libraries LiveKitWebRTC's iPhone dSYM shows it built in, with the licence
+files WebRTC's `generate_licenses.py` names at the revisions its DEPS pins,
+and cargo-about over the `livekit-ffi` that RustLiveKitFFI's release was
+built from) and `fonts`. `just notices-check` fails when one is
+older than what it's made from.
 
 ## Push
 

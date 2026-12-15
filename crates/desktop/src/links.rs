@@ -4,6 +4,8 @@
 //!   daemon, in a window of ours;
 //! - `arugula://open?cwd=/some/dir`: a new tab there, shown; with no
 //!   `cwd`, a new tab in the home directory;
+//! - `arugula://signed-in`: the app to the front, from the browser's last
+//!   page once it has handed the app its sign-in (`cloud.rs`, #2161);
 //! - `arugula://notice?n=ID` (Windows): a toast's click for what control
 //!   pushed (`notices.rs`), by the id the app gave the notification; never
 //!   a URL.
@@ -28,6 +30,7 @@ pub enum Link {
     Open {
         cwd: Option<String>,
     },
+    SignedIn,
     #[cfg(windows)]
     Notice(u64),
 }
@@ -57,6 +60,7 @@ pub fn parse(url: &str) -> Option<Link> {
                 url.query_pairs().find(|(k, _)| k == "cwd").map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty());
             Some(Link::Open { cwd })
         }
+        "signed-in" if path.is_empty() => Some(Link::SignedIn),
         #[cfg(windows)]
         "notice" if path.is_empty() => {
             url.query_pairs().find(|(k, _)| k == "n").and_then(|(_, v)| v.parse().ok()).map(Link::Notice)
@@ -83,6 +87,11 @@ pub fn handle(app: &AppHandle, url: String) {
     let act = match link {
         Link::Pane(p) => Act::Show(p),
         Link::Open { cwd } => Act::Run { cwd, command: None },
+        Link::SignedIn => {
+            let a = app.clone();
+            let _ = app.run_on_main_thread(move || crate::focus_or_open(&a));
+            return;
+        }
         #[cfg(windows)]
         Link::Notice(id) => return crate::notices::open_recent(app, id),
     };
@@ -164,6 +173,9 @@ mod tests {
         assert_eq!(parse("arugula://open?cwd=%2Ftmp%2Fa%20b"), Some(Link::Open { cwd: Some("/tmp/a b".into()) }));
         assert_eq!(parse("arugula://open"), Some(Link::Open { cwd: None }));
         assert_eq!(parse("arugula://open?cwd="), Some(Link::Open { cwd: None }));
+        assert_eq!(parse("arugula://signed-in"), Some(Link::SignedIn));
+        assert_eq!(parse("arugula://signed-in/"), Some(Link::SignedIn));
+        assert_eq!(parse("arugula://signed-in/x"), None);
         assert_eq!(parse("arugula://pane/x"), None);
         assert_eq!(parse("arugula://pane/"), None);
         assert_eq!(parse("arugula://delete/everything"), None);

@@ -132,6 +132,13 @@
             "null"
           ]
         },
+        "scope": {
+          "description": "With `event`: [`crate::events::SCOPE_ZONE`] (Arugula #1912) fires\nit on an event in any project of the zone of the match's `project`\nthat the watching session's character (by `session_name`) is a\nmember of, as it is when the event happens: one watch for the zone,\nnot one per project. Sent only then, so a control from before\nrefuses it as a field it doesn't know.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "session": {
           "description": "The Claude Code session to wake, by its id.",
           "type": "string"

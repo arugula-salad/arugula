@@ -20,7 +20,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { chat, type PaneQuote } from "../chat-store";
 import type { ChatMessage, ChatRoom, ChatThreadAgent, ChatToGithub } from "../proto";
 import { AgentsChip } from "./agents-chip";
-import { authorLabel, ciName, cosMentions, githubLogin, isSystemLine, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
+import { authorLabel, ciName, cosMentions, githubLogin, isArugulaLine, isLogLine, isSystemLine, lineApart, lineParts, machineHandle, machineMentions, sessionSlug, webhookName } from "./agents";
 import { targets, ToRow, wakes } from "./thread-agents";
 import { ChatMarkdown } from "./chat-markdown";
 import { mentionToken } from "../ui/markup";
@@ -50,11 +50,13 @@ import { useChatShown } from "./shown";
 import { usePlatformApi, type PlatformApi } from "../platform-api";
 import { ReplyTag, setThreadNav, ThreadFooter } from "./thread-ui";
 import { AskMessage, askOfMessage } from "./ask-card";
+import { CallSummaryBody } from "./call-summary";
+import { CallItemMessage } from "./call-item";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
 import { dmLabel } from "./members";
 import { handled } from "./escape";
 import { savedAnchor, useAnchor } from "./use-anchor";
-import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
+import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, Mark, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
 import { presence } from "./presence";
 import { BlockLoading, EmptyState } from "../ui/block-states";
 import { Time } from "../ui/time";
@@ -135,6 +137,14 @@ const COS_FACE = { glyph: "✦" };
  * lead's or the chief of staff's by its role (Arugula #1715). */
 export function AuthorAvatar({ m }: { m: ChatMessage }) {
   const led = useLedBoards();
+  // Arugula's own message (#2049): its mark on its own tile, not a person's
+  // letters; with no `--id` the circle has no tint.
+  if (isArugulaLine(m))
+    return (
+      <span class="msg-avatar" aria-hidden="true" data-arugula-avatar>
+        <Mark />
+      </span>
+    );
   const gh = githubLogin(m);
   if (gh) return <MsgAvatar who={`github:${gh}`} name={gh} dot />;
   const ci = ciName(m);
@@ -290,6 +300,7 @@ export function RoomBody({
   chip,
   embedded,
   still,
+  autofocus,
   target,
 }: {
   room: ChatRoom;
@@ -317,6 +328,9 @@ export function RoomBody({
   /** Its box to write in doesn't take focus: it was opened by a key that
    * moves through rooms (`j`, `k`), which the next press should reach. */
   still?: boolean;
+  /** Its box takes focus when it opens, on a phone and embedded too: it was
+   * opened to write in (Tell a board, Arugula #1819). */
+  autofocus?: boolean;
 }) {
   // Its own composer's handle: a drop on its list, a reply or a quote goes there, not to another room's on the page (Arugula #1645).
   const here = useComposeHandle();
@@ -345,7 +359,7 @@ export function RoomBody({
   // room opened (not mine), kept while it stays open.
   const newFrom = useRef<number | null | undefined>(undefined);
   if (newFrom.current === undefined && msgs) {
-    newFrom.current = room.unread > 0 ? (msgs.find((m) => m.seq > room.read && !chat.mine(m) && !m.system)?.seq ?? null) : null;
+    newFrom.current = room.unread > 0 ? (msgs.find((m) => m.seq > room.read && !chat.mine(m) && !m.system && m.via !== "system")?.seq ?? null) : null;
   }
   // Marked unread from a message (#116): the line is there, and stays.
   const newAt = chat.heldAt(room.id) ?? newFrom.current;
@@ -496,7 +510,8 @@ export function RoomBody({
               const m = row.m;
               // A message follows on from the one before it, unless something
               // else came between them.
-              const prev = !newDay && before?.m && !before.m.system && !m.system && m.seq !== newAt ? before.m : undefined;
+              // A system or log line (Arugula #2091) comes between too.
+              const prev = !newDay && before?.m && !lineApart(before.m) && !lineApart(m) && m.seq !== newAt ? before.m : undefined;
               return (
                 <Fragment key={m.seq}>
                   {dayLine}
@@ -533,7 +548,7 @@ export function RoomBody({
         </div>
         {error && <p class="thread-error">{error}</p>}
         {current.writable ? (
-          <RoomCompose room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} target={target} />
+          <RoomCompose key={current.id} room={current} phone={phone} quote={quote} setQuote={setQuote} setError={setError} name={name} editLast={lastOwn ? () => setEditing(lastOwn.seq) : undefined} still={embedded || still} autofocus={autofocus} target={target} />
         ) : (
           <p class="thread-note" data-room-readonly>
             {readOnly(current)}
@@ -697,15 +712,31 @@ export function RoomMessage({
       ? [{ label: save.label?.(ctx) ?? "Save for later", icon: <BookmarkIcon on={save.on?.(ctx)} size="md" />, run: () => save.run(ctx), attrs: { "data-msg-save": "", ...(save.on === undefined ? {} : { "aria-pressed": !!save.on(ctx) }) } }]
       : []),
   ];
-  if (isSystemLine(m)) {
+  // The platform's line (#122), or an agent's log line (Arugula #2091) under
+  // the agent's name: small, centered, its links live.
+  const log = isLogLine(m);
+  if (isSystemLine(m) || (log && m.deleted === null)) {
     return (
-      <div class="msg-system" data-msg={m.seq} data-system role="note">
-        <span>{m.text}</span>
+      <div class="msg-system" data-msg={m.seq} data-system role="note" data-log-line={log ? "" : undefined}>
+        {log && m.agent && <b>{chatAgentName(m.agent)}:</b>}
+        <span>
+          {lineParts(m.text).map((p, i) =>
+            "href" in p ? (
+              <a key={i} href={p.href} data-line-link {...(p.href.startsWith("/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
+                {p.link}
+              </a>
+            ) : (
+              p.text
+            ),
+          )}
+        </span>
         <time title={new Date(m.at).toLocaleString()}>{when(m.at)}</time>
       </div>
     );
   }
   if (m.system) return <SystemLine room={room} m={m} />;
+  // Arugula #2219: a call, as one item, with what it posted in its thread.
+  if (m.call && m.deleted === null) return <CallItemMessage room={room} m={m} call={m.call} inThread={inThread} />;
   // M257: an agent session's card, drawn live in place of its message.
   if (sessionOf(m) && m.deleted === null) return <SessionCardMessage room={room} m={m} />;
   // Arugula #214: what a session still needs from its asker, as a form.
@@ -776,7 +807,7 @@ export function RoomMessage({
                 webhook
               </Chip>
             )}
-            {m.via && !said && !githubLogin(m) && !ciName(m) && !webhookName(m) && (
+            {m.via && !said && !githubLogin(m) && !ciName(m) && !webhookName(m) && !isArugulaLine(m) && (
               <Chip kind="tag" title={answerVia(m, name)?.title ?? `Posted for ${name} by ${m.via}, where they wrote it`} data-via={m.via}>
                 via {answerVia(m, name)?.label ?? m.via}
               </Chip>
@@ -801,12 +832,17 @@ export function RoomMessage({
             }}
           />
         ) : (
-          m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
+          // A call's summary (Arugula #1923) draws from its fields.
+          m.summary ? (
+            <CallSummaryBody room={room} m={m} s={m.summary} />
+          ) : (
+            m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
+          )
         )}
         {m.edited !== null && !editing && <span class="thread-tag" title={new Date(m.edited).toLocaleString()}>(edited)</span>}
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
-        {!editing && m.text && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
+        {!editing && m.text && !m.summary && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
         {m.pane && <PaneChip pane={m.pane} quote={m.quote} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
@@ -1019,6 +1055,7 @@ export function RoomCompose({
   thread,
   threadAgents,
   still,
+  autofocus,
   target,
 }: {
   room: ChatRoom;
@@ -1036,6 +1073,8 @@ export function RoomCompose({
   threadAgents?: ChatThreadAgent[];
   /** Doesn't take focus when it opens (`RoomBody`'s `embedded`). */
   still?: boolean;
+  /** Takes focus when it opens, whatever `phone` and `still` say (`RoomBody`'s). */
+  autofocus?: boolean;
   /** The kit Composer's look, with this line under it (`RoomBody`'s `target`). */
   target?: string;
 }) {
@@ -1056,7 +1095,7 @@ export function RoomCompose({
   const [picking, setPicking] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const files = useAttachments(room.id, setError);
+  const files = useAttachments(room.id, setError, key);
   // "Notify anyway" (#115): for the next message only.
   const [anyway, setAnyway] = useState(false);
   const paused = room.kind === "dm" && !!room.with?.dnd;
@@ -1069,8 +1108,8 @@ export function RoomCompose({
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => keepDraft(key, text), [key, text]);
   useEffect(() => {
-    if (!phone && !still) input.current?.focus();
-  }, [phone, still]);
+    if (autofocus || (!phone && !still)) input.current?.focus();
+  }, [phone, still, autofocus]);
   useLayoutEffect(() => {
     const el = input.current;
     if (!el) return;

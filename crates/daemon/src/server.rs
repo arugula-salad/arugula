@@ -80,6 +80,8 @@ pub struct App {
     /// The schedules this daemon keeps, kept to sessions' names
     /// (`schedules`, Arugula #1768).
     pub schedules: crate::schedules::Store,
+    /// Which sessions are characters (Arugula #1906). Memory only.
+    pub characters: crate::characters::Characters,
 }
 
 impl App {
@@ -120,6 +122,7 @@ impl App {
             agent_mentions,
             local_watches,
             schedules,
+            characters: Default::default(),
         })
     }
 

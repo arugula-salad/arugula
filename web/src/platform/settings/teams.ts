@@ -42,8 +42,21 @@ export interface AskedTeam {
   owners: string[];
 }
 
-/** What the read said: the teams, those it waits on, or why it failed. */
-type Read = { teams: HubTeam[]; asked: AskedTeam[] } | { err: string };
+/** An invite to this account by its GitHub login or email (Arugula
+ * #1830): only it and the team's owners see it. */
+export interface InvitedTeam {
+  /** The invite's id. */
+  id: string;
+  team: string;
+  name: string;
+  role: TeamRole;
+  by_name: string;
+  expires: number;
+}
+
+/** What the read said: the teams, those it waits on, those inviting it,
+ * or why it failed. */
+type Read = { teams: HubTeam[]; asked: AskedTeam[]; invited: InvitedTeam[] } | { err: string };
 
 let known: Promise<Read> | null = null;
 const listeners = new Set<() => void>();
@@ -51,9 +64,9 @@ const listeners = new Set<() => void>();
 function read(): Promise<Read> {
   known ??= platformFetch("/api/teams", { credentials: "same-origin" }).then(
     async (r): Promise<Read> => {
-      const v = (await r.json().catch(() => ({}))) as { teams?: HubTeam[]; asked?: AskedTeam[]; error?: string };
+      const v = (await r.json().catch(() => ({}))) as { teams?: HubTeam[]; asked?: AskedTeam[]; invited?: InvitedTeam[]; error?: string };
       if (!r.ok) return { err: v.error ?? `Request failed (${r.status})` };
-      return { teams: v.teams ?? [], asked: v.asked ?? [] };
+      return { teams: v.teams ?? [], asked: v.asked ?? [], invited: v.invited ?? [] };
     },
     (e: Error): Read => ({ err: e.message }),
   );
@@ -85,4 +98,27 @@ export function useTeams(): Read | null {
     return () => void (live = false);
   }, [n]);
   return got;
+}
+
+/** Join a team an invite to this account is for, or turn it down; the
+ * teams are read again either way. */
+export async function answerInvite(id: string, join: boolean): Promise<void> {
+  try {
+    await hubCall("POST", `/api/me/team-invites/${encodeURIComponent(id)}/${join ? "accept" : "decline"}`, {});
+  } finally {
+    reloadTeams();
+  }
+}
+
+/** An invite to a person, as the team's owners see it. */
+export interface PersonInvite {
+  id: string;
+  role: TeamRole;
+  /** The login or address typed. */
+  to: string;
+  /** Their name, when it matched an account. */
+  to_name: string;
+  email: boolean;
+  by_name: string;
+  expires: number;
 }

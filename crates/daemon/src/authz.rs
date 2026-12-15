@@ -282,6 +282,10 @@ mod tests {
             (&p, "/api/setup/claude", Policy::Owner),
             (&p, "/api/setup/hooks", Policy::Owner),
             (&p, "/api/setup/agents/claude", Policy::Owner),
+            // Arugula #2203: Sign in with Claude answers a subscription's token.
+            (&p, "/api/hosted/claude-login", Policy::Owner),
+            (&Method::DELETE, "/api/hosted/claude-login", Policy::Owner),
+            (&p, "/api/hosted/claude-login/code", Policy::Owner),
         ] {
             assert_eq!(policy(m, path), want, "{m} {path}");
         }

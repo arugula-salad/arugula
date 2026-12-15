@@ -242,7 +242,7 @@ test("setting the flag on the running daemon brings it all back, with no restart
     guest_ssh: true,
     remote_input: true,
     chief_of_staff: true,
-    flags: ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation"],
+    flags: ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation", "call-transcriber"],
   });
 
   await open(page);

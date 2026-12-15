@@ -1,6 +1,9 @@
 #!/bin/sh
 # macos-sign app PATH.app | dmg PATH.dmg: sign with the Developer ID,
-# notarize and staple (#177). Needs these secrets in the environment:
+# notarize and staple (#177). macos-sign bin FILE...: the same for bare
+# binaries, the daemon release's arugulad and arugula (`just dist`, #2156,
+# #1303), notarized in one submission and not stapled (a bare binary takes
+# no ticket: Gatekeeper looks it up). Needs these secrets in the environment:
 #
 #   APPLE_CERTIFICATE           the Developer ID Application certificate
 #                               and key, a base64 .p12
@@ -32,12 +35,20 @@
 set -eu
 what=$1
 path=$2
-[ -e "$path" ] || { echo "macos-sign: no $path" >&2; exit 2; }
+shift
+for f in "$@"; do
+  [ -e "$f" ] || { echo "macos-sign: no $f" >&2; exit 2; }
+done
 if [ -z "${APPLE_CERTIFICATE:-}" ]; then
   case "${GITHUB_REF:-}" in
     refs/tags/app-v*)
       echo "macos-sign: refusing to release $(basename "$path") ad-hoc signed: the APPLE_CERTIFICATE secret isn't set (#1647)" >&2
       exit 1
+      ;;
+    # A daemon release still goes out, ad-hoc as before: the app runs a
+    # downloaded daemon only when it's ours (#2156), so nothing trusts it.
+    refs/tags/v*)
+      echo "::warning::macos-sign: the Mac binaries go out ad-hoc signed: the APPLE_CERTIFICATE secret isn't set (#1303)"
       ;;
   esac
   echo "macos-sign: skipped for $(basename "$path"): the APPLE_CERTIFICATE secret isn't set (#177); it stays ad-hoc signed"
@@ -144,6 +155,11 @@ sign() { "$rcodesign" sign --pem-file "$tmp/key.pem" --pem-file "$tmp/cert.pem" 
 notarize() {
   xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
 }
+# Signed by our Developer ID, not only validly.
+ours() {
+  codesign -dvv "$1" 2>&1 | grep -qxF "Authority=$APPLE_SIGNING_IDENTITY" ||
+    { echo "macos-sign: $(basename "$1") isn't signed by $APPLE_SIGNING_IDENTITY" >&2; exit 1; }
+}
 
 case "$what" in
   app)
@@ -171,6 +187,27 @@ case "$what" in
     xcrun stapler staple "$path"
     spctl --assess --type open --context context:primary-signature -vv "$path"
     ;;
-  *) echo "macos-sign: app or dmg" >&2; exit 2 ;;
+  bin)
+    # Hardened runtime, no entitlements: as the app signs its copies of
+    # these, which run as its launch agent.
+    mkdir "$tmp/bin"
+    i=0
+    for f in "$@"; do
+      sign --code-signature-flags runtime "$f"
+      codesign --verify --strict "$f"
+      ours "$f"
+      i=$((i + 1))
+      cp "$f" "$tmp/bin/$i-$(basename "$f")"
+    done
+    ditto -c -k "$tmp/bin" "$tmp/notarize.zip"
+    # notarytool's --wait ends well for a rejected submission too: read
+    # its verdict.
+    notarize "$tmp/notarize.zip" | tee "$tmp/notary.log"
+    grep -q 'status: Accepted' "$tmp/notary.log" ||
+      { echo "macos-sign: notarization didn't accept the binaries (above: \`xcrun notarytool log ID\` says why)" >&2; exit 1; }
+    echo "macos-sign: $* signed and notarized"
+    exit 0
+    ;;
+  *) echo "macos-sign: app, dmg or bin" >&2; exit 2 ;;
 esac
 echo "macos-sign: $(basename "$path") is signed, notarized and stapled"

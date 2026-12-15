@@ -176,6 +176,22 @@ pub struct Config {
     /// whatever the block or the project is called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// The character it is, by the row its start was given (Arugula #1910):
+    /// `{id, template, zone, project}`, so its calls to control carry the
+    /// character's credential after a restart too. No secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character: Option<Value>,
+    /// The character it is on calls only (Arugula #2140): a board's lead's
+    /// `lead` character, `{id, template, zone, project, session, board,
+    /// name}`, which control answered its taking the lead with. Its talker
+    /// goes by it; its own calls stay the machine's. No secret.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_character: Option<Value>,
+    /// Which recipe a character's block runs now (Arugula #2167): a mark of
+    /// the text its first prompt or a later wake gave it, so a wake knows
+    /// when Arugula's is newer. Set by the daemon, never a viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe_mark: Option<String>,
     /// The name a ladder start's answer gave it before its title named it
     /// (Arugula #1788). An @mention by it still reaches the block; it is
     /// shown to no one.
@@ -602,16 +618,18 @@ impl crate::features::Feature for AgentBlock {
 
     fn routes(&self, r: axum::Router<Arc<crate::server::App>>) -> axum::Router<Arc<crate::server::App>> {
         use arugula_proto::op::ops::{
-            ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneConversationOf,
-            PaneSessionSignal,
+            ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, ConversationsViewSet,
+            PaneConversationOf, PaneRestartAgent, PaneSessionSignal,
         };
         use arugulad_base::ops::OpRoutes;
         r.op_of::<ConversationsList, AgentBlock>()
             .op_of::<ConversationOpen, AgentBlock>()
             .op_of::<ConversationContinue, AgentBlock>()
+            .op_of::<ConversationsViewSet, AgentBlock>()
             .op_of::<PaneSessionSignal, AgentBlock>()
             .op_of::<ConversationSessionSignal, AgentBlock>()
             .op_of::<PaneConversationOf, AgentBlock>()
+            .op_of::<PaneRestartAgent, AgentBlock>()
     }
 }
 
@@ -4104,6 +4122,22 @@ impl Block for Agent {
             }
             "set_work" => self.set_work(&args),
             "set_model" => self.set_model(&args),
+            // Arugula #2140: its lead character's row, or null to let it go.
+            "set_call_character" if args.is_object() || args.is_null() => {
+                self.inner.lock().unwrap().cfg.call_character = Some(args).filter(|a| !a.is_null());
+                self.changed();
+                Ok(json!({}))
+            }
+            "set_call_character" => Err("set_call_character takes a character's row, or null".into()),
+            // Arugula #2167: the recipe it was given last.
+            "set_recipe_mark" => match args["mark"].as_str().map(str::trim).filter(|m| !m.is_empty()) {
+                Some(m) => {
+                    self.inner.lock().unwrap().cfg.recipe_mark = Some(m.to_owned());
+                    self.changed();
+                    Ok(json!({}))
+                }
+                None => Err("set_recipe_mark takes a mark".into()),
+            },
             "state" => Ok(self.state()),
             "spend" => {
                 let (cost, tokens) = self.inner.lock().unwrap().spend();
@@ -4120,6 +4154,8 @@ impl Block for Agent {
         // M184: on a hosted machine, its transcript goes to the project.
         arugulad_base::hosted::archive::closed(&self.ctx.rt, self.transcript());
         let mut g = self.inner.lock().unwrap();
+        // Arugula #1910: a character's credential goes with its session.
+        arugulad_base::acting::closed(&self.ctx.rt, g.cfg.session.as_deref());
         g.closing = true;
         // #662: the run loop stops at `closing`, before `Msg::Closed` could
         // tell its mentions. The running turn's is dropped, unless its

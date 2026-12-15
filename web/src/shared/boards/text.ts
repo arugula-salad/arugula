@@ -157,6 +157,17 @@ export function closedWithLine(live: Pick<BoardLive, "closed_with" | "closed_by"
   return `closed with ${live.closed_with}${live.closed_by ? `, by ${live.closed_by}` : ""}`;
 }
 
+/** What a row's Plane item says that its work doesn't (Arugula #1857), as a
+ * muted chip beside its note: `Plane says In Progress · nothing attached`, or
+ * `merged; Plane still open`, with Plane's state and what's attached as its
+ * hover. A kind this client doesn't know shows its text all the same. Null
+ * when there's none. */
+export function planeHint(r: { live?: Pick<BoardLive, "plane_hint"> | null }): { kind: string; text: string; title: string } | null {
+  const h = r.live?.plane_hint;
+  if (!h?.text) return null;
+  return { kind: h.kind, text: h.text, title: h.title || h.text };
+}
+
 /** How long ago a stall began, to the minute, as the wire's `ago` says it: `42m`, `3h5m`, `2d` (#404). */
 export function stalledFor(since: number, now: number): string {
   const m = Math.max(0, Math.floor((now - since) / 60_000));
@@ -561,6 +572,18 @@ export interface OpenPr {
   label: string;
 }
 
+/** The agent block a row's PR reviews beside (Arugula #1789): the newest
+ * one holding the row, as its machine and pane. None for a row no agent
+ * holds, such as a coworker's PR. */
+export function rowAgent(r: Pick<BoardRow, "attachments">): { machine: string; pane: number } | undefined {
+  for (const a of [...r.attachments].reverse()) {
+    const p = a.pointer;
+    const pane = p.kind === "block" ? Number(p.pane.replace(/^%/, "")) : NaN;
+    if (p.kind === "block" && holdsRow(a) && Number.isInteger(pane)) return { machine: p.machine, pane };
+  }
+  return undefined;
+}
+
 /** The board's open PRs, each once, in the board's order: a row's own PR, then those attached to it as work. */
 export function openPrs(v: Pick<BoardView, "zones">): OpenPr[] {
   const out: OpenPr[] = [];
@@ -816,7 +839,7 @@ export function boardItems(rows: Pick<BoardRow, "id" | "pointer">[], items: Inbo
 /** Who an item waits on, as a NeedRow says it: "you", or the teammate's name. */
 export const itemFor = (i: Pick<InboxItem, "for">, me: string | null, name: (account: string) => string): string => (i.for && me && i.for !== me ? name(i.for) : "you");
 
-/** An ask on a row, as the A2P row draws it, on its issue `#number` if it has one: the option it recommends first (`y`, #1580), and marked. */
+/** An ask on a row, as the A2P row draws it, on its issue `#number` if it has one: the option it recommends first (`y`, #1580), and marked; your own words too, as "Something else…" (Arugula #2048). */
 export function askNeed(a: BoardAsk, number: number | undefined, now: number): Need {
   const options = [...a.options].sort((x, y) => Number(y === a.recommend) - Number(x === a.recommend));
   return {
@@ -826,8 +849,9 @@ export function askNeed(a: BoardAsk, number: number | undefined, now: number): N
     for: a.mine ? "you" : a.who_name || "someone",
     subject: number ? { kind: "issue", id: `#${number}` } : undefined,
     why: a.why || undefined,
-    answer: a.can_answer ? { via: "card", even: true, options: options.map((o) => ({ id: o, label: o, recommended: o === a.recommend })) } : undefined,
-    age: stalledFor(a.created_at, now),
+    answer: a.can_answer ? { via: "card", even: true, typed: true, options: options.map((o) => ({ id: o, label: o, recommended: o === a.recommend })) } : undefined,
+    // An answered ask's card (chat's preview) has no asked-at: no age, not one since 1970 (#2049).
+    age: a.created_at ? stalledFor(a.created_at, now) : "",
   };
 }
 

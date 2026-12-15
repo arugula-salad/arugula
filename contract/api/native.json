@@ -11,6 +11,14 @@
   ],
   "out": [
     {
+      "match": "^/api/chat/rooms/\\{id\\}/guided",
+      "why": "Guided sessions are run on the web and the desktop first (Arugula #2240); the native apps' pane is Arugula #2241"
+    },
+    {
+      "match": "^/api/chat/rooms/\\{id\\}/summaries/",
+      "why": "A call summary's proposals are made on the web first (Arugula #1923), as calls are"
+    },
+    {
       "match": "/threads/{seq}/agents",
       "why": "The strip of a thread's agents is on the web for now (Arugula #646)"
     },
@@ -69,6 +77,10 @@
     {
       "match": "/agent-tokens",
       "why": "Agent tokens stay on the web"
+    },
+    {
+      "match": "/characters/\\{id\\}/revoke$",
+      "why": "A project owner revokes a character's reach over the project on the web, as an agent token's (Arugula #1929)"
     },
     {
       "match": "/projects/\\{project\\}/grants$",
@@ -319,6 +331,23 @@
       "request": "ChatRoomChange",
       "response": "ChatRoom"
     },
+    "POST /api/chat/rooms/{id}/call": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#person",
+      "response": "ChatCallTicket"
+    },
+    "GET /api/chat/rooms/{id}/call/characters": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#call_characters",
+      "response": "CallCharacters"
+    },
+    "POST /api/chat/rooms/{id}/call/characters": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#add_call_character",
+      "request": "CallCharacterAdd",
+      "response": "CallCharacter"
+    },
+    "DELETE /api/chat/rooms/{id}/call/characters/{key}": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#remove_call_character",
+      "response": "CallCharacter"
+    },
     "POST /api/chat/rooms/{id}/files": {
       "handler": "crates/platform-chat/src/chat/files.rs#upload",
       "query": "ChatUploadQuery",
@@ -517,6 +546,10 @@
       "handler": "crates/platform-chat/src/chat.rs#staff_room",
       "response": "ChatRoom"
     },
+    "POST /api/chat/projects/{project}/staff/call": {
+      "handler": "crates/platform-chat/src/chat/calls.rs#staff_call",
+      "response": "ChatStaffCall"
+    },
     "GET /api/chat/threads": {
       "handler": "crates/platform-chat/src/chat/threads.rs#followed",
       "response": "ChatThreads"
@@ -694,6 +727,10 @@
       "handler": "crates/platform/src/boards.rs#create_route",
       "request": "NewBoard",
       "response": "BoardView"
+    },
+    "GET /api/projects/{project}/characters": {
+      "handler": "crates/platform-chat/src/chat/character_list.rs#list",
+      "response": "ProjectCharacters"
     },
     "GET /api/projects/{project}/docs": {
       "handler": "crates/platform/src/project_docs.rs#list_route",

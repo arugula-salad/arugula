@@ -169,10 +169,26 @@ lasts, and reads it again when the lock lifts (
 | **Pane thread**, **session thread** | A room about one pane, or about a session (a group of tabs), on a machine | `th_` |
 | **Reply thread** | A message and its replies, in any room. Who follows one is in `chat_thread_reads`, and `read_thread`'s `thread` names one by its first message | Room + seq |
 | **Mention** | Naming a person, machine or agent in a message | Room + seq + machine |
+| **Guided session** | A script (a Doc section's steps) run through on a room's call, with its clock, each step's state and a log of notes, snags, questions and answers (Arugula #2240), each by who made the move and, for words heard on the call, who said them (Arugula #2258). Platform `guided_sessions` and `guided_entries`; at most one running in a room | `gds_` |
 
 "Thread" alone is a room: a pane thread, session thread or object thread, as
 the `read_thread` and `post_thread` tools and the `threads.read` power mean
 it. Say "reply thread" for a message and its replies.
+
+A guided session is always said in full: "session" alone is a group of tabs
+(above). A call has no id of its own, it's its room's current call, so a
+guided session is found by its room ([crates/control-wire/src/guided.rs](../crates/control-wire/src/guided.rs)).
+When it ends, control raises one card for its runner (Arugula #2243): an
+approval card whose proposed rows become native issues on a board when it's
+approved ([crates/control-wire/src/guided_card.rs](../crates/control-wire/src/guided_card.rs)).
+A proposed row is only the card's until then: it isn't a board's row, and
+has no id of its own outside the card. Its **clips** (Arugula #2244) come from
+the guided session's screen recording, which stays on the machine that
+recorded it. Each clip and its still is cut there around one snag or note,
+and is kept by that log entry (its `seq`), not by the row, so a row edited or merged on the card
+keeps its own. They're chat files: in a reply under the card in the staff
+room, and once the row is filed, again in its issue's thread. A native issue
+has no files of its own, only its thread's.
 
 ## What a project holds
 
@@ -331,7 +347,7 @@ and in the CLI's help, and fails on any outside the phrases this table allows.
 | Don't say | For | Say | Allowed in |
 |---|---|---|---|
 | box, boxes | A Cloud workspace or a hosted machine | Cloud workspace, hosted machine, machine | Hud and studio apps: `hud box`, `studio app box`, `studio app's box`, `an app's box`, `a box with its own agent`, `its box's chat tabs`, `follow the box with the app's follower link`, `the link the box's owner made`. A host reached over ssh: `a box you can ssh into`, `user@box`, `[user@]box`, `https://box.`, `that box, set up over ssh`, `on a box a client reaches over ssh`, `a box over ssh`, `--ssh box` |
-| zone, zones | A board's lane or group | lane, group | `time zone`, `--tz ZONE`, `Zone:Read` |
+| zone, zones | A board's lane or group | lane, group | `time zone`, `--tz ZONE`, `Zone:Read`, `scope zone`, `a character's zone` (aru-145: the projects one team, or one account, owns) |
 
 ## Don't merge these
 

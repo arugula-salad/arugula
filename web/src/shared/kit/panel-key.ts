@@ -22,7 +22,14 @@ export type PanelTarget =
       /** A line over its transcript ("Also leads: …"). */
       note?: string;
     }
-  | { kind: "thread"; room: string; parent?: number; title: string };
+  | {
+      kind: "thread";
+      room: string;
+      parent?: number;
+      title: string;
+      /** Its box takes focus once it opens: the place opened it to write in (Tell a board, Arugula #1819). */
+      autofocus?: boolean;
+    };
 
 /** `agent:<machine>:<session|%pane>` or `thread:<room>[:<parent>]`. */
 export const panelKey = (t: PanelTarget): string =>
@@ -33,7 +40,7 @@ export const CHIEF_KEY = "chief";
 
 /** Whether `t` is `project`'s chief of staff (Arugula #1856): by its
  * session's name, else the session's in its pane (`paneSession`), else its
- * title. Its tab is the chief of staff's, which follows the staff room's
+ * title, each by the project's character row first (Arugula #1908). Its tab is the chief of staff's, which follows the staff room's
  * lead, so what one put up (an item, a link, a Needs you row) opens the
  * block that leads now, never an ended one of its name. */
 export const chiefTarget = (t: PanelTarget, project: string, paneSession?: string | null): boolean =>

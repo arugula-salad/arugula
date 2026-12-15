@@ -8,12 +8,13 @@ import { chat } from "../shared/chat-store";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { usePlatformApi } from "../shared/platform-api";
 import { MaintenanceNote } from "../shared/ui/maintenance-note";
+import { CallDock } from "../shared/chat/call-bar";
 import { PageGuard } from "../shared/ui/guard";
 import { PageHeader } from "../shared/ui/page-header";
 import { PlatformBar } from "./bar";
 import { PlaceViews, WithRail } from "./rail";
 import { homes, movedHome, names, resolve, roomElsewhere, roomTitle, teamProject } from "./links";
-import { currentProject, entryPath, type Entry } from "./current-project";
+import { currentProject, entryPath, homeProject, type Entry } from "./current-project";
 import { slugIn } from "./paths";
 import { arrive, openingChat } from "./chat-nav";
 import { current, go, onRoute, pathOf, popCount, pushCount, useRoute, type Route } from "./router";
@@ -100,13 +101,19 @@ function Routed() {
   if (r.page === "chat")
     return (
       <PageGuard at={at} frame={inShell}>
-        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread, view: r.view, q: r.q, all: r.all }}><Toast /></ChatPage>
+        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread, view: r.view, q: r.q, all: r.all }}>
+          <Toast />
+          <PageCall />
+        </ChatPage>
       </PageGuard>
     );
   if (r.page === "dm")
     return (
       <PageGuard at={at} frame={inShell}>
-        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread }}><Toast /></ChatPage>
+        <ChatPage project={r.project} route={{ room: r.room, msg: r.msg, thread: r.thread }}>
+          <Toast />
+          <PageCall />
+        </ChatPage>
       </PageGuard>
     );
   // A machine's page has its own header (Arugula #989): the rail, then it.
@@ -181,17 +188,28 @@ function body(r: Route, lost: string | null) {
 }
 
 /** A shell button's place (`/?to=docs`): in the current project once the page
- * knows the reader's, else the global page. */
+ * knows the reader's, else the last one you were in, else your only one (a
+ * new account's, Arugula #2162), else the global page. */
 function Entering({ to }: { to: Entry }) {
   useSubscribe((fn) => session.subscribe(fn));
-  const ready = session.state === "ready";
+  useSubscribe(subscribeSeen);
+  // The last project is a pref: wait for them, as useWhereIWas does.
+  const ready = session.state === "ready" && seenReady();
   useEffect(() => {
     if (!ready) return;
     // The shell's Chat button hands over by a page load: still opened from the app.
     if (to === "chat") openingChat();
-    go(entryPath(to, session.project(currentProject()), names), true);
+    const project = homeProject(session.projects, currentProject(), lastProject());
+    go(entryPath(to, project ? session.project(project) : undefined, names), true);
   }, [ready]);
   return <p class="platform-section dim">Finding it…</p>;
+}
+
+/** A thread's call, docked on the page while its room isn't on screen
+ * (Arugula #1921). */
+function PageCall() {
+  const { nav } = usePlatformApi();
+  return <CallDock open={(room) => nav.openRoom(room)} />;
 }
 
 /** `page`: the page's address, for its guard. */
@@ -211,6 +229,7 @@ function Shell({ page, children }: { page?: string; children: preact.ComponentCh
         </main>
       </WithRail>
       <Toast />
+      <PageCall />
     </div>
   );
 }
@@ -235,6 +254,7 @@ function MachinesShell({ project, at, page }: { project: string; at: MachineAt; 
         </PageGuard>
       </WithRail>
       <Toast />
+      <PageCall />
     </div>
   );
 }
@@ -305,7 +325,9 @@ let reopening = location.pathname === "/" && location.search === "";
 
 /** Keep where you are, per project (the switcher opens a project there);
  * and on opening the app, go to your last project's Overview once your prefs
- * and projects have loaded. With no project kept, the list stays. */
+ * and projects have loaded. With no project kept, your one project's
+ * Overview: a new account's, just signed in (Arugula #2077). With several,
+ * the list stays. */
 function useWhereIWas(r: Route) {
   useSubscribe(subscribeSeen);
   const ready = session.state === "ready";
@@ -315,12 +337,13 @@ function useWhereIWas(r: Route) {
     notePlace(r, path);
   }, [path]);
   useEffect(() => {
-    if (!reopening || r.page !== "home" || r.to || !ready || !seenReady()) return;
+    // No projects listed yet: wait for them rather than settle on the list.
+    if (!reopening || r.page !== "home" || r.to || !ready || !seenReady() || !session.projects.length) return;
     reopening = false;
-    const project = lastProject();
-    if (!project || !session.project(project)) return;
+    const project = homeProject(session.projects, lastProject());
+    if (!project) return;
     go(pathOf({ page: "project", project }, names), true);
-  }, [r.page, ready, seenReady()]);
+  }, [r.page, ready, seenReady(), session.projects.length]);
 }
 
 /** The tab's title for the route (UI audit #159), as names arrive. */

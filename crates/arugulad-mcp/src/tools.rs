@@ -13,7 +13,7 @@ use std::{ops::Deref, sync::Arc, time::Duration};
 
 use futures_util::future::BoxFuture;
 
-use arugula_control_wire::boards::IssueRef;
+use arugula_control_wire::{boards::IssueRef, sessions::AgentCharacter};
 use arugula_proto::{
     Attention, BlockType, PaneId, Policy,
     api::{ActRequest, HistoryEntry, HistoryKind, OpenRequest, RunRequest, WaitResult},
@@ -64,6 +64,60 @@ impl<'a> Deref for ToolCall<'_, 'a> {
 /// The last lines a finished command's result carries.
 const TAIL_LINES: usize = 40;
 
+/// The grants `t` needs (its template's `grants`) that this machine
+/// doesn't hold, over `project` (named `name`) and over its person's DMs
+/// (Arugula #2168). Control's reach lists each power a scope's grants
+/// give, and `boards.write` reads too.
+fn grants_missing(
+    t: &arugula_proto::characters::Template,
+    project: &str,
+    name: &str,
+    threads: &[crate::mcp::results::ThreadScope],
+    boards: &[crate::mcp::results::BoardsProject],
+) -> Vec<results::MissingGrant> {
+    let held = |kind: &str, id: Option<&str>, power: &str| {
+        let has = |p: &str| {
+            threads.iter().any(|s| s.kind == kind && id.is_none_or(|i| s.id == i) && s.powers.iter().any(|x| x == p))
+                || (kind == "project"
+                    && boards.iter().any(|b| Some(b.id.as_str()) == id && b.powers.iter().any(|x| x == p)))
+        };
+        has(power) || (power == "boards.read" && has("boards.write"))
+    };
+    let name = if name.is_empty() { project } else { name };
+    let over = |kind: &str, id: Option<&str>, name: &str, powers: &[String]| {
+        powers
+            .iter()
+            .filter(|p| !held(kind, id, p))
+            .map(|p| results::MissingGrant {
+                power: p.clone(),
+                scope: kind.to_owned(),
+                id: id.unwrap_or_default().to_owned(),
+                name: name.to_owned(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut out = over("project", Some(project), name, &t.grants.project);
+    out.extend(over("account", None, "your person's DMs", &t.grants.dms));
+    out
+}
+
+/// What `start_agent` says of the grants a chief of staff lacks: each, by
+/// scope, and that only its person gives them, on one card.
+fn missing_said(missing: &[results::MissingGrant]) -> String {
+    let mut scopes: Vec<(&str, Vec<&str>)> = vec![];
+    for m in missing {
+        match scopes.iter_mut().find(|(n, _)| *n == m.name) {
+            Some((_, p)) => p.push(&m.power),
+            None => scopes.push((&m.name, vec![&m.power])),
+        }
+    }
+    let each: Vec<String> = scopes.iter().map(|(n, p)| format!("{} over {n}", p.join(", "))).collect();
+    format!(
+        "This machine lacks grants it needs: {}. It can't use them until your person allows them, in one go, on its tab in the Overview (Chief of staff, Allow); you can't grant them",
+        each.join("; ")
+    )
+}
+
 /// Permission modes that approve everything (Claude Code's, codex-acp's):
 /// start_agent won't start an agent in one (#163), here or for a board.
 use arugulad_base::ladder::SKIPS_CHECKS;
@@ -72,8 +126,19 @@ use arugulad_base::ladder::SKIPS_CHECKS;
 /// names another, with the project's name after it (Arugula #1340): for
 /// people to read. Nothing goes by it: see [`chief_session`].
 const CHIEF_TITLE: &str = arugula_control_wire::sessions::CHIEF_OF_STAFF;
-/// Control's refusal of a staff room in a personal project, word for word.
-const PERSONAL_CHIEF: &str = "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.";
+/// What a person's personal projects are together (Arugula #1909, aru-145):
+/// one zone, the account's, with one chief of staff and one home for all
+/// of them. Its block's title and what it's said to lead name it so.
+const PERSONAL_ZONE: &str = "Personal";
+
+/// Where `project`'s chief of staff works, for people to read: its name,
+/// or [`PERSONAL_ZONE`] for a personal project's, which works them all.
+fn chief_place(project: &crate::mcp::issues::Chosen) -> &str {
+    match project.person {
+        Some(_) => PERSONAL_ZONE,
+        None => &project.name,
+    }
+}
 
 /// [`CHIEF_TITLE`] for the project named `project`.
 fn chief_title(project: &str) -> String {
@@ -91,6 +156,31 @@ fn chief_session(project: &str) -> String {
     arugula_control_wire::sessions::chief_session(project)
 }
 
+/// The character a start names (Arugula #1907): `character`, a template's
+/// word, or a template's recipe name (`recipe` chief-of-staff, its name
+/// from before templates). Both, when they're one template: what Start on
+/// the Overview sends, so a daemon from before `character` starts it too.
+fn character_of_start(a: &StartAgentArgs) -> Result<Option<&'static arugula_proto::characters::Template>, String> {
+    use arugula_proto::characters::{COS, by_recipe, template};
+    let recipe = a.recipe.as_deref().map(str::trim).filter(|r| !r.is_empty());
+    let Some(word) = a.character.as_deref().map(str::trim).filter(|c| !c.is_empty()) else {
+        return Ok(recipe.and_then(by_recipe));
+    };
+    let t = template(word).ok_or_else(|| format!("character {word}: no such character here (there's {COS})"))?;
+    // Every start of a character is a chief of staff's (its prompt, its
+    // staff room): only `cos` starts (Arugula #2140). A board's lead becomes
+    // its `lead` character when it takes the lead.
+    if t.word != COS {
+        return Err(format!(
+            "character {word} isn't started: a board's lead in an agent block is one once it takes the lead (board_write lead_board)"
+        ));
+    }
+    match recipe {
+        Some(r) if by_recipe(r) != Some(t) => Err(format!("character {word} and recipe {r} are two agents: give one")),
+        _ => Ok(Some(t)),
+    }
+}
+
 /// How long a new chief of staff is given to start before the one it
 /// replaces is closed all the same (Arugula #1501).
 const CHIEF_START: Duration = Duration::from_secs(60);
@@ -99,7 +189,8 @@ const CHIEF_START: Duration = Duration::from_secs(60);
 /// #1340), and what becomes of it.
 enum Before {
     /// An agent block on another machine: it's told, and hands over its
-    /// place in the log in staff.
+    /// place in the log in staff, and an older recipe's notes file too
+    /// (Arugula #1927).
     Machine { machine_name: String, session: String },
     /// A hosted agent session (`ses_…`): it's stopped.
     Hosted { session: String },
@@ -116,7 +207,7 @@ fn handover(before: &(String, Before)) -> String {
         Before::Machine { machine_name, session } => {
             let on = if machine_name.is_empty() { "another machine" } else { machine_name };
             format!(
-                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down; its notes Doc, pinned in staff, is yours: see \"Taking over\"."
+                "You take over from {session} on {on}, which led your person's staff room until now. It's told to stand down; its notes Doc, pinned in staff, is yours, or with none, its stand-down post gives you its notes: see \"Taking over\"."
             )
         }
         Before::Hosted { session } => format!(
@@ -155,6 +246,9 @@ struct ForgeOpen {
     /// A project's own issue's project (M203): `#N` is its issue then.
     #[serde(skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// Arugula #1789: a PR opened to review it, its Files first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    review: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -477,6 +571,11 @@ pub struct StartAgentArgs {
     /// skills and MCP servers.
     #[serde(default)]
     pub recipe: Option<String>,
+    /// For claude: the character to start, by its template's word: `cos`
+    /// is your person's chief of staff, the same as recipe
+    /// `chief-of-staff` (giving both is the same).
+    #[serde(default)]
+    pub character: Option<String>,
     /// A model to switch to (`haiku`, ...).
     #[serde(default)]
     pub model: Option<String>,
@@ -526,7 +625,9 @@ pub struct StartAgentArgs {
     /// A board it works for, under the board's grant (aru-143): with issue,
     /// an issue agent on that issue's row; without, the board's lead. It
     /// runs Claude Code (with recipe, wearing it), in a new worktree of that
-    /// machine's clone of cwd's repo (or your pane's), and control checks
+    /// machine's clone of cwd's repo (or your pane's: its main clone when
+    /// it's a worktree); an issue agent with neither in a clone is refused,
+    /// as is a recipe it can't find there, and control checks
     /// the board's grant first (its machines, how many agents at once, not
     /// lapsed or revoked) and that the machine is online. It opens in a tab
     /// of its own there. A lead runs board-lead's instructions first, an
@@ -536,6 +637,8 @@ pub struct StartAgentArgs {
     /// that Cloud workspace if the grant names it (woken if it's paused):
     /// it works in the issue's thread, where your posts are its prompts,
     /// and its PR is sent from its card. Only prompt, issue and take apply.
+    /// The answer has no block then: agent_session has its ses_…, and you
+    /// follow it in the issue's thread or with wait {agent_session}.
     #[serde(default)]
     pub board: Option<String>,
     /// With board and issue: the Cloud workspace to run the issue's agent
@@ -545,7 +648,7 @@ pub struct StartAgentArgs {
     pub cloud_workspace: Option<String>,
     /// With board: another of your machines to start it on, by name or id.
     /// Default: this one. One that's offline is refused, naming the grant's
-    /// machines that are online.
+    /// machines that are online. A Cloud workspace is as cloud_workspace.
     #[serde(default)]
     pub to: Option<String>,
     /// With issue (also with board): take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
@@ -724,6 +827,9 @@ pub struct OpenPrArgs {
     /// Hold its merge while you finish: why, in a few words (shown as "Held by you: …"). Shows the block and holds it in one call; draft kind merge or release lets it go.
     #[serde(default)]
     pub hold: Option<String>,
+    /// For the user to review it: it opens on its Files.
+    #[serde(default)]
+    pub review: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -958,7 +1064,7 @@ static SHOW: &[ShowSpec] = &[
     ShowSpec {
         kind: Kind {
             name: "pr",
-            description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
+            description: "A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own forge login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.",
             schema: schema_for_type::<OpenPrArgs>,
             flag: None,
         },
@@ -1679,12 +1785,24 @@ fn grouped_schema(kinds: &[&Kind], default: Option<&str>) -> Schema {
                 None => {
                     props.insert(name.clone(), p);
                 }
+                Some(was) if was == &p => {}
                 // The same argument, optional for one kind and needed by
                 // another: the schema that allows null.
-                Some(was) if was != &p && nullable(&p) => {
+                Some(was) if covers(&p, was) => {
                     props.insert(name.clone(), p);
                 }
-                Some(_) => {}
+                Some(was) if covers(was, &p) => {}
+                // Different things in different kinds, like watch's after
+                // (a number for events, a cursor for digest, #1985): either,
+                // so a client that checks the schema can send each.
+                Some(was) => {
+                    let mut either = match was.get("anyOf").and_then(Value::as_array) {
+                        Some(a) if was.as_object().is_some_and(|o| o.len() == 1) => a.clone(),
+                        _ => vec![was.clone()],
+                    };
+                    either.push(p);
+                    props.insert(name.clone(), json!({ "anyOf": either }));
+                }
             }
             let at = match said.iter().position(|(n, _)| n == name) {
                 Some(i) => i,
@@ -1729,13 +1847,33 @@ fn grouped_schema(kinds: &[&Kind], default: Option<&str>) -> Schema {
 /// An argument's descriptions in a group, each with the kinds that give it.
 type Said<'a> = Vec<(String, Vec<&'a str>)>;
 
-/// Whether an argument's schema allows null (an optional one).
-fn nullable(p: &Value) -> bool {
-    let null = |t: &Value| t == "null" || t.as_array().is_some_and(|a| a.iter().any(|t| t == "null"));
-    p.get("type").is_some_and(null)
-        || ["anyOf", "oneOf"].iter().any(|k| {
-            p.get(*k).and_then(Value::as_array).is_some_and(|a| a.iter().any(|s| s.get("type").is_some_and(null)))
-        })
+/// What an argument's schema lets through, coarsely: its JSON types and the
+/// `$ref`s it names, or `any` for a schema that says neither.
+fn shapes(p: &Value) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    match p.get("type") {
+        Some(Value::String(t)) => {
+            out.insert(t.clone());
+        }
+        Some(Value::Array(ts)) => out.extend(ts.iter().filter_map(Value::as_str).map(str::to_owned)),
+        _ => {}
+    }
+    if let Some(r) = p.get("$ref").and_then(Value::as_str) {
+        out.insert(r.to_owned());
+    }
+    for k in ["anyOf", "oneOf"] {
+        out.extend(p.get(k).and_then(Value::as_array).into_iter().flatten().flat_map(shapes));
+    }
+    if out.is_empty() {
+        out.insert("any".into());
+    }
+    out
+}
+
+/// Whether everything `b` lets through, `a` does too.
+fn covers(a: &Value, b: &Value) -> bool {
+    let a = shapes(a);
+    a.contains("any") || a.is_superset(&shapes(b))
 }
 
 /// A kind's arguments as its line in the tool's description shows them,
@@ -1903,7 +2041,32 @@ pub(crate) fn read_only_tool(tool: &str) -> bool {
 }
 
 impl ToolCall<'_, '_> {
-    pub async fn dispatch(&self, name: &str, mut args: Value) -> CallToolResult {
+    /// A tool's call. An agent block that is a character's makes its calls
+    /// to control as that character (Arugula #1910): its block is known by
+    /// its own MCP token, never by a header.
+    pub async fn dispatch(&self, name: &str, args: Value) -> CallToolResult {
+        use arugulad_base::acting::{as_character, with_talker};
+        let (who, talker) = self.acting().await;
+        Box::pin(as_character(who, with_talker(talker, self.dispatch_as(name, args)))).await
+    }
+
+    /// The character this call's agent block is, with its row: what its
+    /// calls to control carry the credential of. A legacy name, with no
+    /// row, makes its calls as the machine, and has only the character a
+    /// call brought it on as, whose talker's posts are its own (Arugula
+    /// #2236).
+    async fn acting(&self) -> (Option<arugulad_base::acting::Acting>, Option<String>) {
+        let Some(block) = self.caller.scope.block() else { return (None, None) };
+        let Some(c) = arugulad_base::characters::of_block(self.app, block).await else { return (None, None) };
+        match c.row {
+            Some((character, zone)) => {
+                (Some(arugulad_base::acting::Acting { character, zone, session: c.session, call: None }), None)
+            }
+            None => (None, self.app.characters.talker(&c.session)),
+        }
+    }
+
+    async fn dispatch_as(&self, name: &str, mut args: Value) -> CallToolResult {
         let fail = |e: String| CallToolResult::error(vec![ContentBlock::text(e)]);
         // An old name of an argument or a kind is the new one (#668),
         // before anything reads the arguments.
@@ -2875,22 +3038,23 @@ impl ToolCall<'_, '_> {
     async fn rerun_checks(&self, a: RerunChecksArgs) -> Out {
         use arugulad_base::chief::{self, Alone};
         let chief = match self.me() {
-            Some(me) => Some(chief::of(self.app, me).await.ok_or(
+            Some(me) => Some(chief::of(self.app, me, Alone::Rerun).await.ok_or(
                 "only a chief of staff reruns checks alone: draft it on the PR's block (show kind pr) for the user to send",
             )?),
             None => None,
         };
         let pr = self.pr_ref(&a.pr).await?;
         let (named, key) = (format!("{}#{}", pr.repo, pr.number), format!("rerun:{}#{}", pr.repo, pr.number));
-        if chief.is_some() {
-            chief::allow(self.app.control.state_dir(), Alone::Rerun, &key)?;
+        if let Some(c) = &chief {
+            chief::allow(self.app.control.state_dir(), c, Alone::Rerun, &key)?;
         }
         let said = crate::forges::rerun_failed(self.app, &pr).await?;
         let spent = match &chief {
-            Some(c) => Some(chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await),
+            Some(c) => Some((chief::record(self.app, c, Alone::Rerun, &key, &format!("{said} on {named}")).await, c)),
             None => None,
         };
-        let budget = spent.map(|n| format!(" ({n} of {} today)", chief::BUDGET)).unwrap_or_default();
+        let budget = spent.map(|(n, c)| format!(" ({n} of {} today)", chief::budget(c))).unwrap_or_default();
+        let spent = spent.map(|(n, _)| n);
         done(format!("{named}: {said}{budget}"), json!({ "pr": named, "said": said, "spent_today": spent }))
     }
 
@@ -3524,7 +3688,7 @@ impl ToolCall<'_, '_> {
     /// `show` kind `pr`, held in the same call when `hold` is given.
     async fn show_pr(&self, a: OpenPrArgs) -> Out {
         let hold = a.hold.filter(|h| !h.trim().is_empty());
-        let what = ForgeOpen { pr: Some(a.pr), ..Default::default() };
+        let what = ForgeOpen { pr: Some(a.pr), review: a.review, ..Default::default() };
         let mut out = self.open_forge(what, a.dir, a.beside).await?;
         if let (Some(reason), Some(block)) = (hold, out["block"].as_u64().and_then(|b| PaneId::try_from(b).ok())) {
             let b = self.app.mux.api(|r| Api::Block(block, r)).await.flatten().ok_or("the block closed")?;
@@ -3586,12 +3750,14 @@ impl ToolCall<'_, '_> {
     }
 
     async fn start_agent(&self, mut a: StartAgentArgs) -> Out {
-        let chief = a.recipe.as_deref().map(str::trim) == Some(crate::mcp::registry::CHIEF_OF_STAFF);
+        let character = character_of_start(&a)?;
+        let chief = character.is_some();
         if a.prompt.trim().is_empty() && !chief {
             return Err("give the agent a prompt".into());
         }
         if a.board.as_deref().is_some_and(|b| !b.trim().is_empty()) {
-            return self.start_for_board(a).await;
+            // Boxed, as the start it makes is (Arugula #2232).
+            return Box::pin(self.start_for_board(a)).await;
         }
         if a.to.is_some() {
             return Err("to is for a start for a board: give board too".into());
@@ -3693,17 +3859,25 @@ impl ToolCall<'_, '_> {
             true => Some(self.chosen_project(a.project.as_deref()).await?),
             false => None,
         };
-        // Arugula #1727: control makes no staff room for a personal
-        // project (its 400 says this), so refuse before a pane opens.
-        if staff.as_ref().is_some_and(|p| p.person.is_some()) {
-            return Err(PERSONAL_CHIEF.into());
-        }
-        let (mut before, mut olds, mut chief_name) = (None, vec![], None);
-        if let Some(p) = &staff {
+        let (mut before, mut olds, mut chief_name, mut row) = (None, vec![], None, None);
+        if let (Some(p), Some(t)) = (&staff, character) {
             let title = a.title.take().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
-            let title = title.unwrap_or_else(|| chief_title(&p.name));
-            let session = chief_session(&p.id);
-            (before, olds) = self.chief_before(p, &session).await;
+            let title = title.unwrap_or_else(|| chief_title(chief_place(p)));
+            // Arugula #1907: its character's row names its session and the
+            // room it leads. A control from before rows gives none, and the
+            // staff room and the name by the project's id stand.
+            row = match self.character_row(t, p).await {
+                Ok(r) => Some(r),
+                // Arugula #1909: a personal project's home is its account's
+                // zone's, which only control's row names: none, and nothing
+                // starts, with control's reason.
+                Err(e) if p.person.is_some() => {
+                    return Err(format!("no chief of staff for your personal projects: {e}"));
+                }
+                Err(_) => None,
+            };
+            let session = row.as_ref().map(|r| r.session.clone()).unwrap_or_else(|| chief_session(&p.id));
+            (before, olds) = self.chief_before(p, &session, row.as_ref()).await;
             let prompt = match before.as_ref().map(handover) {
                 Some(h) if a.prompt.trim().is_empty() => h,
                 Some(h) => format!("{h}\n\n{}", a.prompt),
@@ -3714,6 +3888,18 @@ impl ToolCall<'_, '_> {
             chief_name = Some(session);
             project = Some(p.id.clone());
         }
+        // Arugula #1945: one nothing places (Start on the Overview names no
+        // session and no pane beside it) opens in its room's project, not
+        // the machine's first session, whose project the pane would show.
+        let chief_tab = match (&staff, beside, &a.session, &a.title) {
+            (Some(p), None, None, Some(title)) => {
+                let home = row.as_ref().map_or(p.id.clone(), |r| r.project.clone());
+                let (session, new) = self.chief_tab(&home, title).await;
+                a.session = Some(session.clone());
+                Some((session, new, home))
+            }
+            _ => None,
+        };
         // Any ACP agent server may have none of Arugula's tools, which
         // these name.
         let tooled = !matches!(a.agent, AgentKind::Acp);
@@ -3752,6 +3938,14 @@ impl ToolCall<'_, '_> {
         }
         if let Some(s) = &chief_name {
             config["session"] = json!(s);
+            // The recipe it starts on (Arugula #2167): a wake gives it a
+            // newer one.
+            config["recipe_mark"] = json!(arugulad_base::chief_recipe::current());
+        }
+        // Its row, so a restarted daemon still knows its character (Arugula
+        // #1910): its calls carry the character's credential. No secret.
+        if let Some(r) = &row {
+            config["character"] = json!({ "id": r.id, "template": r.template, "zone": r.zone, "project": r.project });
         }
         if let Some(c) = a.cwd.as_ref().filter(|_| a.worktree.is_none()) {
             config["cwd"] = json!(c);
@@ -3802,6 +3996,21 @@ impl ToolCall<'_, '_> {
         {
             return Err(format!("{held}; no agent was started"));
         }
+        // A recipe it can't wear in its folder refuses the start (Arugula
+        // #2232), rather than opening a block that only says so.
+        if let (Some(r), Some(dir), false, None) = (recipe, req.config["cwd"].as_str(), a.vm, host)
+            && let Err(why) = crate::lab_hooks::labs().find_recipe(
+                self.app.control.state_dir(),
+                std::path::Path::new(dir),
+                &arugula_mux::sys::home(),
+                r,
+            )
+        {
+            if let (Some(w), Ok(runner)) = (&owned, crate::worktree::local(self.app).await) {
+                crate::worktree::settle(&runner, w).await;
+            }
+            return Err(format!("can't wear {r}: {why}; no agent was started"));
+        }
         let block = match self.open_for(req, None, issue.clone()).await {
             Ok(b) => b,
             Err(e) => {
@@ -3813,6 +4022,9 @@ impl ToolCall<'_, '_> {
                 return Err(e);
             }
         };
+        if let Some((session, true, home)) = &chief_tab {
+            arugulad_base::approvals::put_in_project(self.app, session, home).await;
+        }
         // Arugula #1501: the chief of staff it replaces still runs, and is
         // closed only once this one has started; one that couldn't start is
         // closed instead, leaving the project its chief of staff.
@@ -3851,12 +4063,21 @@ impl ToolCall<'_, '_> {
         if let Some(on) = &on {
             tail.push_str(&format!(". {}", on.said));
         }
-        let chief_of_staff = match (&staff, &chief_name) {
-            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, before, olds).await),
+        let mut chief_of_staff = match (&staff, &chief_name) {
+            (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, row.as_ref(), before, olds).await),
             _ => None,
         };
-        if let Some(c) = &chief_of_staff {
+        if let Some(c) = &mut chief_of_staff {
             tail.push_str(&format!(". {}", c.said));
+            // Arugula #2168: what web Start's card would have asked for,
+            // named, so the caller tells its person; never granted here.
+            if let (Some(t), Some(p)) = (character, &staff) {
+                let (missing, said) = self.chief_grants(t, p).await;
+                c.missing_grants = missing;
+                if let Some(said) = said {
+                    tail.push_str(&format!(". {said}"));
+                }
+            }
         }
         // Posts held for it while no chief of staff ran here (Arugula #1765).
         if let Some(name) = &chief_name {
@@ -3869,7 +4090,13 @@ impl ToolCall<'_, '_> {
             format!(
                 "Started an agent in %{block}{tail}; wait on it (until needs_input or idle): the answer has its last message and the work it left; read_output for its transcript"
             ),
-            results::StartedAgent { block, issue: on, chief_of_staff, mcp: Some(self.started_mcp(block).await) },
+            results::StartedAgent {
+                block: Some(block),
+                issue: on,
+                chief_of_staff,
+                mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
+            },
         )
     }
 
@@ -3889,6 +4116,7 @@ impl ToolCall<'_, '_> {
         block: arugula_proto::PaneId,
         project: &crate::mcp::issues::Chosen,
         name: &str,
+        row: Option<&AgentCharacter>,
         before: Option<(String, Before)>,
         olds: Vec<arugula_proto::PaneId>,
     ) -> results::StartedChief {
@@ -3900,20 +4128,18 @@ impl ToolCall<'_, '_> {
         // Its conversation, once the block has one (Arugula #1575): its
         // recipe takes the lead again on its first wake, with it.
         let conversation = arugulad_base::agent_mentions::conversation(self.app, block).await;
-        let (lead, said) =
-            match crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await {
-                Ok(_) => (
-                    true,
-                    format!("It leads your person's staff room in {}: their posts there are its prompts", project.name),
-                ),
-                Err(e) => (
-                    false,
-                    format!(
-                        "It doesn't lead your person's staff room in {} ({e}): it tries again on its first turn",
-                        project.name
-                    ),
-                ),
-            };
+        let led = match row {
+            Some(r) => crate::mcp::registry::lead_home(self.app, &r.room.id, &session, conversation.as_deref()).await,
+            None => crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await,
+        };
+        let place = chief_place(project);
+        let (lead, said) = match led {
+            Ok(_) => (true, format!("It leads your person's staff room in {place}: their posts there are its prompts")),
+            Err(e) => (
+                false,
+                format!("It doesn't lead your person's staff room in {place} ({e}): it tries again on its first turn"),
+            ),
+        };
         let mut said = match &moved_from {
             Some(m) => format!("{said}. {}", m.said),
             None => said,
@@ -3943,7 +4169,17 @@ impl ToolCall<'_, '_> {
         if let Some(me) = mine.filter(|m| closed.contains(m)) {
             said.push_str(&format!(" (%{me}, yours, in a moment: the new one carries on)"));
         }
-        results::StartedChief { project: project.id.clone(), session, lead, said, moved_from, closed }
+        let character = row.map(|r| r.id.clone());
+        results::StartedChief {
+            character,
+            project: project.id.clone(),
+            session,
+            lead,
+            said,
+            moved_from,
+            closed,
+            missing_grants: vec![],
+        }
     }
 
     /// Who leads the person's staff room in `project` now (Arugula #1340),
@@ -3956,13 +4192,24 @@ impl ToolCall<'_, '_> {
     /// by its name-based title, a chief of staff from before sessions went
     /// by the project's id (Arugula #1457). Another project's block is never
     /// one of them.
+    ///
+    /// With its character's `row` (Arugula #1907), the room is the row's, and
+    /// a block here is the one it replaces by the row, too: one whose session
+    /// this daemon knows as the same character.
     async fn chief_before(
         &self,
         project: &crate::mcp::issues::Chosen,
         session: &str,
+        row: Option<&AgentCharacter>,
     ) -> (Option<(String, Before)>, Vec<PaneId>) {
-        let (title, project) = (chief_title(&project.name), project.id.as_str());
-        let Ok(room) = crate::mcp::registry::staff_room(self.app, project).await else { return (None, vec![]) };
+        let (title, project) = (chief_title(chief_place(project)), project.id.as_str());
+        let room = match row {
+            Some(r) => serde_json::to_value(&r.room).unwrap_or_default(),
+            None => match crate::mcp::registry::staff_room(self.app, project).await {
+                Ok(room) => room,
+                Err(_) => return (None, vec![]),
+            },
+        };
         let Some(id) = room["id"].as_str().map(str::to_owned) else { return (None, vec![]) };
         let lead = &room["lead"];
         let led = lead["session"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
@@ -3970,17 +4217,37 @@ impl ToolCall<'_, '_> {
         let here = led.is_some() && me.is_some() && lead["machine"].as_str() == me.as_deref();
         let names = [Some(session), led.as_deref().filter(|_| here)];
         let mut olds = vec![];
+        let same = |name: &str| {
+            let of = self.app.characters.of(name).and_then(|c| c.row);
+            row.is_some_and(|r| of.is_some_and(|(id, _)| id == r.id))
+        };
         for (pane, name) in arugulad_base::agent_mentions::session_names(self.app, None).await {
-            let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name));
+            let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
+            // This home's from before Characters (Arugula #2167): no
+            // `character` in its config, its session by a project's id, the
+            // room's or the row's. One mid-turn is left running: a wake
+            // says in staff that two run here.
+            let this_home = agent.as_ref().is_some_and(|b| {
+                let (config, homes) = (b.config(), [Some(project), row.map(|r| r.project.as_str())]);
+                config["character"].is_null()
+                    && b.state()["status"] != "working"
+                    && arugulad_base::characters::of_config(&self.app.characters, &config).is_some_and(|c| {
+                        c.template.word == arugula_proto::characters::COS
+                            && homes.iter().flatten().any(|h| *h == c.project)
+                    })
+            });
+            let by_name = names.iter().flatten().any(|n| n.eq_ignore_ascii_case(&name)) || same(&name) || this_home;
             if !(by_name || name.eq_ignore_ascii_case(&title)) {
                 continue;
             }
-            let agent = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten();
             let theirs = agent.as_ref().and_then(|b| b.config()["work"]["project"].as_str().map(str::to_owned));
-            // Another project's is never this one's; one with none goes by
-            // its session's name alone.
+            // Another project's is never this one's, unless it's the
+            // session of this zone's home, as for each of a person's
+            // personal projects (Arugula #1909); one with none goes by its
+            // session's name alone.
+            let home = this_home || row.is_some_and(|r| r.session.eq_ignore_ascii_case(&name));
             let ours = match theirs.as_deref().filter(|p| !p.is_empty()) {
-                Some(p) => p == project,
+                Some(p) => p == project || home,
                 None => by_name,
             };
             if agent.is_some_and(|b| b.kind() == BlockType::Agent) && ours {
@@ -3996,6 +4263,48 @@ impl ToolCall<'_, '_> {
             Before::Machine { machine_name: lead["machine_name"].as_str().unwrap_or_default().to_owned(), session }
         };
         (Some((id, before)), olds)
+    }
+
+    /// The person's character of template `t` for `project` (Arugula
+    /// #1907), as Arugula cloud has it, made the first time: what this
+    /// daemon now knows its session by. Why not when control can't say, or
+    /// is from before rows (no such route): a team project's session then
+    /// goes by the project's id, a legacy name control backfilled a row for.
+    async fn character_row(
+        &self,
+        t: &arugula_proto::characters::Template,
+        project: &crate::mcp::issues::Chosen,
+    ) -> Result<AgentCharacter, String> {
+        let v = crate::mcp::registry::character(self.app, &t.word, &project.id).await?;
+        let r: AgentCharacter = serde_json::from_value(v).map_err(|e| format!("control's character: {e}"))?;
+        let learned = arugulad_base::characters::Row {
+            id: r.id.clone(),
+            template: r.template.clone(),
+            zone: r.zone.clone(),
+            project: r.project.clone(),
+        };
+        self.app.characters.learn(&r.session, learned);
+        Ok(r)
+    }
+
+    /// The session a chief of staff that nothing places opens in (Arugula
+    /// #1945): one here in `project` already, the one named `title` first,
+    /// by its id; else a new one by `title` (numbered when another
+    /// project's session has it), to put in `project` once it's open.
+    /// Whether it's new.
+    async fn chief_tab(&self, project: &str, title: &str) -> (String, bool) {
+        let all = self.app.mux.api(Api::Sessions).await.unwrap_or_default();
+        let mut there: Vec<_> = all.iter().filter(|s| s.project.as_ref().is_some_and(|p| p.id == project)).collect();
+        there.sort_by_key(|s| s.name != title);
+        if let Some(s) = there.first() {
+            return (s.id.to_string(), false);
+        }
+        let taken = |n: &str| all.iter().any(|s| s.name == n || s.id.to_string() == n);
+        let name = (1..)
+            .map(|i| if i == 1 { title.to_owned() } else { format!("{title} ({i})") })
+            .find(|n| !taken(n))
+            .unwrap_or_else(|| title.to_owned());
+        (name, true)
     }
 
     /// Whether the chief of staff just opened in `block` started (Arugula
@@ -4027,7 +4336,7 @@ impl ToolCall<'_, '_> {
             Before::Machine { machine_name, session } => {
                 let on = if machine_name.is_empty() { "another machine".to_owned() } else { machine_name.clone() };
                 let notice = format!(
-                    "Your chief of staff moves here, to {by}. {session} on {on}: you no longer lead this room. Stand down, and post your place in the log here."
+                    "Your chief of staff moves here, to {by}. {session} on {on}: you no longer lead this room. Stand down, and post your place in the log here. If your notes are a file, post its JSON here too, whole, in a code block, before you delete it: your notes move to {by}."
                 );
                 let (how, said) = match registry(self.app, room, &session, &notice, by).await {
                     Ok(_) => (
@@ -4084,6 +4393,7 @@ impl ToolCall<'_, '_> {
         let others = [
             (!matches!(a.agent, AgentKind::Claude), "agent"),
             (a.command.is_some(), "command"),
+            (a.character.is_some(), "character"),
             (a.model.is_some(), "model"),
             (a.title.is_some(), "title"),
             (a.beside.is_some(), "beside"),
@@ -4099,13 +4409,12 @@ impl ToolCall<'_, '_> {
                 given.join(", ")
             ));
         }
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => Some(c.clone()),
-            (None, Some(p)) => self.readable(p).await.ok().and_then(|p| p.info.cwd),
-            (None, None) => None,
+        let dir = match &a.cwd {
+            Some(c) => Some(c.clone()),
+            None => self.own_dir().await,
         };
-        let repo = match dir {
-            Some(d) => origin_repo(&d).await,
+        let repo = match &dir {
+            Some(d) => origin_repo(d).await,
             None => None,
         };
         let by_session = match self.own_pane() {
@@ -4115,14 +4424,23 @@ impl ToolCall<'_, '_> {
         let blank = |o: Option<String>| o.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         let ask_board = a.board.clone().unwrap_or_default().trim().to_owned();
         let ask_issue = blank(a.issue.clone());
-        let workspace = blank(a.cloud_workspace.clone());
+        let mut to = blank(a.to);
+        let mut workspace = blank(a.cloud_workspace.clone());
+        // `to` a Cloud workspace is a start on it (Arugula #1876).
+        if workspace.is_none()
+            && let Some(t) = &to
+            && let Some(w) = arugulad_base::ladder::workspace_named(self.app, t).await
+        {
+            (workspace, to) = (Some(w), None);
+        }
         let ask = arugulad_base::ladder::Ask {
-            machine: blank(a.to),
+            machine: to,
             board: ask_board.clone(),
             rung: None,
             issue: blank(a.issue),
             recipe: blank(a.recipe),
             repo,
+            cwd: dir,
             prompt: a.prompt,
             session: blank(a.session),
             title: None,
@@ -4135,17 +4453,10 @@ impl ToolCall<'_, '_> {
         };
         if let Some(w) = workspace {
             let s = arugulad_base::ladder::start_session(self.app, ask, &w).await?;
-            let text = match &s.session {
-                Some(ses) => format!(
-                    "Started {ses}, the issue's agent session on Cloud workspace {}, under the board's grant: it works in the issue's thread, where your posts are its prompts, and its PR is sent from its card. {}",
-                    s.workspace,
-                    s.said.join(" ")
-                ),
-                None => format!("No agent session started on {}: {}", s.workspace, s.said.join(" ")),
-            };
-            return done(text, s);
+            let (text, started) = session_started(s, &ask_board, ask_issue.as_deref().unwrap_or_default());
+            return done(text, started);
         }
-        let started = arugulad_base::ladder::start(self.app, ask).await?;
+        let started = Box::pin(arugulad_base::ladder::start(self.app, ask)).await?;
         // Opened here, it's this caller's: it reads and closes what it
         // started, in whatever tab (Arugula #1474). Another machine's block
         // isn't a pane here.
@@ -4159,6 +4470,18 @@ impl ToolCall<'_, '_> {
             ),
             started,
         )
+    }
+
+    /// The folder the caller works in: its pane's, or an agent block's own,
+    /// which its pane doesn't say (Arugula #2232).
+    async fn own_dir(&self) -> Option<String> {
+        let p = self.own_pane()?;
+        let info = self.readable(p).await.ok()?.info;
+        if let Some(c) = info.cwd.filter(|c| !c.trim().is_empty()) {
+            return Some(c);
+        }
+        let b = self.app.mux.api(|r| Api::Block(p, r)).await.flatten()?;
+        b.state()["cwd"].as_str().filter(|c| !c.trim().is_empty()).map(str::to_owned)
     }
 
     /// What the agent just started can reach (Arugula #836): its MCP servers
@@ -4182,6 +4505,28 @@ impl ToolCall<'_, '_> {
             grants,
             grants_note,
         }
+    }
+
+    /// The grants a character's template needs over `project` and its
+    /// person's DMs that this machine doesn't hold (Arugula #2168), and a
+    /// sentence for the caller: what's missing and who gives it, or why
+    /// it isn't known.
+    async fn chief_grants(
+        &self,
+        t: &arugula_proto::characters::Template,
+        project: &crate::mcp::issues::Chosen,
+    ) -> (Vec<results::MissingGrant>, Option<String>) {
+        if self.app.control.enrolled().is_none() {
+            return (vec![], None);
+        }
+        let (boards, (_, threads, _, _)) =
+            tokio::join!(crate::mcp::registry::boards_reach(self.app), crate::mcp::registry::reach(self.app));
+        if !threads.answered {
+            return (vec![], Some(format!("Whether it has the grants it needs isn't known ({})", threads.note)));
+        }
+        let missing = grants_missing(t, &project.id, &project.name, &threads.scopes, &boards.projects);
+        let said = (!missing.is_empty()).then(|| missing_said(&missing));
+        (missing, said)
     }
 
     /// The powers this machine's grants give, a line per project, and why
@@ -4286,10 +4631,9 @@ impl ToolCall<'_, '_> {
                 None => Ok((None, None, None)),
             };
         }
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => Some(c.clone()),
-            (None, Some(p)) => self.readable(p).await.ok().and_then(|p| p.info.cwd),
-            (None, None) => None,
+        let dir = match &a.cwd {
+            Some(c) => Some(c.clone()),
+            None => self.own_dir().await,
         };
         let chosen = match named {
             Some(p) => Some(self.chosen_project(Some(p)).await?),
@@ -4337,12 +4681,9 @@ impl ToolCall<'_, '_> {
             (b, _) => b.to_owned(),
         };
         let branch = branch.as_str();
-        let dir = match (&a.cwd, self.own_pane()) {
-            (Some(c), _) => c.clone(),
-            (None, Some(p)) => {
-                self.readable(p).await?.info.cwd.ok_or("worktree needs cwd: a directory inside a git repo")?
-            }
-            (None, None) => return Err("worktree needs cwd: a directory inside a git repo".into()),
+        let dir = match &a.cwd {
+            Some(c) => c.clone(),
+            None => self.own_dir().await.ok_or("worktree needs cwd: a directory inside a git repo")?,
         };
         let runner = crate::worktree::local(self.app).await?;
         let base = w.base.as_deref().map(str::trim).unwrap_or_default();
@@ -4361,6 +4702,7 @@ impl ToolCall<'_, '_> {
             (!matches!(a.agent, AgentKind::Claude), "agent"),
             (a.command.is_some(), "command"),
             (a.recipe.is_some(), "recipe"),
+            (a.character.is_some(), "character"),
             (a.cwd.is_some(), "cwd"),
             (!a.allow.is_empty(), "allow"),
             (a.permission_mode.is_some(), "permission_mode"),
@@ -4404,10 +4746,11 @@ impl ToolCall<'_, '_> {
         done(
             format!("Started a chat in %{block}; wait on it (until idle), then read_output for its answer"),
             results::StartedAgent {
-                block,
+                block: Some(block),
                 issue: None,
                 chief_of_staff: None,
                 mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
             },
         )
     }
@@ -4783,6 +5126,48 @@ fn started_on(issue: &str, how: &str, boards: Vec<arugulad_base::board_attach::W
     results::StartedOn { issue: issue.to_owned(), boards, said }
 }
 
+/// What a board's start on a Cloud workspace answers (Arugula #1878): the
+/// agent session it started, on the row of `issue` on `board`, and how the
+/// lead follows it.
+fn session_started(
+    s: arugulad_base::ladder::SessionStarted,
+    board: &str,
+    issue: &str,
+) -> (String, results::StartedAgent) {
+    let said = s.said.join(" ");
+    let (text, follow) = match &s.session {
+        Some(ses) => {
+            let follow = format!(
+                "Follow it in {issue}'s thread (read_thread room {}): your posts there are its prompts. wait {{agent_session: [\"{ses}\"]}} until it finishes a turn",
+                s.room
+            );
+            let text = format!(
+                "Started {ses}, {issue}'s agent session on Cloud workspace {}, on its row of board {board}, under the board's grant; its PR is sent from its card. {follow}. {said}",
+                s.workspace
+            );
+            (text, Some(follow))
+        }
+        None => (format!("No agent session started on {}: {said}", s.workspace), None),
+    };
+    let agent_session = results::StartedSession {
+        session: s.session,
+        cloud_workspace: s.workspace,
+        board: board.to_owned(),
+        issue: issue.to_owned(),
+        room: s.room,
+        said: s.said,
+        follow,
+    };
+    let started = results::StartedAgent {
+        block: None,
+        issue: None,
+        chief_of_staff: None,
+        mcp: None,
+        agent_session: Some(agent_session),
+    };
+    (text.trim_end().to_owned(), started)
+}
+
 /// The branch a worktree is made on when `start_agent` is given an issue and
 /// no branch: `feat/357-` and up to six words of `text` (the title, else the
 /// prompt).
@@ -4846,6 +5231,50 @@ const NO_BROWSER: &str =
 #[cfg(test)]
 mod tests {
     use crate::mcp::tools::open_lands_on_machine;
+
+    /// Arugula #2168: a chief of staff started by an agent names the grants
+    /// web Start's card would have asked for, by scope.
+    #[test]
+    fn a_chief_of_staffs_missing_grants_are_named() {
+        use super::{grants_missing, missing_said};
+        use crate::mcp::results::{BoardsProject, ThreadScope};
+        let cos = arugula_proto::characters::cos();
+        let scope = |kind: &str, id: &str, powers: &[&str]| ThreadScope {
+            kind: kind.into(),
+            id: id.into(),
+            name: id.into(),
+            powers: powers.iter().map(|p| (*p).to_owned()).collect(),
+        };
+        // Feedback #118's machine: threads.read over the project, nothing else.
+        let threads = [scope("project", "prj_1", &["threads.read"]), scope("project", "prj_2", &["threads.post"])];
+        let missing = grants_missing(cos, "prj_1", "Mods", &threads, &[]);
+        let powers: Vec<(&str, &str)> = missing.iter().map(|m| (m.scope.as_str(), m.power.as_str())).collect();
+        assert_eq!(
+            powers,
+            [
+                ("project", "threads.post"),
+                ("project", "issues.write"),
+                ("project", "docs.write"),
+                ("project", "boards.read"),
+                ("project", "boards.write"),
+                ("account", "threads.read"),
+                ("account", "threads.post"),
+            ],
+            "another project's grant isn't this one's"
+        );
+        let said = missing_said(&missing);
+        assert!(said.contains("threads.post, issues.write, docs.write, boards.read, boards.write over Mods"), "{said}");
+        assert!(said.contains("threads.read, threads.post over your person's DMs"), "{said}");
+        assert!(said.contains("you can't grant them"), "{said}");
+        // All given (boards.write reads too, and boards' reach counts): nothing to say.
+        let threads = [
+            scope("project", "prj_1", &["threads.read", "threads.post", "issues.write", "docs.write"]),
+            scope("account", "acc_1", &["threads.read", "threads.post"]),
+        ];
+        let boards =
+            [BoardsProject { id: "prj_1".into(), name: "Mods".into(), powers: vec!["boards.write".into()], boards: 0 }];
+        assert_eq!(grants_missing(cos, "prj_1", "Mods", &threads, &boards), vec![]);
+    }
 
     #[test]
     fn messages_page_by_message_under_the_cap() {
@@ -4957,6 +5386,52 @@ mod tests {
         assert_eq!(suggest_branch(357, "Plane: the connect form's fields"), "feat/357-plane-the-connect-form-s-fields");
         assert_eq!(suggest_branch(12, "  Fix it!! "), "feat/12-fix-it");
         assert_eq!(suggest_branch(5, "???"), "feat/5");
+    }
+
+    /// Arugula #1878: a board's start on a Cloud workspace answers with the
+    /// agent session it started, no block, and fits start_agent's
+    /// `outputSchema`; it says how to follow the session. One that didn't
+    /// start fits too.
+    #[test]
+    fn a_session_start_fits_start_agents_schema() {
+        let schema = Value::Object((*output_schema::<results::StartedAgent>()).clone());
+        let fits = |text: String, started: results::StartedAgent| {
+            let sent = done(text, started).unwrap();
+            if let Err(e) = arugula_testkit::schema::conforms(&sent, &schema) {
+                panic!("{sent} doesn't fit start_agent's schema: {e}\n{schema:#}");
+            }
+            sent
+        };
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: Some("ses_f0864bb4".into()),
+            room: "iss_1871".into(),
+            said: vec![],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert!(sent.get("block").is_none(), "{sent}");
+        let ses = &sent["agent_session"];
+        assert_eq!(
+            (&ses["session"], &ses["cloud_workspace"], &ses["board"], &ses["issue"], &ses["room"]),
+            (&json!("ses_f0864bb4"), &json!("arugula-dev-2"), &json!("brd_1"), &json!("#1871"), &json!("iss_1871"))
+        );
+        let follow = ses["follow"].as_str().unwrap();
+        assert!(
+            follow.contains("read_thread room iss_1871") && follow.contains("wait {agent_session: [\"ses_f0864bb4\"]}")
+        );
+        assert!(sent["summary"].as_str().unwrap().contains(follow), "{sent}");
+
+        let s = arugulad_base::ladder::SessionStarted {
+            workspace: "arugula-dev-2".into(),
+            session: None,
+            room: "iss_1871".into(),
+            said: vec!["It asks the owner which repo.".into()],
+        };
+        let (text, started) = session_started(s, "brd_1", "#1871");
+        let sent = fits(text, started);
+        assert_eq!(sent["summary"], "No agent session started on arugula-dev-2: It asks the owner which repo.");
+        assert!(sent["agent_session"].get("follow").is_none());
     }
 
     /// #580: an `outputSchema` is an object at the root (MCP's rule) that
@@ -5082,6 +5557,7 @@ mod tests {
         let (k, a) = kind("draft", json!({ "kind": "release", "block": 4 })).unwrap();
         assert_eq!((k, a), (Some("release"), json!({ "block": 4 })));
         assert!(kind("show", json!({ "kind": "pr", "pr": "o/r#1", "hold": "e2e" })).is_ok());
+        assert!(kind("show", json!({ "kind": "pr", "pr": "o/r#1", "review": true })).is_ok());
         let e = kind("draft", json!({ "kind": "release", "block": 4, "reason": "x" })).unwrap_err();
         assert!(e.contains("reason isn't an argument of draft kind release"), "{e}");
         // history isn't a group: its kind is its own argument, passed on.
@@ -5123,12 +5599,7 @@ mod tests {
                             v
                         };
                         if strip(merged) != strip(p) {
-                            assert!(
-                                nullable(merged) && !nullable(p),
-                                "{} {name}: {merged} vs {p} ({})",
-                                d.name,
-                                k.name
-                            );
+                            assert!(covers(merged, p), "{} {name}: {merged} vs {p} ({})", d.name, k.name);
                         }
                     }
                     // The refs it uses are there.
@@ -5147,6 +5618,48 @@ mod tests {
         assert!(text.contains("\n- file {path, beside?, line?}: "), "{text}");
         let text = kinds_text("", &table(LIST), Some("panes"));
         assert!(text.contains("\n- panes (the default) {tab?}: "), "{text}");
+    }
+
+    /// An argument that's a number for one kind and text for another, as
+    /// watch's after is for events and digest (#1985): the schema takes
+    /// either, whichever kind comes first, and says what each kind means.
+    #[test]
+    fn an_argument_kinds_type_differently_is_either() {
+        #[derive(Deserialize, JsonSchema)]
+        struct Events {
+            /// A number.
+            #[serde(default)]
+            #[allow(dead_code)]
+            after: u64,
+        }
+        #[derive(Deserialize, JsonSchema)]
+        struct Digest {
+            /// A cursor.
+            #[serde(default)]
+            #[allow(dead_code)]
+            after: Option<String>,
+        }
+        let events = Kind { name: "events", description: "", schema: schema_for_type::<Events>, flag: None };
+        let digest = Kind { name: "digest", description: "", schema: schema_for_type::<Digest>, flag: None };
+        let either: std::collections::BTreeSet<String> = ["integer", "null", "string"].map(String::from).into();
+        for kinds in [[&events, &digest], [&digest, &events]] {
+            let after = &grouped_schema(&kinds, None)["properties"]["after"];
+            assert_eq!(shapes(after), either, "{after}");
+            assert!(covers(after, &json!({ "type": "integer" })) && covers(after, &json!({ "type": "string" })));
+            let what = after["description"].as_str().unwrap();
+            assert!(what.contains("events: A number.") && what.contains("digest: A cursor."), "{what}");
+        }
+        // Optional in one kind and needed in another is still one schema,
+        // the one that allows null.
+        let opt = Kind { name: "b", description: "", schema: schema_for_type::<Digest>, flag: None };
+        #[derive(Deserialize, JsonSchema)]
+        struct Needed {
+            #[allow(dead_code)]
+            after: String,
+        }
+        let needed = Kind { name: "a", description: "", schema: schema_for_type::<Needed>, flag: None };
+        let after = &grouped_schema(&[&needed, &opt], None)["properties"]["after"];
+        assert!(after.get("anyOf").is_none() && shapes(after).contains("null"), "{after}");
     }
 
     /// What a stranger can't use isn't in the instructions or in the tools'

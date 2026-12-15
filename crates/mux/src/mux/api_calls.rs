@@ -172,7 +172,7 @@ impl Daemon {
             Api::Attention(pane, state, why, asks, reply) => {
                 let known = self.panes.contains_key(&pane) || self.blocks.contains_key(&pane);
                 // The owner dismissed it: what it waits on shows again only
-                // for the next card or to-do.
+                // for the next card.
                 if state == arugula_proto::Attention::Idle
                     && let Some(w) = self.waits.get_mut(&pane)
                 {
@@ -250,7 +250,10 @@ impl Daemon {
                 let _ = reply.send(known);
             }
             Api::Run(req, reply) => {
-                let _ = reply.send(self.run_command(req));
+                let _ = reply.send(self.run_command(req, false));
+            }
+            Api::RunAgent(req, reply) => {
+                let _ = reply.send(self.run_command(req, true));
             }
             Api::AgentEnv(reply) => {
                 let _ = reply.send((self.config.home.clone(), self.config.env(0)));
@@ -473,6 +476,10 @@ impl Daemon {
                     self.inbox.remove(&pane);
                     self.touch(pane);
                 }
+            }
+            Api::Deaf(pane, reply) => {
+                let deaf = self.panes.get(&pane).is_some_and(|p| self.deaf(p));
+                let _ = reply.send(deaf);
             }
             Api::FollowupTurn(pane, tag, turn) => {
                 self.config.followups.turn(pane, &tag, turn);

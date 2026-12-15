@@ -14,12 +14,12 @@ Arugula is MIT OR Apache-2.0. Its binaries include the software below.
 - **The web client** bundles npm packages: xterm.js, preact and fzstd (below).
   It also carries its display face, Big Shoulders Display (Fontsource's build, SIL Open Font License 1.1, below).
   The iPhone and iPad app (`native/ios`) carries the same three fonts, Google Fonts' builds of them under the same license, fetched by its `build.sh`.
-- **Lucide** (the web client's icons for chevrons, check, close, expand, external link, command, copy, pencil, star, reload, back, trash and arrows: paths copied into `web/src/shared/ui/icons.tsx`, not a dependency): ISC, Copyright (c) 2026 Lucide Icons and Contributors. <https://lucide.dev>
+- **Lucide** (the web client's icons for chevrons, check, close, expand, external link, command, copy, pencil, star, reload, back, trash, arrows, phone and microphone: paths copied into `web/src/shared/ui/icons.tsx`, not a dependency): ISC, Copyright (c) 2026 Lucide Icons and Contributors. <https://lucide.dev>
   Some of those icons derive from Feather, MIT, Copyright (c) 2013-present Cole Bemis. Both licences are below.
 - **Rust crates**, by license:
 
-- Apache License 2.0 (301)
-- MIT License (107)
+- Apache License 2.0 (303)
+- MIT License (110)
 - ISC License (19)
 - Unicode License v3 (19)
 - BSD 3-Clause "New" or "Revised" License (6)
@@ -8463,6 +8463,7 @@ Used by:
 - [rand 0.10.3](https://github.com/rust-random/rand)
 - [raw-window-handle 0.6.2](https://github.com/rust-windowing/raw-window-handle)
 - [rustc-hash 2.1.3](https://github.com/rust-lang/rustc-hash)
+- [ryu 1.0.23](https://github.com/dtolnay/ryu)
 - [semver 1.0.28](https://github.com/dtolnay/semver)
 - [serde-untagged 0.1.9](https://github.com/dtolnay/serde-untagged)
 - [serde 1.0.229](https://github.com/serde-rs/serde)
@@ -8470,6 +8471,7 @@ Used by:
 - [serde_derive 1.0.229](https://github.com/serde-rs/serde)
 - [serde_derive_internals 0.29.1](https://github.com/serde-rs/serde)
 - [serde_json 1.0.151](https://github.com/serde-rs/json)
+- [serde_norway 0.9.42](https://github.com/cafkafk/serde-yaml)
 - [serde_repr 0.1.21](https://github.com/dtolnay/serde-repr)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
 - [syn 3.0.6](https://github.com/dtolnay/syn)
@@ -10619,6 +10621,7 @@ SOFTWARE.
 Used by:
 - [cargo_metadata 0.19.2](https://github.com/oli-obk/cargo_metadata)
 - [endi 1.1.1](https://github.com/zeenix/endi)
+- [unsafe-libyaml-norway 0.2.15](https://github.com/cafkafk/unsafe-libyaml-norway)
 - [x11-dl 2.21.0](https://github.com/AltF02/x11-rs.git)
 - [x11 2.21.0](https://github.com/AltF02/x11-rs.git)
 - [zmij 1.0.23](https://github.com/dtolnay/zmij)
@@ -10877,6 +10880,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 Used by:
 - [aho-corasick 1.1.5](https://github.com/BurntSushi/aho-corasick)
 - [byteorder 1.5.0](https://github.com/BurntSushi/byteorder)
+- [jiff-core 0.1.1](https://github.com/BurntSushi/jiff)
+- [jiff 0.2.37](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.3](https://github.com/BurntSushi/memchr)
 - [walkdir 2.5.0](https://github.com/BurntSushi/walkdir)
 

@@ -88,12 +88,13 @@ function ledBoard(a: { machine: string; session?: string | null }, boards: reado
 }
 
 /** An agent's face in chat by what it is (Arugula #1715): a board's lead
- * wears ✻ on its board's color (`id`), the chief of staff ✦ (no `id`: its
- * owner's color). Any other agent has none, and shows its owner's picture. */
-export function agentFace(a: { machine: string; machine_name?: string | null; session?: string | null }, boards: readonly LedBoard[] = []): { glyph: string; id?: string } | null {
+ * wears ✻ on its board's color (`id`), the chief of staff ✦, and any other
+ * agent ✻ on its owner's color (no `id`), never its owner's picture
+ * (Arugula #2019). */
+export function agentFace(a: { machine: string; machine_name?: string | null; session?: string | null }, boards: readonly LedBoard[] = []): { glyph: string; id?: string } {
   const led = ledBoard(a, boards);
   if (led) return { glyph: "✻", id: led.id };
-  return chatAgentName(a, boards) === ROLE.chief ? { glyph: "✦" } : null;
+  return chatAgentName(a, boards) === ROLE.chief ? { glyph: "✦" } : { glyph: "✻" };
 }
 
 /** A session's name as `@` routes it (chat/agents.ts `sessionSlug`). */

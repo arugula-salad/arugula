@@ -20,8 +20,10 @@
 //! what the driver has half typed. A session nobody drives (`claude -p`,
 //! the Agent SDK) gets no follow-ups, so `inbox` leaves it at once: Claude
 //! Code waits for a SessionStart hook before a headless session's first
-//! turn, so waiting there would hold `claude -p` for the hook's 24 hours
-//! (#124).
+//! turn, so waiting there would hold `claude -p` for the hook's timeout
+//! (#124). Claude Code ends a waiter at that timeout (a week), and nothing
+//! waits again until the session's next turn: a mention for it meanwhile
+//! is held behind a card on the pane, and says `queued` (Arugula #2022).
 //!
 //! On `SessionStart` (startup, resume, `/clear` and compaction alike),
 //! `arugula hook` adds context instead: where the daemon answers, it prints

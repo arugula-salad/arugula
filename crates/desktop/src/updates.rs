@@ -21,7 +21,9 @@
 //! The app never updates the daemon:
 //! the daemon updates itself (#391, #392). When the daemon here speaks a
 //! newer protocol than this app knows, the setup page offers the update
-//! straight away and restarts into it (`compat.rs`).
+//! straight away and restarts into it (`compat.rs`). A first install, with
+//! no daemon yet, gets the newest release rather than the bundled copy
+//! (`newest.rs`).
 //!
 //! The manifest is the newest app release's, on the rolling `app-latest`
 //! release (#393): app releases (`app-v*`) are apart from the daemon's.

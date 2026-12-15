@@ -1,6 +1,6 @@
-// Settings' scopes (Arugula #1104), the one list of them: You, Project and
-// Team (Lift 7), and a machine's, which Machines opens and the scopes'
-// switch doesn't list. Each says its name, what its picker chooses (a
+// Settings' scopes (Arugula #1104), the one list of them: You, Machine,
+// Project and Team, side by side in the scopes' switch (Arugula #2186; a
+// machine's menu opens Machine at the one it shows). Each says its name, what its picker chooses (a
 // scope of many), and draws its sections: every one of them, each a
 // `Section` (shared/ui/settings-section) with an id, a title, a summary and
 // its controls. The page (../pages/settings.tsx) lists them and opens the
@@ -57,8 +57,8 @@ export const SCOPES: { [K in SettingsScopeKey]: SettingsScope<K> } = {
   },
 };
 
-/** The scopes in the switch, in its order: a machine's is Machines'. */
-export const SCOPE_KEYS: SettingsScopeKey[] = ["you", "project", "team"];
+/** The scopes in the switch, in its order. */
+export const SCOPE_KEYS: SettingsScopeKey[] = ["you", "machine", "project", "team"];
 
 /** Where a scope opens from the switch: the project you're in (else your
  * first), and its owner; a machine the page picks once it knows them.
@@ -81,7 +81,7 @@ export function scopeRoute(key: SettingsScopeKey): SettingsRoute | null {
 /** Every scope of the switch, where it opens, and its name in a menu: the
  * avatar's menu and Go to… list them all (Lift 7). */
 export function settingsPlaces(): { key: SettingsScopeKey; title: string; to: SettingsRoute }[] {
-  const said = { you: "Your settings", project: "Project settings", team: "Team settings", machine: "" };
+  const said = { you: "Your settings", project: "Project settings", team: "Team settings", machine: "Machine settings" };
   return SCOPE_KEYS.flatMap((key) => {
     const to = scopeRoute(key);
     return to ? [{ key, title: said[key], to }] : [];

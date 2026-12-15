@@ -33,7 +33,9 @@ import { ThreadsView } from "./threads-view";
 import { badge } from "./threads";
 import { browseChannels, ChatDialogs, LeaveButton, leaveItem, MemberTools, newChannelDialog, newDmDialog } from "./members";
 import { machineName, machineUp, roomLabel, roomSigil, RoomBody } from "./room";
+import { ChiefRowMark, ChiefState, useChiefLive } from "./chief-live";
 import { AgentsChip } from "./agents-chip";
+import { CallBar, CallButton, CallLive, CallLiveMark, callOn } from "./call-bar";
 import { newSection, openGroupMenu, openRoomMenu, RoomOptionsButton, RoomStarButton, starItem, toggleGroup } from "./sections";
 import { inScope, ordered, place, placed, present, sortOf, STARRED, type ChatScope } from "./sidebar";
 import { BookmarkIcon, ChevronIcon, CloseIcon, IconButton, MoreIcon, SearchIcon, ThreadIcon } from "../ui/icons";
@@ -392,7 +394,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               <MsgAvatar who={r.with.account} name={r.with.name} account={r.with.account} dot />
             </span>
           ) : (
-            <span class="chat-sigil">{roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
           )
         }
         title={scope?.project && isStaffRoom(r, scope.project) ? `${agentName({ role: "chief" })} · ${scope.name}` : roomLabel(r, api)}
@@ -402,6 +404,9 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
               🌙
             </span>
           ),
+          r.staff && <ChiefRowMark project={r.project} />,
+          // A call on now (Arugula #2216), for its readers not on it too.
+          callOn(r.call) > 0 && <CallLiveMark now={r.call} />,
           n > 0 && <Count for={r.mentions ? "mention" : "you"}>{r.mentions ? `@${n}` : n}</Count>,
         ].filter(Boolean)}
         line={{
@@ -663,7 +668,7 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
       <div class="chat-body">
         <aside class="chat-side" aria-label="Rooms" onContextMenu={(e) => e.target === e.currentTarget && workspaceMenu(e)}>
           {list}
-          <div class="chat-resize" role="separator" aria-orientation="vertical" title="Drag to resize" onPointerDown={resize} />
+          <div class="list-handle chat-resize" role="separator" aria-orientation="vertical" title="Drag to resize" onPointerDown={resize} />
         </aside>
         {view ?? (
           <div class="chat-thread">
@@ -751,6 +756,8 @@ function RoomView({
   const [still] = useState(movedByKey);
   const api = usePlatformApi();
   const { nav, toast } = api;
+  // The staff room's head says how its chief of staff stands (Arugula #1880).
+  const chief = useChiefLive(room.staff ? room.project : null);
   // A board's channel opens as a pane on its board (Arugula #1522): `o`.
   const asPane = useRef<HTMLAnchorElement>(null);
   const paneHref = !phone && !pinned && isBoardChannel(room) && room.project && room.target ? api.nav.boardHref?.(room.project, room.target) : undefined;
@@ -873,7 +880,7 @@ function RoomView({
           }
           title={
             <BarTitle class="chat-title">
-              <span class="chat-title-sigil">{roomSigil(room)}</span>
+              <span class="chat-title-sigil">{room.staff ? <span class="k-chief">✦</span> : roomSigil(room)}</span>
               {label}
             </BarTitle>
           }
@@ -882,6 +889,8 @@ function RoomView({
               <TopicLine room={room} fallback={topicOf(room, api)} toast={toast} />
             </BarWhere>
           }
+          data-chief-live={chief}
+          status={<ChiefState live={chief} />}
           foldBelow={ROOM_FOLD}
           fold={oneMore ? [] : fold}
           actions={
@@ -909,6 +918,8 @@ function RoomView({
                   Open as a pane <Kbd keys="o" />
                 </a>
               )}
+              {/* A call is on a thread (aru-146): control says where the reader may start or join one. */}
+              {room.call && <CallButton room={room.id} now={room.call} />}
               <AgentsChip room={room.id} />
               <RoomOptionsButton store={store} room={room} toast={toast} more={[...(oneMore ? fold.filter((f) => f.key !== "star").map((f) => f.item) : []), ...(leave ? [leave] : [])]} />
               {/* On a phone ‹ goes back; × was a second way (C3). */}
@@ -925,13 +936,15 @@ function RoomView({
             </>
           }
         />
+        <CallBar room={room.id} />
+        <CallLive room={room.id} now={room.call} keyed={!phone} />
         <RoomBody room={room} phone={phone} focus={thread === undefined ? focus : undefined} name={name} chip target={isAgentRoom(room) ? composerLine(isAgentsRoom(room) ? "agents" : "board", false) : ""} still={still} />
       </section>
       )}
       {mid ? null : inPlace ? (
         <AgentAbout store={store} room={room} />
       ) : thread !== undefined ? (
-        <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} />
+        <ThreadPanel key={thread} store={store} room={room} parent={thread} phone={false} focus={focus} close={closeThread} resizable />
       ) : (
         details && <RoomDetails store={store} room={room} close={toggleDetails} />
       )}
@@ -1058,7 +1071,7 @@ function RoomSwitcher({ rooms, open, close }: { rooms: ChatRoom[]; open: boolean
               go(r);
             }}
           >
-            <span class="chat-sigil">{roomSigil(r)}</span>
+            <span class="chat-sigil">{r.staff ? <span class="k-chief">✦</span> : roomSigil(r)}</span>
             <span class="chat-label">{roomLabel(r, api)}</span>
             {r.kind === "channel" && r.topic && <span class="chat-switcher-host">{r.topic}</span>}
             {r.machine_name && <span class="chat-switcher-host">{machineName(api, r.machine, r.machine_name)}</span>}

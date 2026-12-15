@@ -40,10 +40,20 @@ import { IdChip } from "../../shared/kit/avatar";
 /** The reads in flight, by project: the bar, the project's home and a page
  * all ask for the same list at once, and share the one request. */
 const reading = new Map<string, Promise<ProjectBoard[]>>();
+/** Each project's list as it was last read, and when: a list opened within
+ * `FRESH_MS` of that shares it instead of asking again, and any list starts
+ * from it while it reads (Arugula #2043). */
+const lastRead = new Map<string, { at: number; list: ProjectBoard[] }>();
+const FRESH_MS = 2_000;
 function readBoards(project: string): Promise<ProjectBoard[]> {
+  const last = lastRead.get(project);
+  if (last && Date.now() - last.at < FRESH_MS) return Promise.resolve(last.list);
   let r = reading.get(project);
   if (!r) {
-    r = boards.list(project).then((l) => l.boards);
+    r = boards.list(project).then((l) => {
+      lastRead.set(project, { at: Date.now(), list: l.boards });
+      return l.boards;
+    });
     reading.set(project, r);
     const done = () => void reading.delete(project);
     r.then(done, done);
@@ -63,15 +73,17 @@ function watch(project: string, read: () => void) {
 
 /** The project's boards moved (a row was added): every `useBoards` of it reads them again, keeping what it shows until they answer. */
 export function boardsChanged(project: string): void {
+  lastRead.delete(project);
   for (const again of watching.get(project) ?? []) again();
 }
 
 /** The project's boards, `null` while they load, none when they can't be
  * read. Asked of no project (`undefined`), it reads nothing. */
 export function useBoards(project: string | undefined): ProjectBoard[] | null {
-  const [list, setList] = useState<ProjectBoard[] | null>(null);
+  const kept = (p: string | undefined) => (p ? (lastRead.get(p)?.list ?? null) : null);
+  const [list, setList] = useState<ProjectBoard[] | null>(() => kept(project));
   useEffect(() => {
-    setList(null);
+    setList(kept(project));
     if (!project) return;
     let live = true;
     const read = () =>

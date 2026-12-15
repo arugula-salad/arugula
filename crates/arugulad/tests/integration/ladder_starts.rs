@@ -133,6 +133,8 @@ struct Fake {
     sessions: Arc<Mutex<Vec<Value>>>,
     no_session: Arc<AtomicBool>,
     before_tickets: Arc<AtomicBool>,
+    /// The workspace's state, when it isn't paused (Arugula #1876).
+    ws_state: Arc<Mutex<Option<String>>>,
 }
 
 impl Fake {
@@ -260,11 +262,12 @@ async fn attach_block(State(f): State<Fake>, h: HeaderMap, Json(mut a): Json<Val
     Json(json!({ "on": [{ "board": BOARD, "title": "The ladder", "row": "row_1" }] }))
 }
 
-/// The account's Cloud workspaces: one, `dev`, paused, enrolled as machine
-/// `hm_dev`.
-async fn workspaces() -> Json<Value> {
+/// The account's Cloud workspaces: one, `dev`, paused unless the test says
+/// otherwise, enrolled as machine `hm_dev`.
+async fn workspaces(State(f): State<Fake>) -> Json<Value> {
+    let state = f.ws_state.lock().unwrap().clone().unwrap_or_else(|| "paused".into());
     Json(json!({ "workspaces": [{
-        "id": "hw_dev", "name": "dev", "project": PROJECT, "state": "paused", "machine": "hm_dev",
+        "id": "hw_dev", "name": "dev", "project": PROJECT, "state": state, "machine": "hm_dev",
     }]}))
 }
 
@@ -413,9 +416,17 @@ async fn serve(f: Fake) -> String {
 
 /// A daemon started once to make its key, its certificate under the
 /// account's root, and the daemon (stopped).
-fn machine(name: &str, root: &DeviceKeys) -> (Daemon, DeviceKeys, Cert) {
-    let mut d =
-        arugulad!(name).no_provider().no_tailscale().args(["--direct-url", "http://127.0.0.1:0"]).wait_secs(30).start();
+fn machine(name: &str, root: &DeviceKeys, home_in_state: bool, env: &[(&str, &str)]) -> (Daemon, DeviceKeys, Cert) {
+    let mut b = arugulad!(name)
+        .no_provider()
+        .no_tailscale()
+        .args(["--direct-url", "http://127.0.0.1:0"])
+        .wait_secs(30)
+        .envs(env.iter().copied());
+    if home_in_state {
+        b = b.home_in_state();
+    }
+    let mut d = b.start();
     let keys = DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap();
     let mut cert = Cert::new(&keys, ACCOUNT, Kind::Daemon, name);
     cert.sign_with(root);
@@ -461,10 +472,7 @@ fn clone_in(root: &Path, name: &str) -> PathBuf {
 }
 
 fn cli_bin() -> PathBuf {
-    let bin = Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 #[derive(Clone)]
@@ -533,11 +541,17 @@ struct Pair {
 }
 
 async fn pair(cap: usize) -> Pair {
+    pair_with(cap, false, &[]).await
+}
+
+/// [`pair`], each machine with a `$HOME` of its own in its state dir when
+/// `home_in_state`, and `env` set.
+async fn pair_with(cap: usize, home_in_state: bool, env: &[(&str, &str)]) -> Pair {
     let root = DeviceKeys::generate();
     let mut root_cert = Cert::new(&root, ACCOUNT, Kind::Browser, "laptop");
     root_cert.sign_with(&root);
-    let (mut a, a_keys, a_cert) = machine("alpha", &root);
-    let (mut b, b_keys, b_cert) = machine("bravo", &root);
+    let (mut a, a_keys, a_cert) = machine("alpha", &root, home_in_state, env);
+    let (mut b, b_keys, b_cert) = machine("bravo", &root, home_in_state, env);
     let (a_id, b_id) = (a_keys.id(), b_keys.id());
     let certs = vec![root_cert, a_cert.clone(), b_cert.clone()];
 
@@ -658,7 +672,7 @@ async fn a_lead_starts_agents_on_another_machine_within_the_grant() {
     assert_eq!(leads[0]["session"], "lead-brd1");
 
     // At the grant's cap: control's refusal, as it said it.
-    let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "to": "bravo" })).await;
+    let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "to": "bravo", "cwd": clone_a })).await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("allows 1 issue agents at once"), "{}", text(&r));
     drop(s);
@@ -801,6 +815,133 @@ async fn a_start_that_fails_frees_its_slot_under_the_grant() {
     assert_eq!(r.structured_content.clone().unwrap()["id"], b_id.as_str());
     assert_eq!(f.running(), 1);
     assert_eq!(f.failed.lock().unwrap().len(), 1, "a start that worked frees nothing");
+}
+
+/// Arugula #1984: a board start here works in the clone its `cwd` is in,
+/// with no look through the panes or the home folder, where a clone nearer
+/// the top would have been taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_board_start_here_works_in_the_clone_its_cwd_is_in() {
+    let Pair { a, b: _b, a_id: _, b_id: _, f: _, url: _ } = pair_with(1, true, &[]).await;
+    let decoy = clone_in(&a.state.join("home").join("dev"), "widgets");
+    let caller = a.state.join("caller");
+    std::fs::create_dir_all(&caller).unwrap();
+    let clone = clone_in(&caller, "widgets");
+    let s = bridge(&a).await;
+
+    let r = call(&s, json!({ "prompt": "Fix #5", "board": BOARD, "issue": "#5", "cwd": clone })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let wt = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    assert!(
+        real(Path::new(&wt)).starts_with(real(&clone)),
+        "{wt} isn't in {} (not {})",
+        clone.display(),
+        decoy.display()
+    );
+}
+
+/// Arugula #1984: a board start on a machine with no pane in a clone of its
+/// repo finds one under the home folder, and on macOS never reads the home
+/// folder's guarded folders (Desktop and the like), where a read waits on
+/// a privacy prompt that nobody at a headless machine answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_board_start_finds_a_clone_under_home_past_its_guarded_folders() {
+    let Pair { a, b, a_id: _, b_id: _, f: _, url: _ } = pair_with(1, true, &[]).await;
+    let home = b.state.join("home");
+    // A clone three folders down, as `~/dev/acme/widgets` is; on macOS, a
+    // nearer one in `~/Desktop`, which the start must pass by.
+    let clone = clone_in(&home.join("dev").join("acme"), "widgets");
+    let guarded = clone_in(&home.join("Desktop"), "widgets");
+    let caller = a.state.join("caller");
+    std::fs::create_dir_all(&caller).unwrap();
+    let elsewhere = clone_in(&caller, "widgets");
+    let s = bridge(&a).await;
+
+    let r =
+        call(&s, json!({ "prompt": "Fix #5", "board": BOARD, "issue": "#5", "to": "bravo", "cwd": elsewhere })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let wt = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    // Elsewhere nothing is guarded: the nearer clone is the one.
+    let want = if cfg!(target_os = "macos") { &clone } else { &guarded };
+    assert!(real(Path::new(&wt)).starts_with(real(want)), "{wt} isn't in {}", want.display());
+}
+
+/// Arugula #1984: a home folder scan that stalls (a guarded folder, a stuck
+/// mount) can't hang a board start: past its limit, the start says it found
+/// no clone and what to pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stalled_home_scan_cant_hang_a_board_start() {
+    let env = [("ARUGULA_HOME_SCAN_STALL_MS", "120000"), ("ARUGULA_HOME_SCAN_LIMIT_MS", "1000")];
+    let Pair { a, b: _b, a_id: _, b_id: _, f, url: _ } = pair_with(1, true, &env).await;
+    let caller = a.state.join("caller");
+    std::fs::create_dir_all(&caller).unwrap();
+    let elsewhere = clone_in(&caller, "widgets");
+    let s = bridge(&a).await;
+
+    let asked = std::time::Instant::now();
+    let r = tokio::time::timeout(
+        Duration::from_secs(30),
+        call(&s, json!({ "prompt": "Fix #5", "board": BOARD, "issue": "#5", "to": "bravo", "cwd": elsewhere })),
+    )
+    .await
+    .expect("a board start answers");
+    assert_eq!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("has no clone of acme/widgets") && text(&r).contains("cwd"), "{}", text(&r));
+    assert!(asked.elapsed() < Duration::from_secs(20), "it took {:?}", asked.elapsed());
+    // It freed its slot under the grant.
+    assert_eq!(f.running(), 0);
+}
+
+/// Arugula #2232: a lead in an agent block (whose pane says no folder)
+/// starts an issue agent with no `cwd` in a new worktree of its own repo's
+/// main clone, not the home folder. With no repo to be found, the start is
+/// refused before a ticket is asked, naming `cwd`; and a recipe the agent
+/// can't find there refuses the start, opening no block.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lead_with_no_cwd_starts_its_agents_in_its_own_repo() {
+    let Pair { a, b: _b, a_id: _, b_id: _, f, url: _ } = pair(2).await;
+    let work = a.state.join("ladder-work");
+    std::fs::create_dir_all(&work).unwrap();
+    let clone = clone_in(&work, "alpha-clone");
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap();
+    let s = bridge(&a).await;
+    let r = call(&s, json!({ "prompt": "Lead it", "board": BOARD, "cwd": clone })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let lead_cwd = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    assert_ne!(real(Path::new(&lead_cwd)), real(&clone), "the lead works in a worktree");
+    let lead = r.structured_content.clone().unwrap()["block"].as_u64().unwrap();
+
+    // No cwd, and the caller is in no pane: refused before any ticket.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("no git repo") && text(&r).contains("Pass cwd"), "{}", text(&r));
+    // Nor a cwd in no repo.
+    let r = call(&s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1", "cwd": work })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("Pass cwd"), "{}", text(&r));
+    assert_eq!(f.issued.lock().unwrap().len(), 1, "only the lead's ticket was asked");
+    drop(s);
+
+    // The lead, with no cwd: a new worktree of the main clone, not ~.
+    let lead_s = as_block(&a, lead).await;
+    let r = call(&lead_s, json!({ "prompt": "Fix #1", "board": BOARD, "issue": "#1" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    let wt = r.structured_content.clone().unwrap()["cwd"].as_str().unwrap().to_owned();
+    assert!(real(Path::new(&wt)).starts_with(real(&clone)), "{wt} isn't in {}", clone.display());
+    assert_ne!(real(Path::new(&wt)), real(Path::new(&lead_cwd)), "a worktree of its own");
+    assert_eq!(f.running(), 1);
+
+    // A recipe it can't find there: refused, no block opened, slot freed.
+    let panes = || a.get("/api/panes").as_array().unwrap().len();
+    let before = panes();
+    let r = call(&lead_s, json!({ "prompt": "Fix #2", "board": BOARD, "issue": "#2", "recipe": "nobody" })).await;
+    assert_eq!(r.is_error, Some(true));
+    assert!(text(&r).contains("can't wear nobody") && text(&r).contains("no agent was started"), "{}", text(&r));
+    assert_eq!(panes(), before, "no block opened");
+    assert_eq!(f.failed.lock().unwrap().len(), 1, "its ticket was freed");
+    assert_eq!(f.running(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -957,7 +1098,9 @@ async fn a_board_start_takes_a_held_row_with_take() {
 /// session there under it, the lead's block named for its questions. A
 /// lead, or a block's settings, aren't for a workspace. A start the platform
 /// starts no session for frees its slot, and a control from before tickets
-/// is said to have left it out of the grant.
+/// is said to have left it out of the grant. A start on a paused workspace
+/// says it's waking and the session starts once its box is up (Arugula
+/// #1876); one that's awake doesn't.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let Pair { a, b: _b, a_id, b_id: _, f, url: _ } = pair(3).await;
@@ -978,8 +1121,15 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #7", "board": BOARD, "issue": "#7", "cloud_workspace": "dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     let started = r.structured_content.clone().unwrap();
-    assert_eq!((started["session"].as_str(), started["workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    // Arugula #1878: the session, no block, and how to follow it.
+    let ses = &started["agent_session"];
+    assert_eq!((ses["session"].as_str(), ses["cloud_workspace"].as_str()), (Some("ses_1"), Some("dev")), "{started}");
+    assert_eq!((ses["board"].as_str(), ses["issue"].as_str()), (Some(BOARD), Some("#7")), "{started}");
+    assert!(started.get("block").is_none(), "{started}");
     assert!(text(&r).contains("its PR is sent from its card"), "{}", text(&r));
+    let summary = started["summary"].as_str().unwrap();
+    assert!(summary.contains("wait {agent_session: [\"ses_1\"]}"), "{summary}");
+    assert!(text(&r).contains("dev is waking: its session is queued and starts once the box is up"), "{}", text(&r));
     let issued = f.issued.lock().unwrap().clone();
     assert_eq!(issued.len(), 1);
     assert_eq!(
@@ -1003,6 +1153,7 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #8", "board": BOARD, "issue": "#8", "cloud_workspace": "hw_dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("No agent session started on dev: No box has the repo"), "{}", text(&r));
+    assert!(!text(&r).contains("is waking"), "none queued: {}", text(&r));
     let jti = f.issued.lock().unwrap()[1]["jti"].as_str().unwrap().to_owned();
     assert_eq!(f.failed.lock().unwrap().clone(), [(a_id.clone(), jti)], "its slot is freed");
 
@@ -1011,4 +1162,10 @@ async fn a_lead_starts_an_issue_agent_on_a_cloud_workspace_as_its_session() {
     let r = call(&s, json!({ "prompt": "Fix #9", "board": BOARD, "issue": "#9", "cloud_workspace": "dev" })).await;
     assert_ne!(r.is_error, Some(true), "{}", text(&r));
     assert!(text(&r).contains("isn't counted under the board's grant"), "{}", text(&r));
+
+    f.before_tickets.store(false, Ordering::SeqCst);
+    *f.ws_state.lock().unwrap() = Some("ready".into());
+    let r = call(&s, json!({ "prompt": "Fix #10", "board": BOARD, "issue": "#10", "cloud_workspace": "dev" })).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(!text(&r).contains("is waking"), "awake: {}", text(&r));
 }

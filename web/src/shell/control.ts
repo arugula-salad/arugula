@@ -479,7 +479,10 @@ export interface PasskeySigner {
   sign: (text: string) => Promise<string>;
 }
 
-export async function passkeyRegister(name?: string, device?: PasskeySigner): Promise<PasskeyToConfirm | null> {
+/** `elsewhere`: keep the passkey on a phone (by QR code) or a security key,
+ * not this device. A Mac keeps its own in iCloud Keychain, and without
+ * iCloud the browser asks for an Apple Account instead (#2159). */
+export async function passkeyRegister(name?: string, device?: PasskeySigner, elsewhere = false): Promise<PasskeyToConfirm | null> {
   type Options = {
     challenge: string;
     rp: PublicKeyCredentialRpEntity;
@@ -512,7 +515,14 @@ export async function passkeyRegister(name?: string, device?: PasskeySigner): Pr
       ...opts,
       challenge: unb64u(o.challenge),
       user: { ...o.user, id: unb64u(o.user.id) },
-    },
+      ...(elsewhere
+        ? {
+            authenticatorSelection: { ...opts.authenticatorSelection, authenticatorAttachment: "cross-platform" },
+            // WebAuthn's hints (not in every browser yet): the phone first.
+            hints: ["hybrid", "security-key"],
+          }
+        : {}),
+    } as PublicKeyCredentialCreationOptions,
   })) as PublicKeyCredential | null;
   if (!cred) throw new Error("no passkey made");
   const r = cred.response as AuthenticatorAttestationResponse;
@@ -685,6 +695,19 @@ export function resumePlatformSignIn(): boolean {
   return true;
 }
 
+/** "Sign in as someone else" on the platform page (Arugula #1872): its
+ * `#platform-signin=` says `pick`, so signing in with GitHub asks which
+ * account (`reauth=true`: GitHub's `prompt=select_account`) rather than
+ * signing GitHub's own session straight back in. */
+export function pickAccount(hash = location.hash): boolean {
+  const m = /^#platform-signin=([A-Za-z0-9_-]{1,4096})$/.exec(hash);
+  try {
+    return !!m && new URLSearchParams(atob(m[1].replace(/-/g, "+").replace(/_/g, "/"))).get("pick") === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function signInNext(): string {
   const join = JOIN_HASH.exec(location.hash);
   const secret = join ? splitJoinCode(join[1])?.secret : null;
@@ -716,6 +739,44 @@ export function restoreInvite() {
     if ((!location.hash && seedInHash(hash)) || join) history.replaceState(null, "", location.pathname + location.search + hash);
   } catch {
     // Nothing kept, or not in this shape.
+  }
+}
+
+/** Arugula #2160: the join code this tab was asked to sign in for, and
+ * when. Kept in sessionStorage, as a GitHub sign-in leaves the page and a
+ * passkey's reloads it. */
+const SIGNIN_JOIN = "arugula:join-signin";
+
+/** Signed out with a machine's join on the page ("Sign in to add this
+ * machine."): signing in from here is the person saying yes to it. */
+function keepSignInJoin() {
+  const code = joinInHash();
+  if (!code) return;
+  try {
+    sessionStorage.setItem(SIGNIN_JOIN, JSON.stringify({ code, at: Date.now() }));
+  } catch {
+    // Without storage the join asks, as before.
+  }
+}
+
+/** Whether this tab signed in for the join `code`, lately (Arugula #2160).
+ * A link opened by a browser already signed in never counts: one someone
+ * else sent you still asks before their machine is added. */
+export function signedInForJoin(code: string): boolean {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(SIGNIN_JOIN) ?? "null") as { code: string; at: number } | null;
+    return !!kept && kept.code === code && Date.now() - kept.at < KEPT_JOIN_MS;
+  } catch {
+    return false;
+  }
+}
+
+/** The join it was kept for is done with, added or not. */
+export function forgetSignInJoin() {
+  try {
+    sessionStorage.removeItem(SIGNIN_JOIN);
+  } catch {
+    // Nothing kept.
   }
 }
 
@@ -930,6 +991,7 @@ export class ControlSession {
   }
 
   private set(phase: Phase, error = "") {
+    if (phase === "signed-out") keepSignInJoin();
     this.phase = phase;
     this.error = error;
     this.emit();

@@ -19,12 +19,14 @@
 // TypeScript's `import("…")` types and CSS `@import`.
 //
 //   node scripts/check-imports.mjs [src]
-//     checks the source tree (default: src next to this script).
+//     checks the source tree (default: src next to this script); for the
+//     default, also that Node can load what package.json's path tests load.
 //   node scripts/check-imports.mjs --bundle <modules.json> --forbid trust|platform [src]
 //     checks a build's module ids (a JSON list of paths, which the app's and
 //     the shell's builds write): `trust` refuses shell/trust/, `platform`
 //     refuses platform/ and app/.
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -116,6 +118,41 @@ export function checkSource(src) {
   return [...new Set(bad)];
 }
 
+/** What Node can't load of what these tests load (Arugula #1990): the path
+ * tests run under `node --experimental-strip-types`, which resolves no
+ * extension, so a relative import the bundler resolves (`./chat/unread`)
+ * fails there with ERR_MODULE_NOT_FOUND. Follows every value import from
+ * the tests, types stripped as Node strips them; elsewhere in src the
+ * bundler's extensionless imports stay fine. */
+export function checkNodeLoads(tests) {
+  const seen = new Set(tests);
+  const queue = [...tests];
+  const bad = [];
+  while (queue.length) {
+    const f = queue.shift();
+    let text = readFileSync(f, "utf8");
+    if (f.endsWith(".ts")) text = stripTypeScriptTypes(text);
+    for (const m of text.matchAll(SPEC)) {
+      const spec = m[2];
+      if (!spec.startsWith(".") || m[0].startsWith("@import")) continue;
+      const p = resolve(dirname(f), spec);
+      if (!existsSync(p) || statSync(p).isDirectory()) {
+        bad.push(`${posix(relative(process.cwd(), f))} imports "${spec}": node, which runs the path tests, needs the file's own name (${spec}.ts)`);
+      } else if (/\.(m?js|ts)$/.test(p) && !seen.has(p)) {
+        seen.add(p);
+        queue.push(p);
+      }
+    }
+  }
+  return bad;
+}
+
+/** The path tests: package.json's `paths` script names them. */
+export function pathTests(web) {
+  const { scripts } = JSON.parse(readFileSync(join(web, "package.json"), "utf8"));
+  return (scripts.paths.match(/\S+\.test\.mjs/g) ?? []).map((t) => join(web, t));
+}
+
 /** A build's module ids against what it may not hold. */
 export function checkBundle(modules, forbid, src) {
   const bad = [];
@@ -138,8 +175,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   };
   const bundle = at("--bundle");
   const forbid = at("--forbid");
-  const src = resolve(args[0] ?? join(dirname(fileURLToPath(import.meta.url)), "..", "src"));
+  const web = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const src = resolve(args[0] ?? join(web, "src"));
   const bad = bundle ? checkBundle(JSON.parse(readFileSync(bundle, "utf8")), forbid, src) : checkSource(src);
+  // The real tree only: what the path tests load, Node can load (#1990).
+  if (!bundle && !args[0]) bad.push(...checkNodeLoads(pathTests(web)));
   for (const b of bad) console.error(b);
   if (bundle && !["trust", "platform"].includes(forbid)) {
     console.error("--bundle needs --forbid trust or --forbid platform");

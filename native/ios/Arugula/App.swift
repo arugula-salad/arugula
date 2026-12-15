@@ -81,6 +81,7 @@ final class AppModel: ObservableObject {
             MainActor.assumeIsolated {
                 // Only the session in use: an old one's late answer ends nothing.
                 guard let self, let c = n.object as? Control, c === self.control else { return }
+                WebPane.shared.end()
                 SessionStore.forget()
                 self.control = nil
                 self.notice = "Your sign-in has ended. Sign in again."
@@ -99,6 +100,8 @@ final class AppModel: ObservableObject {
     }
 
     func signedIn(_ stored: String) throws {
+        // Another sign-in: nothing of the last one's web view is kept.
+        WebPane.shared.end()
         try SessionStore.save(stored)
         url = Self.url(of: stored) ?? url
         notice = nil
@@ -129,6 +132,8 @@ final class AppModel: ObservableObject {
 
     func signOut() {
         let c = control
+        // The web's pages' web session first: its end reads the sign-in kept.
+        WebPane.shared.end()
         SessionStore.forget()
         control = nil
         // This device's notifications stop, then the session ends.

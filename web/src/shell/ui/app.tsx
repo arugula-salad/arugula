@@ -29,7 +29,7 @@ import { RulesLayer } from "./rules";
 import { SharingLayer } from "./sharing";
 import { AccessLayer } from "./access";
 import { DocShareLayer } from "./doc-share";
-import { ConversationsLayer, openYourWork, YourWork, yourWorkHome } from "./conversations";
+import { ConversationsLayer, firstStartHome, openYourWork, YourWork, yourWorkHome } from "./conversations";
 import { PickerLayer } from "./picker";
 import { InstallHint } from "./notify";
 import { DeploysWaitingNote } from "./deploys-waiting";
@@ -37,9 +37,11 @@ import { GettingStartedLayer, gettingStartedFor } from "./welcome";
 import { machineSettingsItems, machineShown, remoteInputItems } from "./commands";
 import { ControlBanner } from "./control-state";
 import { MovingNote } from "./moving-note";
+import { AddedNote } from "./added-note";
 import { LinkNote } from "./link-note";
 import { MaintenanceNote } from "../../shared/ui/maintenance-note";
 import { AgentsNudge } from "./agents-setup";
+import { TelemetryNote } from "./machine-telemetry";
 import { HintEmpty, HintsWatch, HintToast } from "./hints";
 import { NvimWatch } from "../open-in-editor";
 import { NvimBlockColors } from "../nvim-block";
@@ -47,7 +49,7 @@ import { WhatsNewLayer } from "./whats-new";
 import { PhoneOfferLayer } from "./phone-offer";
 import { useWorkspaceKeys } from "./keys";
 import { useGoToSource } from "./goto-source";
-import { connection, ContextHeader } from "./shell/context-header";
+import { connection, ContextHeader, SidebarToggle } from "./shell/context-header";
 import type { Renaming } from "./shell/rename-input";
 import { StatusPill } from "./shell/status-pill";
 import { Footer } from "../../shared/kit/frame/footer";
@@ -58,6 +60,7 @@ import { TabStrip } from "./shell/tab-strip";
 import { PaneToolbar } from "./shell/pane-toolbar";
 import { TabArea } from "./panes/tab-area";
 import { TabAsks } from "./term-ask";
+import { dropQuietLinks, redialOnReturn } from "../reach-again";
 import { DragGhost } from "./panes/drop-overlay";
 import { useHoverToSwitchTabs } from "./panes/drop";
 import { currentPlace, landOldOverview } from "./place-links";
@@ -73,20 +76,16 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   const phone = usePhone();
   const [renaming, setRenaming] = useState<Renaming>(null);
 
+  // Shown again, or back on a network: dialed now; gone quiet without
+  // closing: dropped and dialed again; as a place's are (Arugula #1874).
+  // Focusing the window doesn't take the size from another window (#333):
+  // typing here, showing a tab or "use this size" does.
   useEffect(() => {
-    // Focusing the window doesn't take the size from another window
-    // (#333): typing here, showing a tab or "use this size" does.
-    const visible = () => {
-      if (document.visibilityState === "visible") client.wake();
-    };
-    // Arugula #1657: back on a network: a daemon backing off for minutes
-    // is tried now.
-    const online = () => client.retryNow();
-    document.addEventListener("visibilitychange", visible);
-    window.addEventListener("online", online);
+    const back = redialOnReturn(() => [client]);
+    const quiet = dropQuietLinks(() => [client]);
     return () => {
-      document.removeEventListener("visibilitychange", visible);
-      window.removeEventListener("online", online);
+      back();
+      quiet();
     };
   }, [client]);
 
@@ -150,14 +149,16 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   }, [ws]);
 
   const state = client.state;
-  const tab = client.tabView();
+  // Your work stands in for the first start's idle shell (Arugula #2074).
+  const firstHome = firstStartHome(client);
+  const tab = firstHome ? undefined : client.tabView();
   const main = (
     <main class="main">
       {/* Its own guard (Arugula #615): the panes failing leaves the pages and the rail. */}
       <PageGuard at={`${client.session}:${client.tab}`}>
         {!state ? (
           <HostPicker />
-        ) : client.shownSessions().length === 0 ? (
+        ) : client.shownSessions().length === 0 || firstHome ? (
           <NoSessions client={client} phone={phone} />
         ) : tab ? (
           <TabArea client={client} tab={tab} cell={cell} phone={phone} />
@@ -195,7 +196,7 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
   );
   if (ws) {
     noteLastTab(client);
-    const session = client.shownSessions().find((s) => s.id === client.session);
+    const session = firstHome ? undefined : client.shownSessions().find((s) => s.id === client.session);
     // The chrome is all outside `.main`, so the panes' cells and who sizes
     // the tab are the panes' own business. `frame` is the head and chrome
     // the platform page shares (shared/frame.css).
@@ -215,6 +216,14 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
                   <TabStrip client={client} session={session} renaming={renaming} setRenaming={setRenaming} />
                 </div>
               )}
+              {firstHome && (
+                // The way to the sessions sidebar, with no tabs to show.
+                <div class="ws-tabs" data-first-start>
+                  <div class="tabstrip">
+                    <SidebarToggle client={client} />
+                  </div>
+                </div>
+              )}
               {stale && (
                 <div class="ws-stale" role="status" data-stale-note>
                   {connection(client).why}. What's shown is how it was; nothing here is live until it's back.
@@ -223,9 +232,11 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
               <ControlBanner client={client} />
               <LinkNote />
               <MovingNote />
+              <AddedNote />
               <MaintenanceNote />
               <NewMachineNote />
               <AgentsNudge client={client} />
+              <TelemetryNote />
               {tab && <PaneToolbar client={client} tab={tab} />}
               {tab && <TabAsks client={client} tab={tab} phone={phone} />}
               {main}
@@ -247,9 +258,11 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
       {state && <ControlBanner client={client} />}
       <LinkNote />
       <MovingNote />
+      <AddedNote />
       <MaintenanceNote />
       {state && <NewMachineNote />}
       {state && <AgentsNudge client={client} />}
+      {state && <TelemetryNote />}
       {main}
       {/* In the column, above the key bar (UI audit #199). */}
       {phone && state && <InstallHint />}

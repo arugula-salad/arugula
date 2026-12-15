@@ -58,6 +58,14 @@ export function onCurrentProject(fn: () => void): () => void {
 export const ENTRIES = ["projects", "docs", "boards", "chat", "machines", "runs"] as const;
 export type Entry = (typeof ENTRIES)[number];
 
+/** The project a door with none named opens (Arugula #2077, #2162): the first
+ * of `kept` that's still the reader's; else, with exactly one project, that
+ * one. With several and none kept, none: the door opens every project's. */
+export function homeProject(projects: readonly { id: string }[], ...kept: (string | null)[]): string | null {
+  const mine = kept.find((id) => id && projects.some((p) => p.id === id));
+  return mine ?? (projects.length === 1 ? projects[0]!.id : null);
+}
+
 /** Where `entry` opens for `project` (the reader's, as the session knows it),
  * or the global page when there's none. Chat is its team's; Personal has no
  * team chat, so it keeps the chat page. */

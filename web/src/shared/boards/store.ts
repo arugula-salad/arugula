@@ -50,8 +50,23 @@ const enc = encodeURIComponent;
 /** The boards' titles the page has read, for their links' slugs. */
 const titles = new Map<string, string>();
 
+/** Each board's view as the page last read it (Arugula #2043): a page that
+ * opens it draws this at once and reads it again, so a board the Overview
+ * has read never opens blank. Only reads fill it, never a write's answer. */
+const kept = new Map<string, BoardView>();
+/** Each project's open boards' views in the project's order, as `views` last read them. */
+const keptViews = new Map<string, BoardView[]>();
+const keep = (v: BoardView) => {
+  titles.set(v.board.id, v.board.title);
+  kept.set(v.board.id, v);
+};
+
 export const boards = {
   title: (id: string): string | undefined => titles.get(id),
+  /** The board's view as the page last read it, if it has. */
+  kept: (id: string): BoardView | undefined => kept.get(id),
+  /** The project's open boards' views as `views` last read them, each as it was read since. */
+  keptViews: (project: string): BoardView[] | undefined => keptViews.get(project)?.map((v) => kept.get(v.board.id) ?? v),
   async list(project: string): Promise<BoardList> {
     const l = await call<BoardList>("GET", `/api/projects/${enc(project)}/boards`);
     for (const b of l.boards) titles.set(b.id, b.title);
@@ -67,7 +82,8 @@ export const boards = {
       throw e;
     }
     if (!Array.isArray(v)) return null;
-    for (const b of v) titles.set(b.board.id, b.board.title);
+    v.forEach(keep);
+    keptViews.set(project, v);
     return v;
   },
   async create(project: string, title: string): Promise<BoardView> {
@@ -77,7 +93,7 @@ export const boards = {
   },
   async get(id: string): Promise<BoardView> {
     const v = await call<BoardView>("GET", `/api/boards/${enc(id)}`);
-    titles.set(id, v.board.title);
+    keep(v);
     return v;
   },
   /** Add a row, or change one's note or pointer: what isn't given is left as it is. The answer's `said` tells when the platform attached a PR to the row of its issue instead of adding it, or found it there already. */

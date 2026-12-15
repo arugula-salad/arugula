@@ -21,6 +21,7 @@ import { isValidElement, type ComponentChildren, type ComponentType, type VNode 
 import { useRef, useState } from "preact/hooks";
 import { control } from "../controls";
 import { useBindings, type Binding } from "../keys";
+import type { ChiefLive } from "../chief-of-staff";
 import { usePlatformApi } from "../platform-api";
 import { dialogUp } from "../ui/modal";
 import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
@@ -77,6 +78,8 @@ export interface PanelHead {
   status?: string;
   /** A person or a room, not an agent: no ✻. */
   person?: boolean;
+  /** The chief of staff's, as it stands: its ✦, and the head lights up while it works (Arugula #1880). */
+  chief?: ChiefLive;
 }
 
 /** What a tab's body shows: an agent's transcript, the chief of staff's
@@ -112,6 +115,7 @@ export function Panel({
   onView,
   views = ["transcript", "terminal"],
   more,
+  tools,
   floors = true,
   back,
   above,
@@ -137,6 +141,8 @@ export function Panel({
   views?: readonly PanelView[];
   /** The head's ⋯: what else the tab does, out of the way (Restart). */
   more?: MenuItem[];
+  /** The place's own buttons in the head, before its ⋯ (a room's 📞). */
+  tools?: ComponentChildren;
   /** Whether it goes full screen (`f`). */
   floors?: boolean;
   /** Drilled into something (a thread): the way back, also Esc, and what
@@ -258,8 +264,8 @@ export function Panel({
         {isValidElement(head) ? (
           <header class="k-panel-head">{head}</header>
         ) : (
-        <header class="k-panel-head" data-panel-head={head.name} data-panel-state={head.status}>
-          {!head.person && <Avatar name={head.name} agent />}
+        <header class="k-panel-head" data-panel-head={head.name} data-panel-state={head.status} data-chief-live={head.chief}>
+          {!head.person && <Avatar name={head.name} agent mark={head.chief ? "✦" : undefined} />}
           <div class="k-panel-who">
             <b>{head.name}</b>
             <span class="k-panel-meta m-meta" title={[[head.state && (head.word ?? MARKS[head.state].word), head.rung, head.machine].filter(Boolean).join(" · "), head.hint].filter(Boolean).join("\n")}>
@@ -278,6 +284,7 @@ export function Panel({
               ))}
             </div>
           )}
+          {tools}
           {more?.length ? (
             <IconButton
               class="k-panel-tool"

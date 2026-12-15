@@ -46,6 +46,8 @@ fun AskCard(api: Api, card: AskPreview, again: suspend () -> Unit) {
     var busy by remember { mutableStateOf<String?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var why by remember { mutableStateOf(false) }
+    // "Something else…" is open: words instead of an option (Arugula #2048).
+    var other by remember { mutableStateOf(false) }
 
     fun send(option: String? = null, text: String? = null) {
         val (path, body) = card.answer(option, text)
@@ -91,11 +93,15 @@ fun AskCard(api: Api, card: AskPreview, again: suspend () -> Unit) {
                 Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(a.answeredAt)), style = Face.mono(11.sp), color = Palette.dim)
             }
             card.answerable && card.options.isEmpty() -> Own("Your answer", busy == null) { send(text = it) }
-            card.answerable -> FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (o in card.options) {
-                    val recommended = o == card.ask.recommend
-                    AnswerButton(if (recommended) "$o · recommended" else o, Modifier.testTag("ask-option-$o"), primary = recommended, enabled = busy == null) { send(option = o) }
+            card.answerable -> {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (o in card.options) {
+                        val recommended = o == card.ask.recommend
+                        AnswerButton(if (recommended) "$o · recommended" else o, Modifier.testTag("ask-option-$o"), primary = recommended, enabled = busy == null) { send(option = o) }
+                    }
+                    AnswerButton("Something else…", Modifier.testTag("ask-other"), primary = other, enabled = busy == null) { other = !other }
                 }
+                if (other) Own("Your answer", busy == null) { send(text = it) }
             }
             else -> Text("Waiting for ${if (card.forWhom == "you") "your answer" else card.forWhom}.", style = Face.ui(14.sp), color = Palette.dim)
         }

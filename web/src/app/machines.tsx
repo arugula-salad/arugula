@@ -138,6 +138,7 @@ export function appMachinePanes(session: () => AppSession | null): NonNullable<P
     },
     list: () => page?.machinePanes() ?? [],
     newShell: async (machine, place) => (page ??= await load()).newShell(machine, session(), place),
+    newAgent: async (machine, config) => (page ??= await load()).newAgent(machine, session(), config),
     here: (machine, pane) => page?.shellHere(machine, pane, session()) ?? null,
     end: async (machine, pane, place) => (page ??= await load()).endShell(machine, pane, place, session()),
   };
@@ -145,7 +146,7 @@ export function appMachinePanes(session: () => AppSession | null): NonNullable<P
 
 /** `PlatformApi.openForge` over `session` (#1800). */
 export function appOpenForge(session: () => AppSession | null): NonNullable<PlatformApi["openForge"]> {
-  return async (pr) => (await load()).openForge(pr, session());
+  return async (pr, opts) => (await load()).openForge(pr, session(), opts);
 }
 
 /** `PlatformApi.Inbox` over `session` (Lift 6d, #1486): the Inbox, in a
@@ -267,6 +268,30 @@ export function appAgentPanel(session: () => AppSession | null): ComponentType<A
     }, [reachable]);
     if (!reachable || !page) return <>{props.above}</>;
     return <page.AgentPanelPlace {...props} session={s} />;
+  };
+}
+
+/** `PlatformApi.chiefLive` over `session` (Arugula #1880): how a
+ * project's chief of staff stands, from the panel's chunk and the page's
+ * fleet, booted once something watches it. */
+export function appChiefLive(session: () => AppSession | null): NonNullable<PlatformApi["chiefLive"]> {
+  let page: PanelPage | null = null;
+  return {
+    watch(fn) {
+      const s = session();
+      if (s && s.reachable === false) return () => {};
+      let off: (() => void) | null = null;
+      let live = true;
+      void loadPanel().then((p) => {
+        page = p;
+        if (live) off = p.watchChief(s, fn);
+      });
+      return () => {
+        live = false;
+        off?.();
+      };
+    },
+    of: (project, projectName) => page?.chiefLiveOf(project, projectName),
   };
 }
 

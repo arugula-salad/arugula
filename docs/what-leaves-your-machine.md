@@ -138,6 +138,20 @@ and `post_signed`).
   (`crates/daemon/src/control.rs`, `relay_once`; `crates/daemon/src/lib.rs`).
   `--no-relay` leaves it closed (`crates/daemon/src/args.rs`).
 
+### Nothing has to come in
+
+A joined machine needs only outbound HTTPS: no port opened to it and no
+VPN. The daemon listens on loopback, `127.0.0.1:7681` unless `--listen`
+says otherwise (`crates/daemon/src/args.rs`, `RunArgs::listen`). Clients
+reach it through the relay socket above, which the daemon dials out to
+control's `https://` URL as `wss://` at `/api/relay/dial` and redials with
+backoff (`crates/daemon/src/control.rs`, `keep_relay` and `relay_once`). A
+join takes only an `https://` control, or `http://` to a private address
+for testing (`join_url` there). A direct path (`--direct-url`, or the
+tailnet through `tailscale serve`) and guest ssh (`--guest-ssh`, on
+`0.0.0.0:7684` only while a guest invite exists) are other ways in that
+you turn on; the relay doesn't need them.
+
 ### Your terminals: relayed, and control can read them
 
 Control decides who reaches a joined machine
@@ -282,6 +296,66 @@ some send the GitHub repo of the agent's clone (`GET
 - A read-only MCP token can't call the ones that write
   (`crates/arugulad-mcp/src/tools.rs`, `dispatch`).
 
+### A character on a voice call
+
+With the `call-transcriber` Labs flag on, a character you add to a call
+speaks there from this machine (Arugula #2002). The call's audio is
+transcribed here and is never sent anywhere. **Anthropic** gets text only,
+and only for a line that names the character, follows its answer, or is
+said while push-to-ask is held. It gets the character's pack (its notes,
+its zone's recent digest, and the call's thread and its board or issue),
+the last few lines of the call, and that line. This goes through
+Anthropic's API when `ANTHROPIC_API_KEY` is set in the daemon's
+environment, or else through Claude Code's `claude -p`. Its voice is
+made here, with Kokoro-82M on an Apple GPU (Arugula #2009), or on the
+CPU elsewhere (Arugula #2101): nothing it says goes to a voice service.
+If Kokoro can't run, its answers are only written. Either way they go
+into the call's live panel, and into the transcript as the character's
+lines. The first time, `uv` fetches Kokoro's packages from PyPI (and on a
+Mac its spaCy word model from GitHub), and the worker fetches Kokoro's
+model and voices from Hugging Face
+(`crates/daemon/src/calls.rs`,
+`crates/daemon/src/calls/talker.py`).
+
+A request it hears that needs doing (Arugula #2006) goes to **Arugula
+cloud** as one post in the call's thread, for the character's session:
+who asked, their line as transcribed, and the request as the model read
+it. The thread's members see it, as any post there. It's posted with the
+call's read-only credential, which may post only in that room, so control
+marks it `via` `talker:<chr_…>`, the character it speaks for. While the call is on, this machine then reads that
+thread for the session's reply, to say it on the call
+(`crates/arugulad-control-tools/src/call_acts.rs`).
+
+### A guided session's screen recording
+
+When you say on the call bar that you're recording a guided session's
+screen on one of your machines (**Record…**, Arugula #2244), control asks
+that machine (`guided.record`), and it keeps a small job under its state
+directory (`guided-clips/`). Your recording stays on that machine. You make it
+with macOS's own screen recording (⌘⇧5), saved to `~/Movies/Arugula`, or, in
+the desktop app on that Mac, **Record this Mac's screen** has the app make it
+there (Arugula #2261): macOS's `screencapture`, run by the app with its
+Screen Recording permission, until the session ends. That recording stays on
+the Mac too, and nothing more leaves it. Once the guided session ends,
+the machine looks for the recording that covers it in that folder, the
+screenshot folder and `~/Movies`, and cuts, with `ffmpeg` or macOS's own
+`avconvert` and `qlmanage`, for each snag and note:
+
+- **A clip:** from 20 s before to 10 s after, at most 1280 wide, H.264 with
+  no sound.
+- **A still:** one frame at the snag's or note's time.
+
+Only those go to **Arugula cloud**
+(`POST /api/daemon/chat/rooms/{room}/guided/{id}/clips`), signed by the
+machine. Control takes them only from the machine the guided session names
+as its recording's. They're kept as chat files, in a reply under the
+guided session's card in your staff room. Once a row is filed, they go in
+its issue's thread too, where the issue's readers see them, as any file
+there. If it finds no recording, or can't cut one, it sends a line saying
+why for the card
+(`POST …/clips/note`). The whole recording is never sent
+(`crates/daemon/src/guided_clips.rs`).
+
 ## Cloud workspaces
 
 ### From your machine
@@ -359,6 +433,20 @@ These run only there; a person's machine doesn't send them
   your other machine's agent, through control's relay, which can read it on
   the way (`crates/daemon/src/peer.rs`;
   `crates/arugulad-labs/src/agents/delegate.rs`).
+- **Call transcriber (`call-transcriber`, Arugula #1922):** when you join a
+  voice call nobody transcribes, this machine may be asked to. It then hears
+  the call's audio from LiveKit and transcribes it here, with local Whisper;
+  no audio is stored or sent on. What was said goes to control as the
+  call's transcript, posted in its thread by speaker. The first time, `uv`
+  fetches the worker's Python packages from PyPI and Whisper's model from
+  Hugging Face (`crates/daemon/src/calls.rs`, `calls/transcriber.py`).
+  When everyone has left, the machine that transcribed the call's end gets
+  the whole call's transcript back from control and summarises it
+  (Arugula #1923): the transcript goes to Anthropic's API when
+  `ANTHROPIC_API_KEY` is set in the daemon's environment, or else through
+  Claude Code's `claude -p`, and the summary (decisions, open questions,
+  proposals) goes to control, posted in the call's thread
+  (`crates/daemon/src/calls/summary.rs`).
 
 ## What never leaves
 

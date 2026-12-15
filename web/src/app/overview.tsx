@@ -5,8 +5,12 @@
 // cards were done today) over its default pane, Boards (each moving board
 // a card: its mark, title, lane bar, count and what's going on in words; the
 // quiet ones folded into one card two wide, three to a row as brand v2 drew
-// them, #1567). Under the panes, Running is a footer one line high (what
-// runs in the project and its CI runs; it opens the Running drawer, #1626).
+// them, #1567), and under them, on the reader's personal project, Your work
+// (Arugula #1400, #2078): the Claude Code and Codex conversations on their
+// own machines, the daemon page's list (../shell/ui/conversations.tsx), so
+// signing in never empties the screen; Continue here opens its pane on its machine's page. Under the
+// panes, Running is a footer one line high (what runs in the project and
+// its CI runs; it opens the Running drawer, #1626).
 // The chief of staff and you open Docs, PRs, runs and a blocked agent's
 // prompt beside Boards or in tabs; Boards compacts to a list while they're
 // open. The right column, on every tab, is Needs you, To do and a
@@ -15,7 +19,8 @@
 // On a phone, one pane at a time, the whole screen, as a machine's panes
 // are (#815; Arugula #1714): Home (./home.tsx, Arugula #1813), the chief of
 // staff (the panel), Needs you, Boards (the title line, Boards and
-// Running), then each tab placed here.
+// Running), then each tab placed here; Home's Show all opens New ideas'
+// pane after Needs you while it's shown (Arugula #2115).
 // A swipe sideways moves between them, and the row under the top bar says
 // which, with the machine's dots; its name opens a menu of them all.
 //
@@ -40,18 +45,19 @@ import { BY_CARD_EVERY_MS, sessionsByCard, type SessionsByCard } from "../shared
 import { Mark, type State } from "../shared/kit/state-mark";
 import { Surface } from "../shared/kit/surface";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
+import { markSeen, seen, seenReady, subscribeSeen, tipsOn } from "../shared/seen";
 import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
 import { openMenu, type MenuItem } from "../shared/ui/menu";
-import { Tabs, type TabItem } from "../shared/kit/tabs";
+import type { TabItem } from "../shared/kit/tabs";
 import { InViewsRow } from "../shared/kit/frame/views-row";
 import { attachSwipe } from "../shared/ui/swipe";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
-import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
+import { addPane, ChangedLine, PlaceTabs, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
 import { openOnChannel } from "../shared/boards/phone-channel";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
-import { busyNow, HOME, seenTab, usePlaceLayout } from "../shared/place-layout";
+import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../shared/place-layout";
 import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
@@ -62,7 +68,7 @@ import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overvie
 import { NeedsYou } from "./needs-list";
 import { askerOf, needsCount, paneOfItem, paneTarget } from "./needs";
 import { AgentPanel, CHIEF, ovPane } from "./panel";
-import { PhoneHome } from "./home";
+import { HOME_ROWS, Ideas, PhoneHome, useIdeas } from "./home";
 import { useProjectInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { runs } from "../platform/runs";
@@ -73,8 +79,12 @@ import { DocPage } from "../platform/pages/docs";
 import { RunPage } from "../platform/pages/runs";
 import { follow, go, pathOf } from "../platform/router";
 import { session as platform } from "../platform/session";
+import { PERSONAL, ownerKey } from "../platform/owners";
+import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { where } from "../platform/where";
 import { boot } from "./machine-page";
+import { YourWork } from "../shell/ui/conversations";
+import { yourWorkHosts } from "./machine-list";
 import type { AppSession } from "./session";
 
 export function OverviewPlace({ project, board, card, zoom, session }: { project: string; board?: string; card?: string; zoom?: OverviewZoom; session: AppSession | null }) {
@@ -169,13 +179,23 @@ function useRefocus(): number {
   return n;
 }
 
+/** How long after a board's push the Overview gathers more before it reads
+ * them (Arugula #2108): a CI run's webhooks push the boards of its PRs a few
+ * at a time. */
+const BURST_MS = 300;
+
 /** The project's open boards' views from one read of the hub, so they paint
  * together (#1296), each read again when the platform says it changed, and
  * all of them when the page comes back into view after a while (`refocus`).
  * `views` is null until they land. */
 function useBoardViews(project: string, refocus: number): { views: BoardView[] | null; put(v: BoardView): void; list: ProjectBoard[] | null } {
   const list = useBoards(project);
-  const [read, setRead] = useState<Map<string, BoardView> | null>(null);
+  // What the page last read of the project's boards, at once, until they're read again (Arugula #2043).
+  const kept = (p: string) => {
+    const v = boards.keptViews(p);
+    return v ? new Map(v.map((x) => [x.board.id, x] as const)) : null;
+  };
+  const [read, setRead] = useState<Map<string, BoardView> | null>(() => kept(project));
   // The hub makes each open board's thread as it answers the one read: that is what pushes a board's change.
   // A hub without the route (404) doesn't, so then the page opens the threads and reads each board, as it did
   // before the route. That fallback goes once every hub answers the route.
@@ -191,7 +211,7 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
   eachNow.current = each;
   useEffect(() => {
     let live = true;
-    setRead(null);
+    setRead(kept(project));
     setEach(false);
     asked.current = "";
     whole.current = () => {
@@ -240,7 +260,28 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
         },
         () => {},
       );
-    const offs = ids.map((id) => chat.onObject(id, () => void again(id)));
+    // Each board read again when it changes, at once; more pushed within
+    // BURST_MS after (a burst of webhooks, Arugula #2108) wait for its end,
+    // then are read alone, or in the one read when they're a third of the
+    // boards or more (it costs the platform about what four boards alone
+    // do, on a dozen). After the stream missed what might have, all of them
+    // in the one read (Arugula #2109).
+    let burst: Set<string> | null = null;
+    let ends: ReturnType<typeof setTimeout> | undefined;
+    const pushed = (id: string) => {
+      if (burst) return void burst.add(id);
+      burst = new Set();
+      void again(id);
+      ends = setTimeout(() => {
+        const got = [...burst!];
+        burst = null;
+        if (!live) return;
+        if (got.length > 1 && got.length * 3 >= ids.length && !eachNow.current) whole.current();
+        else got.forEach((b) => void again(b));
+      }, BURST_MS);
+    };
+    const offs = ids.map((id) => chat.onObject(id, () => pushed(id), false));
+    offs.push(chat.onCatchUp(() => (eachNow.current ? ids.forEach((id) => void again(id)) : whole.current())));
     if (each && list !== null) {
       // Together, as the one read paints them.
       void Promise.all(
@@ -253,6 +294,7 @@ function useBoardViews(project: string, refocus: number): { views: BoardView[] |
     again.current = () => ids.forEach((id) => void again(id));
     return () => {
       live = false;
+      clearTimeout(ends);
       offs.forEach((off) => off());
     };
   }, [key, each, list !== null]);
@@ -317,17 +359,24 @@ const MARK: Record<Standing, State> = {
 function useClosedThisWeek(list: ProjectBoard[] | null, on: boolean): ClosedBoard[] {
   const since = Date.now() - CLOSED_FOR_MS;
   const recent = on ? (list ?? []).filter((b) => b.closed_at && b.closed_at >= since).sort((a, b) => b.closed_at! - a.closed_at!).slice(0, 12) : [];
+  const asksIn = (v: BoardView): ClosedBoard["asks"] => {
+    const open = asksOf(v.zones.flatMap((z) => z.rows));
+    return { count: open.length, who: open.every((a) => a.who === open[0]?.who) ? (open[0]?.who ?? "") : "" };
+  };
   const [asks, setAsks] = useState<Map<string, ClosedBoard["asks"]>>(new Map());
   const key = recent.map((b) => b.id).join(",");
   useEffect(() => {
     let live = true;
+    // What the page read of them before, at once (Arugula #2043); each is read again.
+    const had = recent.flatMap((b) => {
+      const v = boards.kept(b.id);
+      return v && !asks.has(b.id) ? [[b.id, asksIn(v)] as const] : [];
+    });
+    if (had.length) setAsks((m) => new Map([...m, ...had]));
     for (const b of recent)
       if (!asks.has(b.id))
         void boards.get(b.id).then(
-          (v) => {
-            const open = asksOf(v.zones.flatMap((z) => z.rows));
-            live && setAsks((m) => new Map(m).set(b.id, { count: open.length, who: open.every((a) => a.who === open[0]?.who) ? (open[0]?.who ?? "") : "" }));
-          },
+          (v) => live && setAsks((m) => new Map(m).set(b.id, asksIn(v))),
           () => {},
         );
     return () => void (live = false);
@@ -347,9 +396,11 @@ const CHIEF_WORD = "chief of staff";
 const NEEDS_VIEW = "ov:needs";
 const CHIEF_VIEW = "ov:chief";
 const HOME_VIEW = "ov:home";
+/** Home's New ideas, whole (Arugula #2115): a pane while it's shown, not one a swipe comes back to. */
+const IDEAS_VIEW = "ov:ideas";
 /** The pane a phone's Overview opens on (Arugula #1813): Home, or the chief of staff's, as Aaron decides. */
 const FIRST: PhoneView = HOME_VIEW;
-type PhoneView = typeof HOME_VIEW | typeof NEEDS_VIEW | typeof CHIEF_VIEW;
+type PhoneView = typeof HOME_VIEW | typeof NEEDS_VIEW | typeof CHIEF_VIEW | typeof IDEAS_VIEW;
 /** The narrowest a pane gets before panes stack. */
 const PANE_MIN = 280;
 
@@ -357,6 +408,24 @@ const menuAt = (e: MouseEvent, items: MenuItem[]) => {
   const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
   openMenu({ clientX: at.left, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() }, items);
 };
+
+/** What a project is, said once per account under the first Overview's
+ * title (Arugula #2162). */
+const PROJECT_INTRO = "overview.project-intro";
+
+/** Whether this is your first sight of `id` (shared/seen.ts, per account): it
+ * stays said for this visit, and never again. Not with tips off. */
+function useFirstVisit(id: string): boolean {
+  useSubscribe(subscribeSeen);
+  const [first, setFirst] = useState(false);
+  const unseen = seenReady() && tipsOn() && !seen(id);
+  useEffect(() => {
+    if (!unseen) return;
+    setFirst(true);
+    markSeen(id);
+  }, [unseen]);
+  return first;
+}
 
 /** Midnight today, here. */
 const today = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
@@ -384,7 +453,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // Needs you is the project's Inbox (Arugula #1433), as the server says it, read again when the stream says it changed and on refocus.
   const inbox = useProjectInbox(project, String(refocus));
   const p = platform.project(project);
-  const staffRoom = chat.rooms.find((r) => r.staff && r.project === project);
+  const staffRoom = chat.rooms.find((r) => isStaffRoom(r, project, p !== undefined && ownerKey(p) === PERSONAL));
 
   // The old zoom addresses (#1287) land where their things live now.
   useEffect(() => {
@@ -457,7 +526,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   };
 
   const moved = o.boards.filter(moving);
-  const closedWeek = useClosedThisWeek(boardList, !phone);
+  // The closed rows wait for the open ones, so the list draws in one step (Arugula #2043).
+  const closedWeek = useClosedThisWeek(views === null ? null : boardList, !phone);
   const quiet = o.boards.filter((b) => !moving(b));
   const [quietOpen, setQuietOpen] = useState(false);
   const failing = ovCards.filter((c) => c.standing === "failed" || c.standing === "checks_failing").length;
@@ -485,6 +555,15 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     ciRuns && plural(ciRuns, "CI run"),
   ].filter(Boolean);
   const machines = pathOf({ page: "machines", project, at: { at: "machines", running: true } }, names);
+  // Your work's machines: on the reader's personal project, their own and its Cloud workspaces; on a team's, none (Arugula #1400, #2208).
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const ownMachines = yourWorkHosts(fleet.list, { project, personal: !!p && ownerKey(p) === PERSONAL, hosted });
+  const [convs, setConvs] = useState<number | null>(null);
+  /** Pane `id` of machine `host`, on its machine's page, as Open in Panes shows one. */
+  const paneAt = (host: string, id: number) => {
+    const machine = fleet.host(host)?.id;
+    go(pathOf({ page: "machines", project, at: machine ? { at: "machine", machine, pane: id } : { at: "machines", name: host, pane: id } }, names));
+  };
 
   /** A board's tile; on Home, with who leads it, as iPhone's row says, and it opens on its channel (Arugula #1813). */
   const tile = (b: OvBoard, led = false) => {
@@ -527,6 +606,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const [tab, setTabNow] = useState(HOME);
   /** A phone's pane besides the tabs: Home, the chief of staff or Needs you, else null for the tab. */
   const [phoneView, setPhoneView] = useState<PhoneView | null>(phone ? FIRST : null);
+  const ideas = useIdeas(phone ? project : null);
   const setTab = (t: string) => (busyNow(), setPhoneView(null), setTabNow(t));
   // A phone's panes, as a machine's (#815): a swipe moves to the next or previous one, read as it lands.
   const pager = useRef<HTMLDivElement>(null);
@@ -569,6 +649,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
     if (tabNow.for_you) void seenTab(place, tabNow.id);
   }, [tabNow.id]);
+  // A link's tab (a Needs you row's, Arugula #1882): shown, its pane focused.
+  useNamedTab(arranged, (t, pane) => (setTab(t), pane && setFocused(pane)));
   // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
   // A tab's count is its number key; a phone has none (as a board's, Arugula #1619).
@@ -614,7 +696,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       above: x.kind === "prompt" ? <PromptAsk p={x} /> : undefined,
       meta: paneMeta(x, defaultTitle, CHIEF_WORD),
       dot: arranged.quiet.has(x.id),
-      arriving: arranged.arrived.has(x.id),
       mine: !x.opened_by.machine,
       agent: CHIEF_WORD,
       move: tabNow.id === HOME ? () => void arranged.change({ op: "move", pane: x.id, tab: null, index: null }) : undefined,
@@ -636,6 +717,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const place = `overview:${project}`;
   const { overnight, reopen } = useNextMorningTidy(arranged, place, inbox?.items ?? null, !phone, refocus);
 
+  const intro = useFirstVisit(PROJECT_INTRO);
   const title = (
     <header class="ov-title" data-ov-title>
       <h1>{p?.name ?? "Overview"}</h1>
@@ -657,7 +739,35 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           </>
         )}
       </p>
+      {intro && (
+        <p class="m-meta" data-ov-intro>
+          A project holds your boards, Docs and the machines working on them.
+        </p>
+      )}
     </header>
+  );
+  // Your work (Arugula #1400, #2078), on the reader's personal project: their own machines' conversations and its Cloud workspaces' (#2208), never a teammate's or a team's box; shown once it lists one, or a paused box to wake, under the boards in their pane.
+  const yourWork = ownMachines.length > 0 && (
+    <section class="ov-your-work" aria-label="Your work" data-ov-your-work hidden={!convs}>
+      {/* Its head is Your work's: it folds to one line there (#2135). */}
+      <YourWork
+        phone={phone}
+        on={{
+          fleet,
+          hosts: ownMachines,
+          workspaceOf: (h) => hosted(fleet.host(h)?.id),
+          show: paneAt,
+          toast: (t) => api.toast(t),
+          counted: setConvs,
+          head: (
+            <>
+              <h2>Your work</h2>
+              <span class="m-meta">Claude Code and Codex conversations on {ownMachines.length > 1 ? "your machines" : ownMachines[0]}, newest first</span>
+            </>
+          ),
+        }}
+      />
+    </section>
   );
   const boardsPane = (
     <section class="ov-pane" aria-label="Boards" data-ov-boards-pane>
@@ -693,6 +803,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           )}
         </ul>
       )}
+      {yourWork}
     </section>
   );
   // Running (#1626): one line under the panes, its counts; it opens the
@@ -790,10 +901,10 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   // A phone's panes (Arugula #1714), in order: the chief of staff, Needs
   // you, Boards, then the tabs placed here.
   const needCount = needsCount(inbox?.items ?? [], platform.me?.account);
-  const phoneOrder = [{ id: HOME_VIEW, title: "Home" }, { id: CHIEF_VIEW, title: "Chief of staff" }, { id: NEEDS_VIEW, title: "Needs you", detail: needCount ? String(needCount) : undefined }, { id: HOME, title: "Boards" }, ...layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview") }))];
+  const phoneOrder = [{ id: HOME_VIEW, title: "Home" }, { id: CHIEF_VIEW, title: "Chief of staff" }, { id: NEEDS_VIEW, title: "Needs you", detail: needCount ? String(needCount) : undefined }, ...(phoneView === IDEAS_VIEW ? [{ id: IDEAS_VIEW, title: "New ideas" }] : []), { id: HOME, title: "Boards" }, ...layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview") }))];
   const shownId = phoneView ?? tabNow.id;
   const at = Math.max(0, phoneOrder.findIndex((x) => x.id === shownId));
-  const showPhone = (id: string) => (id === HOME_VIEW || id === NEEDS_VIEW || id === CHIEF_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
+  const showPhone = (id: string) => (id === HOME_VIEW || id === NEEDS_VIEW || id === CHIEF_VIEW || id === IDEAS_VIEW ? (busyNow(), setPhoneView(id)) : setTab(id));
   paged.current = { near: (dir) => phoneOrder[at + dir]?.id, show: showPhone };
   const paneMenu = (e: MouseEvent) =>
     menuAt(e, [
@@ -830,7 +941,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       <div class="ov-tabs" data-ov-tabs>
-        <Tabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
+        <PlaceTabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
         <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
           <PlusIcon size="sm" />
         </IconButton>
@@ -876,14 +987,16 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
   const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
-  // Home (Arugula #1813): each row one tap to its pane or page.
+  // Home (Arugula #1813): each row one tap to its pane or page; its long lists cut short (Arugula #2115).
   const home = phone && (
     <PhoneHome
+      project={project}
       chief={p?.team && chat.on ? { unread: staffRoom?.unread ?? 0, open: () => showPhone(CHIEF_VIEW) } : null}
-      needs={needs}
+      needs={<NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} cap={{ rows: HOME_ROWS.needs, all: () => showPhone(NEEDS_VIEW) }} />}
+      ideas={ideas}
+      allIdeas={() => showPhone(IDEAS_VIEW)}
       boards={o.boards.map((b) => tile(b, true))}
       placed={layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview"), open: () => showPhone(t.id) }))}
-      team={p?.team?.id ?? null}
     />
   );
   const panel = (above?: typeof needs) => (
@@ -895,7 +1008,19 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
         <>
           <InViewsRow fallback={pagerHead}>{pagerHead}</InViewsRow>
           <div class="ov-pager" ref={pager} style={pagerHeight ? { height: `${pagerHeight}px` } : undefined} data-ov-pager={shownId}>
-            {phoneView === HOME_VIEW ? home : phoneView === NEEDS_VIEW ? needs : phoneView === CHIEF_VIEW ? panel() : main}
+            {phoneView === HOME_VIEW ? (
+              home
+            ) : phoneView === NEEDS_VIEW ? (
+              needs
+            ) : phoneView === IDEAS_VIEW ? (
+              <div class="ov-main" data-ideas-page>
+                <Ideas project={project} ideas={ideas} />
+              </div>
+            ) : phoneView === CHIEF_VIEW ? (
+              panel()
+            ) : (
+              main
+            )}
           </div>
           {phoneSheet}
         </>

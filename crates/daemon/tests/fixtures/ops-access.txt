@@ -10,10 +10,15 @@ adapters.list GET /api/agents/adapters Owner drives=false credential=false
 agent_can.get GET /api/agent-can Owner drives=false credential=false
 agents.get GET /api/hosts/self/agents Owner drives=false credential=false
 agents.refresh POST /api/hosts/self/agents/refresh Owner drives=false credential=false
+calls.summarise POST /api/calls/summary Owner drives=false credential=false
+claude_login.cancel DELETE /api/hosted/claude-login Owner drives=false credential=false
+claude_login.finish POST /api/hosted/claude-login/code Owner drives=false credential=true
+claude_login.start POST /api/hosted/claude-login Owner drives=false credential=false
 conversation.continue POST /api/conversations/continue Owner drives=false credential=false
 conversation.open POST /api/conversations/open Owner drives=false credential=false
 conversation.session_signal POST /api/conversations/session-signal Owner drives=false credential=false
 conversations.list GET /api/conversations Owner drives=false credential=false
+conversations.view POST /api/conversations/view Owner drives=false credential=false
 doc.asset GET /api/docs/{id}/assets/{name} Owner drives=false credential=false
 doc.delete DELETE /api/docs/{id} Owner drives=false credential=false
 doc.move POST /api/docs/{id}/move Owner drives=false credential=false
@@ -79,6 +84,7 @@ pane.permit POST /api/panes/{id}/permit Pane(Editor) drives=true credential=fals
 pane.ports GET /api/panes/{id}/ports Owner drives=false credential=false
 pane.process GET /api/panes/{id}/process Pane(Viewer) drives=false credential=false
 pane.prompt POST /api/panes/{id}/prompt Pane(Editor) drives=true credential=false
+pane.restart_agent POST /api/panes/{id}/restart-agent Owner drives=true credential=false
 pane.send POST /api/panes/{id}/send Pane(Editor) drives=true credential=false
 pane.session_signal POST /api/panes/{id}/session-signal Pane(Editor) drives=false credential=false
 pane.wait GET /api/panes/{id}/wait Pane(Viewer) drives=false credential=false

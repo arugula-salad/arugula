@@ -58,7 +58,10 @@
 //! `state`; and (#1800) `line_comment {path, line, side?, body}`, which
 //! holds a comment on a line of the diff (kept in config) until a person's
 //! next `review` sends it, `pending`, `unpend {id}`, and `files`, the PR's
-//! changed files as the diff block's hunks. An agent's line comments go in
+//! changed files as the diff block's hunks (`files {since}`: from that
+//! commit to the head, Arugula #1789); and (Arugula #1789) `threads`,
+//! its review comments, `reply {to, body}`, a person's reply in one, and
+//! `viewed {path, sha, on?}`, a file marked viewed at its blob. An agent's line comments go in
 //! its review draft (`comments`), never the held ones. There's no `approve`: on a block holding an ask that name
 //! answers the card.
 //!
@@ -103,8 +106,8 @@ use arugula_proto::{
     ask::{Ask, AskKind},
     forge::{
         AgentLink, AgentStarted, ChangesAsked, CheckedOut, Diffed, Draft, DraftStatus, Drafted, Drafts, ForgeLive,
-        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, NewIssue, Pending, PendingList, PrFiles,
-        RateLimit, Refreshed, Rerun, ReviewEvent, Side, Write, Written,
+        ForgePin, ForgeState, ForgeWant, ForgeWantKind, Hold, LineComment, MergeGate, NewIssue, Pending, PendingList,
+        PrFiles, RateLimit, Refreshed, Rerun, ReviewEvent, ReviewThreads, Side, Viewed, Write, Written,
     },
 };
 use futures_util::future::BoxFuture;
@@ -209,10 +212,31 @@ const SLOW: Duration = Duration::from_secs(180);
 const SETTLED: usize = 20;
 /// How often an issue an agent works on looks for its PR (M37).
 const LINKED: Duration = Duration::from_secs(30);
-/// M170: how often a block on a linked repo reads the platform's drafts
-/// again, at most, and how many uploads its config notes.
-const REREAD: Duration = Duration::from_secs(10);
+/// M170: how many uploads a block on a linked repo notes in its config.
 const UPLOADED: usize = 50;
+
+/// M170: how often a block on a linked repo reads the platform's drafts
+/// again, at most (a minute): a third of the slow poll, so tests scale it.
+/// Its own upload, a person's send or drop, and its first read list them at
+/// once.
+fn reread() -> Duration {
+    intervals().1 / 3
+}
+
+/// M172: how long a pinned block waits between reads (#2130). Control
+/// pushes nothing to a pin (M174 retired the poke relay), so it polls, but
+/// at no more than the platform's own pace: drawn, every six fast polls
+/// (30 s), never more often than slow; settled (merged or closed) or not
+/// drawn, slow. Each read the platform failed in a row doubles it, up to
+/// slow.
+fn pinned_wait(fast: Duration, slow: Duration, drawn: bool, settled: bool, misses: u32) -> Duration {
+    let base = if drawn && !settled { (fast * 6).min(slow) } else { slow };
+    if misses == 0 {
+        return base;
+    }
+    let backoff = fast.saturating_mul(1 << misses.min(16)).min(slow);
+    base.max(backoff)
+}
 
 // ---------------------------------------------------------------- adapters
 
@@ -401,6 +425,34 @@ pub trait Adapter: Send + Sync {
         let _ = (repo, number);
         Box::pin(async { Ok(None) })
     }
+    /// What changed from one commit to another, file by file (Arugula
+    /// #1789: the changes since a review).
+    fn compare<'a>(&'a self, repo: &'a str, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        let _ = (repo, from, to);
+        Box::pin(async { Err(Error::Http("this forge's changes between commits aren't read here yet".into())) })
+    }
+    /// A pull request's review threads (Arugula #1789).
+    fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
+        let _ = (repo, number);
+        Box::pin(async { Err(Error::Http("this forge's review threads aren't read here yet".into())) })
+    }
+    /// Reply in a review comment's thread (Arugula #1789).
+    fn reply<'a>(&'a self, repo: &'a str, number: u64, to: u64, body: &'a str) -> BoxFuture<'a, Result<Sent, Error>> {
+        let _ = (repo, number, to, body);
+        Box::pin(async { Err(Error::Http("this forge's review threads can't be replied to here yet".into())) })
+    }
+    /// What stands between an open PR and its merge, and whether `me`'s
+    /// approval counts (Arugula #1789: GitHub). `None` where the forge
+    /// doesn't say.
+    fn merge_gate<'a>(
+        &'a self,
+        repo: &'a str,
+        number: u64,
+        me: Option<&'a Me>,
+    ) -> BoxFuture<'a, Result<Option<MergeGate>, Error>> {
+        let _ = (repo, number, me);
+        Box::pin(async { Ok(None) })
+    }
     /// What a pull request changes, file by file (#1800: the Files tab).
     fn files<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<PrFiles, Error>> {
         let _ = (repo, number);
@@ -483,6 +535,9 @@ struct Config {
     /// #1800: line comments held for the next review.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending: Vec<Pending>,
+    /// Arugula #1789: files marked viewed, each at its blob.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    viewed: Vec<Viewed>,
     /// M170: drafts that went up to the platform (a linked repo's), and
     /// the platform's id for each: the newest [`UPLOADED`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -497,6 +552,9 @@ struct Config {
     /// from there after a restart, not from GitHub.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pin: Option<ForgePin>,
+    /// Arugula #1789: opened to review it, so its Files lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    review: bool,
 }
 
 /// A draft the platform took (M170): the block's id for it, and the
@@ -516,6 +574,9 @@ struct Pinned {
     look_again: Option<std::time::Instant>,
     /// What the last `/content` read left (see [`pin::read`]).
     content: Option<pin::Kept>,
+    /// The platform's reads that failed in a row (#2130): the poll backs
+    /// off by them.
+    misses: u32,
 }
 
 /// M170: what the block knows of the platform's drafts, on a linked repo.
@@ -537,6 +598,9 @@ struct OnPlatform {
 pub struct ForgeBlock {
     ctx: BlockCtx,
     me: Weak<ForgeBlock>,
+    /// Taken after `state` when both are held, never before: the mux's
+    /// [`Block::summary`] holds `state` and takes `config`, and the other
+    /// way round deadlocks it, and the whole daemon with it (#2035).
     config: Mutex<Config>,
     state: Mutex<ForgeState>,
     runner: tokio::sync::OnceCell<Result<Runner, String>>,
@@ -616,6 +680,8 @@ impl ForgeBlock {
                     || config.new.as_ref().is_some_and(|n| !n.agent && n.status == DraftStatus::Waiting)),
             error: allowed.err(),
             pending: config.pending.clone(),
+            viewed: config.viewed.clone(),
+            review: config.review && config.kind == ItemKind::Pr,
             ..ForgeState::default()
         };
         crate::review::log(
@@ -815,12 +881,21 @@ impl ForgeBlock {
         self.raise_draft().await;
         loop {
             let (fast, slow) = intervals();
-            // M172: a pin reads the platform, not GitHub: at half the rate.
-            let fast = if self.state.lock().unwrap().pin.is_some() { fast * 2 } else { fast };
             let wants = self.raised.lock().unwrap().as_ref().is_some_and(|(_, h)| !h.is_empty());
             let (p, host, repo, _) = self.live_key();
             let healthy = live::fresh(&live::key(p, &host, &repo));
-            let wait = if let Some(left) = healthy {
+            let (pinned, settled) = {
+                let st = self.state.lock().unwrap();
+                let state = st.pr.as_ref().map(|p| p.item.state).or(st.issue.as_ref().map(|i| i.item.state));
+                (st.pin.is_some(), state.is_some_and(|s| s != ItemState::Open))
+            };
+            // Only a block with a pin backs off: an unpinned one reads GitHub.
+            let misses = if self.config.lock().unwrap().pin.is_some() { self.pinned.lock().unwrap().misses } else { 0 };
+            let wait = if pinned || misses > 0 {
+                // M172: a pin (or one whose platform is failing) reads the
+                // platform, at its pace (#2130).
+                pinned_wait(fast, slow, self.live.drawn() || wants, settled, misses)
+            } else if let Some(left) = healthy {
                 // M40: pokes say when to read; poll slowly meanwhile, and
                 // look again when the webhook path would go quiet.
                 slow.min(left + Duration::from_millis(20))
@@ -951,11 +1026,18 @@ impl ForgeBlock {
         // an open PR that isn't a draft, until the forge says its branch has
         // no queue. A failed ask keeps what the block last had.
         use std::sync::atomic::Ordering::Relaxed;
+        // Arugula #1789: and whether the branch has one at all, for the
+        // Merge sheet to say what Merge will do.
+        let mut has_queue = self.no_queue.load(Relaxed).then_some(false);
         let queued = if polled.item.state == ItemState::Open && !polled.item.draft && !self.no_queue.load(Relaxed) {
             match a.merge_queued(&repo, number).await {
-                Ok(Some(q)) => q,
+                Ok(Some(q)) => {
+                    has_queue = Some(true);
+                    q
+                }
                 Ok(None) => {
                     self.no_queue.store(true, Relaxed);
+                    has_queue = Some(false);
                     false
                 }
                 Err(e) => {
@@ -965,6 +1047,25 @@ impl ForgeBlock {
             }
         } else {
             false
+        };
+        // Arugula #1789: why it won't merge yet, and whether your approval
+        // counts: one GraphQL read, only while it's drawn, when it moved or
+        // hasn't been read. A failed read keeps what the block had.
+        let open = polled.item.state == ItemState::Open && !polled.item.draft;
+        let had_gate = self.state.lock().unwrap().gate.clone();
+        let gate = if !open {
+            None
+        } else if self.live.drawn() && (moved || had_gate.is_none()) {
+            let me = self.you.lock().unwrap().clone();
+            match a.merge_gate(&repo, number, me.as_ref()).await {
+                Ok(g) => g,
+                Err(e) => {
+                    warn!(pane = self.ctx.id, error = %e, "what stands before its merge");
+                    had_gate
+                }
+            }
+        } else {
+            had_gate
         };
         *self.fingerprint.lock().unwrap() = Some(polled.fingerprint);
         let mut item = polled.item;
@@ -987,6 +1088,10 @@ impl ForgeBlock {
             st.rate = a.rate();
             if let Some(s) = styles {
                 st.merge_styles = Some(s);
+            }
+            st.gate = gate;
+            if has_queue.is_some() {
+                st.merge_queue = has_queue;
             }
             st.pr = Some(pr);
         }
@@ -1405,6 +1510,31 @@ impl ForgeBlock {
         Ok(self.set_pending(|all| all.retain(|p| p.id != id)))
     }
 
+    /// `viewed {path, sha, on?}`: mark a file viewed at its blob, or not
+    /// (`on: false`) (Arugula #1789). Kept on the block, so every client
+    /// sees it; a push that changes the file changes its blob, so the
+    /// mark no longer matches.
+    fn viewed(&self, args: Value) -> Result<Value, String> {
+        let path =
+            args["path"].as_str().filter(|p| !p.is_empty()).ok_or("viewed needs {\"path\", \"sha\", \"on\"?}")?;
+        let on = args["on"] != false;
+        let sha = args["sha"].as_str().filter(|s| !s.is_empty());
+        if on && sha.is_none() {
+            return Err("viewed needs the file's sha (files lists it)".into());
+        }
+        let now = {
+            let mut c = self.config.lock().unwrap();
+            c.viewed.retain(|v| v.path != path);
+            if let Some(sha) = sha.filter(|_| on) {
+                c.viewed.push(Viewed { path: path.to_owned(), sha: sha.to_owned() });
+            }
+            c.viewed.clone()
+        };
+        self.state.lock().unwrap().viewed = now.clone();
+        self.ctx.changed();
+        Ok(json!({ "viewed": now }))
+    }
+
     /// Change the held line comments, keep them, and say what's held.
     fn set_pending(&self, f: impl FnOnce(&mut Vec<Pending>)) -> Value {
         let now = {
@@ -1418,10 +1548,48 @@ impl ForgeBlock {
     }
 
     /// `files`: what the PR changes, read from the forge.
-    async fn files(&self) -> Result<Value, String> {
+    /// With `since` (a commit, Arugula #1789), what changed from it to the
+    /// head: the changes since the person's last review.
+    async fn files(&self, args: Value) -> Result<Value, String> {
         let a = self.connect().await?;
         let (repo, number) = self.repo();
-        to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?)
+        let since = args["since"].as_str().filter(|s| !s.is_empty());
+        let Some(since) = since else {
+            return to_value(a.files(&repo, number).await.map_err(|e| e.to_string())?);
+        };
+        if !(7..=64).contains(&since.len()) || !since.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("since is a commit's sha, not {since:?}"));
+        }
+        let head = self.head().ok_or("its head isn't read yet: refresh, then ask again")?;
+        to_value(a.compare(&repo, since, &head).await.map_err(|e| e.to_string())?)
+    }
+
+    /// `threads`: the PR's review comments, for its Files (Arugula #1789).
+    async fn threads(&self) -> Result<Value, String> {
+        let a = self.connect().await?;
+        let (repo, number) = self.repo();
+        to_value(a.review_comments(&repo, number).await.map_err(|e| e.to_string())?)
+    }
+
+    /// `reply {to, body}`: reply in a review thread (Arugula #1789), sent
+    /// at once with the owner's login, so only a person may: an agent's
+    /// word goes in a comment or review draft, which a person sends.
+    async fn reply(&self, args: Value, by: Option<String>) -> Result<Value, String> {
+        if is_agent(&args, by.as_deref()) {
+            return Err("a reply goes out as the person: an agent drafts a comment or review instead".into());
+        }
+        let to = args["to"].as_u64().ok_or("reply needs {\"to\": the comment's id, \"body\"}")?;
+        let body = args["body"].as_str().map(str::trim).filter(|b| !b.is_empty()).ok_or("reply needs a body")?;
+        let a = self.connect().await?;
+        if let Some(why) = a.read_only() {
+            return Err(why);
+        }
+        let (repo, number) = self.repo();
+        let r = a.reply(&repo, number, to, body).await.map_err(|e| e.to_string());
+        crate::review::log(&self.ctx, &json!({ "e": "reply", "to": to, "by": by, "ok": r.is_ok() }));
+        let sent = r?;
+        self.state.lock().unwrap().said = Some(format!("{} by {}", sent.said, by.as_deref().unwrap_or("the owner")));
+        Ok(json!({ "url": sent.url, "said": sent.said }))
     }
 
     /// Send a write as the owner's login, saying who sent it (and who
@@ -1682,8 +1850,13 @@ impl ForgeBlock {
             }
             return;
         };
-        self.platform.lock().unwrap().link = Some(link.clone());
-        let mut changed = false;
+        // A new link's project is where the block's asks go (#2171).
+        let mut changed = {
+            let mut p = self.platform.lock().unwrap();
+            let moved = p.link.as_ref().map(|l| &l.project) != Some(&link.project);
+            p.link = Some(link.clone());
+            moved
+        };
         let mut quiet = true;
         let waiting: Vec<Draft> = {
             let refused = self.platform.lock().unwrap().refused.clone();
@@ -1711,7 +1884,7 @@ impl ForgeBlock {
                 }
             }
         }
-        let stale = self.platform.lock().unwrap().read.is_none_or(|t| t.elapsed() >= REREAD);
+        let stale = self.platform.lock().unwrap().read.is_none_or(|t| t.elapsed() >= reread());
         if force || changed || stale {
             match platform::list(&link, &repo, number).await {
                 Ok(list) => {
@@ -1905,7 +2078,11 @@ impl ForgeBlock {
                 // Not away, but refusing (a 400 or 409): nothing of what it
                 // said last is worth waiting on. GitHub's reader reads now,
                 // and the config keeps the pin for when it answers again.
-                self.pinned.lock().unwrap().down_since = None;
+                {
+                    let mut p = self.pinned.lock().unwrap();
+                    p.down_since = None;
+                    p.misses = p.misses.saturating_add(1);
+                }
                 self.github_instead(&why);
                 false
             }
@@ -1921,7 +2098,11 @@ impl ForgeBlock {
             crate::review::log(&self.ctx, &json!({ "e": "pinned", "item": pin.global_id }));
             self.config.lock().unwrap().pin = Some(pin.clone());
         }
-        self.pinned.lock().unwrap().down_since = None;
+        {
+            let mut p = self.pinned.lock().unwrap();
+            p.down_since = None;
+            p.misses = 0;
+        }
         // "You", as the platform knows the owner on GitHub (without teams).
         if self.you.lock().unwrap().is_none()
             && let Some(login) = link.login.clone()
@@ -1972,7 +2153,11 @@ impl ForgeBlock {
     /// marked stale, for [`pin::STALE`]. With nothing of it shown (or after
     /// that), `false`: GitHub's reader reads it until the platform answers.
     fn platform_down(&self, why: String) -> bool {
-        let since = *self.pinned.lock().unwrap().down_since.get_or_insert_with(std::time::Instant::now);
+        let since = {
+            let mut p = self.pinned.lock().unwrap();
+            p.misses = p.misses.saturating_add(1);
+            *p.down_since.get_or_insert_with(std::time::Instant::now)
+        };
         {
             let mut st = self.state.lock().unwrap();
             if let Some(p) = st.pin.as_mut()
@@ -2005,6 +2190,7 @@ impl ForgeBlock {
     /// The platform says it isn't linked (for the owner) now: the block
     /// reads GitHub again.
     fn unpin(&self, why: &str) {
+        self.pinned.lock().unwrap().misses = 0;
         let had = self.config.lock().unwrap().pin.take();
         if self.state.lock().unwrap().pin.take().is_some() {
             *self.you.lock().unwrap() = None;
@@ -2489,7 +2675,9 @@ impl Block for ForgeBlock {
                 let e = format!("an issue has no {method}: comment on it, or open its pull request");
                 Box::pin(async move { Err(e) })
             }
-            "line_comment" | "files" if self.config.lock().unwrap().kind == ItemKind::Issue => {
+            "line_comment" | "files" | "threads" | "reply" | "viewed"
+                if self.config.lock().unwrap().kind == ItemKind::Issue =>
+            {
                 let e = format!("an issue has no {method}: open its pull request");
                 Box::pin(async move { Err(e) })
             }
@@ -2515,7 +2703,10 @@ impl Block for ForgeBlock {
                 let pending = self.config.lock().unwrap().pending.clone();
                 Box::pin(async move { to_value(PendingList { pending }) })
             }
-            "files" => Box::pin(async move { me.ok_or("closed")?.files().await }),
+            "files" => Box::pin(async move { me.ok_or("closed")?.files(args).await }),
+            "threads" => Box::pin(async move { me.ok_or("closed")?.threads().await }),
+            "viewed" => Box::pin(async move { me.ok_or("closed")?.viewed(args) }),
+            "reply" => Box::pin(async move { me.ok_or("closed")?.reply(args, by).await }),
             "diff" => Box::pin(async move { me.ok_or("closed")?.diff(args).await }),
             "checkout" => Box::pin(async move { me.ok_or("closed")?.checkout(args).await }),
             "drafts" => {
@@ -2567,8 +2758,16 @@ impl Block for ForgeBlock {
             Some(i) if c.dir.is_none() => i.item.url.clone(),
             _ => root,
         };
+        // On a linked repo, its project is the block's, whichever session
+        // drafted on it (#2171): its card and Needs you row show there.
+        let on_issue = self.platform.lock().unwrap().link.as_ref().map(|l| arugula_proto::OnIssue {
+            issue: format!("{}#{}", c.repo, c.number),
+            project: Some(l.project.clone()),
+            boards: vec![],
+        });
         Summary {
             work: Some(if c.kind == ItemKind::Issue { WorkKind::Issue } else { WorkKind::Pr }),
+            on_issue,
             project: Some(
                 c.dir
                     .as_deref()
@@ -2690,9 +2889,13 @@ pub async fn open_config(c: &Value, state_dir: &Path) -> Result<Value, String> {
     if let Some(out) = native::open_config(c).await? {
         return Ok(out);
     }
-    let out = resolve_config(c).await?;
+    let mut out = resolve_config(c).await?;
     let provider = serde_json::from_value::<Provider>(out["provider"].clone()).unwrap_or_default();
     crate::lab_flags::forge_allowed(provider, state_dir)?;
+    // Arugula #1789: a pull request opened to review it.
+    if c["review"] == true && out["kind"] == "pr" {
+        out["review"] = json!(true);
+    }
     Ok(out)
 }
 
@@ -2942,6 +3145,26 @@ async fn remote_of(dir: &str) -> Result<(String, String, String), String> {
 mod tests {
     use super::*;
 
+    /// #2130: a pin polls at the platform's pace. Drawn and open, every 30 s
+    /// (it was 10 s); settled or not drawn, every 3 minutes; failures back
+    /// off from there to 3 minutes, and a success starts over.
+    #[test]
+    fn a_pin_polls_at_the_platforms_pace() {
+        let s = Duration::from_secs;
+        let wait = |drawn, settled, misses| pinned_wait(FAST, SLOW, drawn, settled, misses);
+        assert_eq!(wait(true, false, 0), s(30));
+        assert_eq!(wait(false, false, 0), s(180));
+        assert_eq!(wait(true, true, 0), s(180), "a merged or closed PR changes rarely");
+        assert_eq!(wait(true, false, 1), s(30));
+        assert_eq!(wait(true, false, 3), s(40));
+        assert_eq!(wait(true, false, 4), s(80));
+        assert_eq!(wait(true, false, 6), s(180));
+        assert_eq!(wait(true, false, 40), s(180), "never past slow");
+        // Tests' intervals: never more often than slow.
+        let ms = Duration::from_millis;
+        assert_eq!(pinned_wait(ms(200), ms(200), true, false, 0), ms(200));
+    }
+
     /// A config an older daemon saved (before `seen_ms`, `log_mark`, the
     /// settled fields on drafts, M37's link and new issue) still reads: the
     /// block's state is kept in it, and it's now made of proto's types.
@@ -3072,6 +3295,21 @@ mod tests {
         assert_eq!((c["provider"].as_str(), c["api"].as_str()), (Some("github"), Some("http://127.0.0.1:1")));
         assert_eq!(Write::from_call("rerun_checks", &json!({})).unwrap(), Write::Rerun);
         assert_eq!(serde_json::to_value(Write::Rerun).unwrap(), json!({ "method": "rerun_checks" }));
+    }
+
+    /// Arugula #1789: a pull request opened to review it keeps saying so,
+    /// and its block leads with Files; an issue never does.
+    #[tokio::test]
+    async fn opened_to_review() {
+        let dir = std::env::temp_dir();
+        let c = open_config(&json!({ "pr": "o/r#12", "review": true }), &dir).await.unwrap();
+        assert_eq!(c["review"], true);
+        let config: Config = serde_json::from_value(c).unwrap();
+        assert!(config.review);
+        assert!(open_config(&json!({ "pr": "o/r#12" }), &dir).await.unwrap().get("review").is_none());
+        assert!(open_config(&json!({ "issue": "o/r#3", "review": true }), &dir).await.unwrap().get("review").is_none());
+        let old: Config = serde_json::from_value(json!({ "repo": "o/r", "number": 1 })).unwrap();
+        assert!(!old.review && serde_json::to_value(&old).unwrap().get("review").is_none());
     }
 
     #[tokio::test]

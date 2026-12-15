@@ -286,6 +286,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "serde_norway",
  "tracing",
  "ts-rs",
  "tungstenite 0.30.0",
@@ -296,6 +297,7 @@ name = "arugula-testkit"
 version = "0.0.0"
 dependencies = [
  "arugula-proto",
+ "libc",
  "nix",
  "serde_json",
  "tokio-tungstenite 0.30.0",
@@ -451,6 +453,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
  "url",
 ]
 

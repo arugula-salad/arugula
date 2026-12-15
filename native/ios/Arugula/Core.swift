@@ -187,7 +187,10 @@ enum SessionStore {
         guard s == errSecSuccess else { throw CoreError("couldn't keep the sign-in (\(s))") }
     }
 
-    static func forget() { SecItemDelete(query("session") as CFDictionary) }
+    static func forget() {
+        SecItemDelete(query("session") as CFDictionary)
+        RoomsCache.shared.forget()
+    }
 
     /// What an app from before signing in kept (#999): a paired device. Gone
     /// once read: the app signs in instead. True if there was one.
@@ -203,6 +206,8 @@ final class Control: @unchecked Sendable {
     /// Where control is, as the session was kept: its page opens here
     /// (Approvals.swift).
     let url: String?
+    /// The account signed in, as the session was kept.
+    let account: String?
 
     init(stored: String) throws {
         var err: UnsafeMutablePointer<CChar>?
@@ -210,6 +215,7 @@ final class Control: @unchecked Sendable {
         ptr = p
         let v = (try? JSONSerialization.jsonObject(with: Data(stored.utf8))) as? [String: Any]
         url = v?["url"] as? String
+        account = v?["account"] as? String
     }
 
     deinit { aru_control_free(ptr) }

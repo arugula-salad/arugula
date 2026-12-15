@@ -341,22 +341,15 @@ owner's files or machines, or signs in as them is `Owner` or narrower.
   `Read` rows (`doc_asset`, `image`), and its `Owner` rows refuse every
   guest. A `Read` method needs a viewer's row there too:
   `authz_agrees_with_the_table` fails until it has one.
-- **An unlisted method is logged now and will be refused.** For now it
-  goes by the rules `call` had before (`block_calls::today`). When a block
-  answers a method its kind doesn't list, the daemon logs a warning and
-  counts it in telemetry (`would_refuse`). Once those logs show nothing a
-  person needs, unlisted methods are refused. So list every method.
+- **An unlisted method is refused**, before its block sees it or who's
+  calling is checked against its row, with the words of a method the block doesn't have (`forge blocks
+  have no method "x"`, a 400). So list every method your block answers.
 
 - **`state` is `Write` on every kind**, even one a viewer may see: `authz`
   checks a guest's role by the method's name alone, before it knows the
   kind, so a `Read` `state` on one kind would be one on all of them
   (`authz_agrees_with_the_table` fails). A viewer's page gets the state
   pushed anyway, and `GET /api/blocks/N` gives it.
-- **A new kind's rows start as `today` says.** `each_declared_method_is_as_today`
-  checks every row against `block_calls::today`, the rules from before methods
-  were declared, until unlisted methods are refused. A row that needs
-  something narrower than `today` gives it a line there too, as `File`'s
-  `open` has.
 
 Add your methods to `who_may_call_each_method` in `block_calls.rs`, which
 pins who may call each, and test in an integration test that a guest is
@@ -525,10 +518,8 @@ forge block's `line_comment` is the worked example:
    variant of its `Call`). What has to survive a restart goes in the
    block's config (the forge's `Config` keeps `pending`), and the block
    calls `ctx.changed()` after changing it.
-3. **Declare it** in the kind's `KINDS` row, as step 5 says. While unlisted
-   methods are only logged, `each_declared_method_is_as_today` also checks
-   each row against `block_calls::today`, so a method with `records_by:
-   true` is added to `today`'s list too. Write it out in
+3. **Declare it** in the kind's `KINDS` row, as step 5 says: an undeclared
+   method is refused before the block sees it. Write it out in
    `who_may_call_each_method`.
 4. **Agents:** a method that writes for the person gets its agent path
    (forge: an agent's write is a draft a person sends, so an agent's line
@@ -590,7 +581,7 @@ Every kind:
 - [ ] `crates/proto/src/block_kind.rs`: `every()` in its tests, and its `KINDS` row (word, glyph,
   work, view, closes_with_agent, only_shown, flag, telemetry, methods,
   answers). Declare each method in `methods`, with its `May` and
-  `records_by`: an unlisted method is logged now and will be refused. This
+  `records_by`: an unlisted method is refused. This
   replaces the old per-surface maps (`PANE_GLYPH`'s lookup, `paneType`,
   `VIEWS`, `kindOf`, the mux's `only_shown` and an agent's views,
   telemetry's `block_kind`)

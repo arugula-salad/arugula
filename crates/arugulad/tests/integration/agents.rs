@@ -870,10 +870,7 @@ fn an_agent_that_dies_says_so_and_starts_again_on_send() {
 
 /// The CLI, built for its `arugula agent`.
 fn cli_bin() -> std::path::PathBuf {
-    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula");
-    let status = std::process::Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-    assert!(status.success(), "building the CLI");
-    bin
+    arugula_testkit::arugula_cli!().to_path_buf()
 }
 
 /// #629: `arugula agent --title` names the block.
@@ -1276,10 +1273,16 @@ fn legacy_cloud_transcript_restores_without_launching_or_accepting_commands() {
     assert_eq!(state["status"], "stopped");
     assert_eq!(entries(&state), transcript);
     assert!(state["error"].as_str().unwrap().contains("retired"));
-    for method in ["start", "send", "approve", "answer", "wake", "terminate", "interrupt", "cancel", "resume"] {
+    for method in ["start", "send", "approve", "answer", "cancel", "resume"] {
         let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
         assert_eq!(status, 400, "{body}");
         assert!(body.contains("retired"), "{body}");
+    }
+    // A name an agent block doesn't declare never reaches it (#1796).
+    for method in ["wake", "terminate", "interrupt"] {
+        let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("agent blocks have no method") && body.contains(method), "{body}");
     }
 }
 

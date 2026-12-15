@@ -658,6 +658,83 @@ fn a_slot_keeps_its_caches_only_for_the_same_asker() {
     assert!(same_asker(&dir, "ses2", &next, "acct2"));
 }
 
+/// A ledger of session `n` on `user`, for the slot tests.
+fn slot_ledger(n: char, user: &str, ended: bool, cleanup_owed: bool) -> AgentSessionLedger {
+    serde_json::from_value(json!({
+        "session": format!("ses_{}", n.to_string().repeat(32)), "project": "prj_1", "workspace": "hw_1",
+        "asker": "acct1", "branch": "arugula/x", "user": { "user": user, "home": format!("/home/{user}") },
+        "checkout": format!("/home/{user}/work/x"), "taken_at": 1, "n": 0, "state": "done",
+        "ended": ended.then_some("done"), "cleanup_owed": cleanup_owed }))
+    .unwrap()
+}
+
+/// A slot goes to the first user no session holds. One whose last
+/// session's cleanup is still owed waits for it, and is passed over for
+/// the next free one, not left to hold up every take (Arugula #1886: two
+/// done sessions on ses1 and ses2, and ses3's cleanup owed).
+#[test]
+fn a_slot_whose_cleanup_is_owed_is_passed_over() {
+    let users: Vec<AsUser> =
+        default_users().into_iter().map(|user| AsUser { home: format!("/home/{user}"), user }).collect();
+    let free = |sessions: &[AgentSessionLedger]| free_user(&users, sessions).map(|u| u.user.clone());
+    assert_eq!(free(&[]).as_deref(), Some("ses1"));
+    let held = [slot_ledger('a', "ses1", false, false), slot_ledger('b', "ses2", false, false)];
+    assert_eq!(free(&held).as_deref(), Some("ses3"));
+    let mut owed = held.to_vec();
+    owed.push(slot_ledger('c', "ses3", true, true));
+    assert_eq!(free(&owed).as_deref(), Some("ses4"), "ses3's cleanup is owed: the next");
+    owed.push(slot_ledger('d', "ses4", true, false));
+    assert_eq!(free(&owed).as_deref(), Some("ses4"), "an ended session's slot, cleaned, is free");
+    let all: Vec<AgentSessionLedger> =
+        users.iter().zip('a'..).map(|(u, n)| slot_ledger(n, &u.user, n == 'c', n == 'c')).collect();
+    assert_eq!(free(&all), None, "every user held, or owed");
+}
+
+/// A session control lists to park takes no running slot here, as control
+/// counts it, though its block is still open until its step parks it: a
+/// box woken from a pause takes a queued one on the same pull (Arugula
+/// #1886).
+#[test]
+fn a_session_listed_to_park_takes_no_running_slot() {
+    let l = slot_ledger('a', "ses1", false, false);
+    let listed = |park: bool| -> AgentSessionWork {
+        serde_json::from_value(json!({ "session": l.session, "project": "prj_1", "workspace": "hw_1",
+            "asker": "acct1", "branch": "arugula/x", "state": "done", "n": 0, "park": park }))
+        .unwrap()
+    };
+    assert!(runs_now(&l, None), "not listed yet: as it was");
+    assert!(runs_now(&l, Some(&listed(false))));
+    assert!(!runs_now(&l, Some(&listed(true))));
+    let mut parked = l.clone();
+    parked.parked = Some(Parked { at: 1, block: Some(3), agent_session: None });
+    assert!(!runs_now(&parked, Some(&listed(false))), "parked here: a reply wakes it");
+}
+
+/// A session's ledger is made once, and one this box can't write (a full
+/// disk) says so: it fails saying why, not left queued for control to give
+/// up on (Arugula #1886).
+#[cfg(unix)]
+#[test]
+fn a_ledger_that_cant_be_written_says_why() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = crate::hosted::scratch("session-ledger-why");
+    let l = slot_ledger('a', "ses1", false, false);
+    assert!(made(&dir, &l).unwrap());
+    assert!(!made(&dir, &l).unwrap(), "once");
+    let sessions = dir.join(crate::work::DIR).join(DIR);
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let other = slot_ledger('b', "ses2", false, false);
+    let got = made(&dir, &other);
+    std::fs::set_permissions(&sessions, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // Root writes anyway: nothing to see then.
+    if let Err(e) = got {
+        assert!(ledger_why(&e).starts_with("its ledger: "), "{e}");
+        assert!(matches!(read(&dir, &other.session), Ok(None)), "nothing left behind");
+    }
+    let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    assert!(ledger_why(&full).starts_with("this box's disk is full"), "{}", ledger_why(&full));
+}
+
 /// A session's ledger as a turn leaves it, in `dir`, for the push tests.
 #[cfg(unix)]
 fn pushing_ledger(dir: &Path, c: char) -> AgentSessionLedger {
@@ -749,7 +826,7 @@ async fn a_failed_push_is_tried_again_until_it_gets_there() {
         match tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
             0 => Err("No space left on device".to_owned()),
             1 => Err("Out of diskspace".to_owned()),
-            _ => Ok(Some("abcdef0123456789".to_owned())),
+            _ => Ok(push::Pushed::Now("abcdef0123456789".to_owned())),
         }
     };
     let waits = [Duration::from_millis(1), Duration::from_millis(2)];
@@ -785,7 +862,7 @@ async fn a_retry_stops_when_a_turn_starts() {
     let tried = std::sync::atomic::AtomicUsize::new(0);
     let push = |_: AgentSessionLedger| async {
         tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err::<Option<String>, String>("No space left on device".into())
+        Err::<push::Pushed, String>("No space left on device".into())
     };
 
     // A turn under way.
@@ -812,4 +889,92 @@ async fn a_retry_stops_when_a_turn_starts() {
     for c in ['a', 'b', 'c'] {
         assert!(said(&dir, &format!("ses_{}", c.to_string().repeat(32))).is_empty());
     }
+}
+
+fn a_ledger() -> AgentSessionLedger {
+    AgentSessionLedger {
+        session: format!("ses_{}", "f".repeat(32)),
+        project: "prj_1".into(),
+        workspace: "hw_1".into(),
+        asker: "acct1".into(),
+        repo: None,
+        branch: "arugula/x".into(),
+        user: AsUser { user: "ses1".into(), home: "/home/ses1".into() },
+        checkout: "/home/ses1/work/x".into(),
+        block: Some(3),
+        taken_at: 1,
+        grant: None,
+        cleanup_owed: false,
+        n: 0,
+        state: "working".into(),
+        ended: None,
+        handed: vec![],
+        turn: None,
+        notes: None,
+        acted: vec![],
+        unnamed: vec![],
+        error: None,
+        last_at: 0,
+        events: vec![],
+        pushed_head: None,
+        turns_seen: Some(0),
+        harness: None,
+        review: false,
+        model: None,
+        model_now: None,
+        model_said: None,
+        parked: None,
+        reopened: false,
+    }
+}
+
+/// A turn's report says it pushed only when this turn moved the branch
+/// (Arugula #975): a head that was on GitHub already, or nothing to push,
+/// is `pushed: false`, so the thread doesn't say "Pushed to …".
+#[test]
+fn a_turn_that_moved_nothing_reports_no_fresh_push() {
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    l.pushed_head = Some("abc".into());
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Already("abc".into()))));
+    assert!(!pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Nothing)));
+    assert_eq!(l.pushed_head.as_deref(), Some("abc"));
+    assert!(l.events.is_empty(), "no error for either");
+}
+
+#[test]
+fn a_turn_that_pushed_reports_the_push() {
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    assert!(pushed_now(&mut l, &keys, &me, Ok(push::Pushed::Now("def".into()))));
+    assert_eq!(l.pushed_head.as_deref(), Some("def"));
+}
+
+/// A reply that is an API error is a failed turn: it isn't pushed, and no
+/// fix round follows it.
+#[test]
+fn a_turn_whose_reply_is_an_api_error_failed() {
+    let reply =
+        "API Error: Unable to connect to API: SSL certificate verification failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE)";
+    let why = api_error_of(&format!("\n{reply}\n")).unwrap();
+    assert_eq!(why, reply);
+    assert_eq!(api_error_of("Done. API Error: handled in the code."), None);
+    assert_eq!(api_error_of(""), None);
+    assert!(api_error_of(&format!("API Error: {}", "é".repeat(600))).unwrap().len() <= 512);
+
+    let keys = arugula_e2e::DeviceKeys::generate();
+    let me = keys.id();
+    let mut l = a_ledger();
+    api_failed(&mut l, &keys, &me, why.clone());
+    assert_eq!(l.error.as_deref(), Some(reply));
+    let d: SessionDetail = serde_json::from_str(&l.events.last().unwrap().report.detail).unwrap();
+    assert_eq!(d.error.as_deref(), Some(reply), "an error event carries the reply");
+
+    let ended = seen(&json!({"status": "idle", "turns": 2}));
+    assert!(turn_went(&ended, 1, None), "an ordinary turn ran");
+    assert!(!turn_went(&ended, 1, Some(reply)), "no fix round after an API error");
+    assert!(turn_may_push(false, &Finished::None, false, None));
+    assert!(!turn_may_push(false, &Finished::None, false, Some(reply)), "an API error turn doesn't push");
 }

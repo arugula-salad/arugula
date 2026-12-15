@@ -41,7 +41,7 @@ export function RunningPlace({ project, opened, closed, bare, session }: Running
     void boot(session).then((b) => on && setFleet(b.machines.fleet));
     return () => void (on = false);
   }, []);
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}), [fleet]);
   const panes = fleet ? fleet.panes.filter(live) : [];
   const working = panes.filter((p) => kindOf(p) === "agent").length;
   return (

@@ -193,8 +193,18 @@ fn a_machine_sends_its_persons_draft_when_control_asks() {
 
     d.wait_for("both answers", || answer(&f, "mine").is_some() && answer(&f, "theirs").is_some());
     let ops = f.said.lock().unwrap().iter().find(|v| v["t"] == "ops").cloned().unwrap();
+    // `guided.record` (Arugula #2244) comes last exactly when the machine
+    // can cut a recording's clips, as the daemon checks it: ffmpeg found, or
+    // a Mac (avconvert and qlmanage are macOS's own). Its PATH is this
+    // test's, with gh's dir before it.
+    let mut listed = ops["ops"].as_array().cloned().unwrap_or_default();
+    let clips = arugulad_base::guided_clips::can();
+    assert_eq!(listed.last() == Some(&json!("guided.record")), clips, "{ops}");
+    if clips {
+        listed.pop();
+    }
     assert_eq!(
-        ops["ops"],
+        Value::Array(listed),
         json!([
             "forge.send",
             "runs.start",

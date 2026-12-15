@@ -4,7 +4,8 @@
 // Approve and Deny, plain buttons with neither one prominent (an approval
 // starts work, Arugula #1593), sent as `POST /api/chat/rooms/{room}/asks/{seq}`
 // `{choice}`, the route the web uses. Otherwise it says its state at a glance:
-// waiting, approved, denied, failed or withdrawn. A card this app can't read
+// waiting, approved, denied, failed or withdrawn. A start's prompt comes after
+// its Why, folded until it's asked for, then in a box that scrolls. A card this app can't read
 // (or a to-do's, answered from Needs you) says so and links to the web page
 // where it can be answered.
 
@@ -17,6 +18,7 @@ struct ProposalCardView: View {
     @State private var read: ProposalRead?
     @State private var busy: String?
     @State private var problem: String?
+    @State private var fold = PromptFold.folded
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -38,6 +40,24 @@ struct ProposalCardView: View {
                 }
                 if let why = p.why, !why.isEmpty {
                     (Text("Why: ").foregroundStyle(Palette.dim) + Text(why)).font(Face.ui(14)).foregroundStyle(Palette.fg)
+                        .accessibilityIdentifier("proposal-why")
+                }
+                // A start's prompt, after its Why and folded until it's asked for (Arugula #1885).
+                if let prompt = p.shownPrompt {
+                    if fold == .capped {
+                        ScrollView { ChatText(text: prompt).padding(8) }
+                            .frame(maxHeight: CGFloat(PromptFold.cap) * 21 + 16)
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.raised, lineWidth: 1))
+                            .accessibilityIdentifier("proposal-prompt")
+                    } else if fold == .all {
+                        ChatText(text: prompt).padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.raised, lineWidth: 1))
+                            .accessibilityIdentifier("proposal-prompt")
+                    }
+                    Button(fold.label) { fold = fold.next(prompt) }
+                        .buttonStyle(AnswerButton())
+                        .accessibilityIdentifier("proposal-prompt-fold")
                 }
                 if p.word != "waiting" || !(read?.open ?? false) {
                     Text(p.line).font(Face.ui(14)).foregroundStyle(Palette.subtle)

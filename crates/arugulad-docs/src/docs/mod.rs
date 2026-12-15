@@ -58,6 +58,8 @@
 
 mod ask;
 mod assets;
+pub(crate) mod comments;
+pub(crate) mod copying;
 pub(crate) mod embeds;
 pub mod library;
 pub mod link;

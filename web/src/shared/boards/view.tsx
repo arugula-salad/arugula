@@ -56,7 +56,7 @@ import { AddRowSheet } from "./add-row";
 import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowItems, rowItemWords, useBoardInbox, useDeskWins } from "./desk";
 import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
-import { busyNow, HOME, seenTab, usePlaceLayout } from "../place-layout";
+import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../place-layout";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomChoices } from "../chat/room-pane";
 import { control } from "../controls";
@@ -72,7 +72,7 @@ import "./boards.css";
 import { StepsChart } from "./steps-view";
 import { takeChannel } from "./phone-channel";
 import { STEPS, groupFold, groupLaneFold, isFolded, laneFold, loadFolds, saveFolds, type Folds } from "./folds";
-import { PICK_DELAY_MS, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
+import { PICK_DELAY_MS, planeHint, groupMove, PICK_LIMIT, GOAL_MAX, debounced, epicLine, groupLine, isCard, laneCount, marksOf, waitingOf, needsYou, pointerHref, pointerLabel, pointerText, pointerToSend, sections, sourceLine, sourceLinked, leftOutLine, stepActive, stepsOf, workLabel, rowRef, findLine, openPrs, rowAgent, needsFirst, DONE_SHOWN, tileState, tileMeta, liveInOf, liveSessions, firstLine, progressWords, deskLine, askNeed, type OpenPr, type BoardFilter, rowPasses, filtering, filterChoices, filterHash, parseFilterHash, groupChoices, leadReachWords } from "./text";
 import { IdChip } from "../kit/avatar";
 import { idStyle } from "../kit/identity";
 
@@ -140,7 +140,8 @@ export function BoardPanel({
   openCard?: (issue: string) => void;
 }) {
   const { toast } = usePlatformApi();
-  const [view, setView] = useState<BoardView | null>(null);
+  // What the page last read of it, at once, until it's read again (Arugula #2043).
+  const [view, setView] = useState<BoardView | null>(() => boards.kept(id) ?? null);
   useDeskWins(view, id);
   const [missing, setMissing] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
@@ -181,6 +182,8 @@ export function BoardPanel({
   useEffect(() => {
     if (was.current === id) return;
     was.current = id;
+    // Another board: what the page has of it, never the last one's rows.
+    setView(boards.kept(id) ?? null);
     setFind("");
     setLabels([]);
     setPeople([]);
@@ -212,17 +215,6 @@ export function BoardPanel({
   /** A phone's Channel view (Arugula #1813): the board's side alone, its panel (Lead ⇄ channel) the screen's; Home's rows and New open on it. */
   const [asked] = useState(() => (phone && desk ? takeChannel(id) : undefined));
   const [channel, setChannel] = useState(!!asked);
-  useEffect(() => {
-    if (asked !== "write") return;
-    // Tell a board: into the channel's box, once its panel has drawn it.
-    let tries = 0;
-    const t = setInterval(() => {
-      const box = document.querySelector<HTMLElement>(".board-desk-side [data-kit=panel] textarea, [data-board-thread] textarea");
-      if (box) box.focus();
-      if (box || ++tries > 40) clearInterval(t);
-    }, 100);
-    return () => clearInterval(t);
-  }, []);
   /** The desk's tab now: the board's own (home), or one opened beside it. Only you switch it (Lift 5b): an agent's tab never becomes current. */
   const [tab, setTabNow] = useState(HOME);
   const setTab = (t: string) => (busyNow(), setTabNow(t));
@@ -242,6 +234,8 @@ export function BoardPanel({
     // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
     if (tabNow.for_you && desk && shown) void seenTab(boardPlace(id), tabNow.id);
   }, [tabNow.id]);
+  // A link's tab (a Needs you row's, Arugula #1882): shown, its pane focused.
+  useNamedTab(arranged, (t, pane) => (setTab(t), pane && setFocused(pane)));
   /** The desk's find bar is shown (Filter, `f`, `/`); a find in use keeps it. */
   const [filterOpen, setFilterOpen] = useState(false);
   /** Link a Doc's picker is open (the desk's ⋯). */
@@ -333,6 +327,26 @@ export function BoardPanel({
   useCurrentInView(viewsBar, ".is-current", `${showSteps}${channel}`);
 
   if (missing && !view) return <BlockError inline data-board-missing title="Can't read this board." detail={missing} retry={again} />;
+  // A board the page hasn't read yet: on the desk, its title (from a list of boards) at once, never a blank page (Arugula #2043).
+  const title = boards.title(id);
+  if (!view && desk && title)
+    return (
+      <div class="board-desk" data-board-reading={id} aria-busy="true">
+        <section class="board-desk-main" aria-label={title}>
+          <header class="board-desk-head">
+            <div class="board-desk-title">
+              <div class="board-desk-name" style={idStyle(id)}>
+                <h1>
+                  <IdChip id={id} big />
+                  {title}
+                </h1>
+              </div>
+            </div>
+          </header>
+          <BlockLoading inline what="the board" />
+        </section>
+      </div>
+    );
   if (!view) return <BlockLoading inline what="the board" />;
 
   /** Run a write; on 409 read again and say so. */
@@ -658,7 +672,10 @@ export function BoardPanel({
     }
     if (p.kind === "run" && runTab && p.ref.startsWith("run_") && !p.offline) return runTab(p.ref);
     // A PR is its item block (Arugula #1629), the board's open one by its `fi_…`.
-    if (p.kind === "pr") return <PrPane project={view.board.project} item={p.ref} title={p.title} id={prOf(p.ref, prs)?.id} />;
+    if (p.kind === "pr") {
+      const pr = prOf(p.ref, prs);
+      return <PrPane project={view.board.project} item={p.ref} title={p.title} id={pr?.id} agent={pr && rowAgent(pr.row)} />;
+    }
     const r = p.kind === "card" ? rowOf(p.ref, view) : undefined;
     return r ? <Drawer place="column" r={r} platform={platform} close={() => closePane(p.id)} project={view.board.project} others={allRows} write={write} act={act} id={id} /> : null;
   };
@@ -668,7 +685,6 @@ export function BoardPanel({
       above: p.kind === "prompt" ? <PromptAsk p={p} /> : undefined,
       meta: paneMeta(p, defaultTitle),
       dot: arranged.quiet.has(p.id),
-      arriving: arranged.arrived.has(p.id),
       mine: !p.opened_by.machine,
       move: tabNow.id === HOME ? () => void arranged.change({ op: "move", pane: p.id, tab: null, index: null }) : undefined,
       max: () => maxPane(p.id),
@@ -854,7 +870,7 @@ export function BoardPanel({
             )}
           </section>
           <div class="board-desk-side">
-            <BoardSide view={view} id={id} phone={phone} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+            <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
           </div>
         </div>
       </RowItems.Provider>
@@ -1060,7 +1076,7 @@ function Goal({ b, write, draft, setDraft, act, id }: { b: ProjectBoard; write: 
  * opened). */
 function LeadLine({ lead, id }: { lead: BoardLead; id: string }) {
   const api = usePlatformApi();
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const machine = lead.machine_name || api.machine(lead.machine)?.name || "";
   const open = lead.pane !== undefined && !!api.ownPane?.here(lead.machine, lead.pane);
   const talk = () =>
@@ -1442,6 +1458,7 @@ function BoardItemRow({
   const st = tileState(r, Date.now(), !!own?.needs || !!other?.needs, item);
   const meta = tileMeta(r, who);
   const live = liveInOf(r);
+  const plane = planeHint(r);
   const m = chain === undefined ? null : marksOf(r);
   const waits = m ? [...(m.after ? [m.after.words] : []), ...m.blocked.map((b) => b.words), ...(chain ? ["on the longest chain"] : [])].filter((w) => w !== st.word) : [];
   const more = (e: MouseEvent) =>
@@ -1538,6 +1555,13 @@ function BoardItemRow({
           {waits.length > 0 && (
             <p class="board-tile-meta m-meta" data-board-waits>
               {waits.join(" · ")}
+            </p>
+          )}
+          {plane && (
+            <p class="board-tile-meta" data-board-tile-plane>
+              <Chip tone="muted" data-board-plane-hint={plane.kind} title={plane.title}>
+                {plane.text}
+              </Chip>
             </p>
           )}
           {asks && r.ask && !r.ask.raised && (

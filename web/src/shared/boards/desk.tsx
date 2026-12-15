@@ -15,23 +15,24 @@
 
 import { createContext, type ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, ChatRoom, CiAlerts, InboxItem } from "../proto";
+import type { BoardRow, BoardView, ChatRoom, CiAlerts, Inbox, InboxItem } from "../proto";
 import { chat } from "../chat-store";
 import { platformFetch } from "../maintenance";
 import { usePlatformApi } from "../platform-api";
 import { shownSession } from "../chief-of-staff";
 import { RoomBody } from "../chat/room";
+import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
-import { Tabs, type TabItem } from "../kit/tabs";
+import type { TabItem } from "../kit/tabs";
 import { play } from "../kit/news";
 import { win } from "../kit/win";
 import { boards } from "./store";
-import { boardPlace } from "./arranged";
+import { boardPlace, PlaceTabs } from "./arranged";
 import { boardItems, itemFor, itemWord, liveSessions, prWord, redLine, waitingOf, type OpenPr } from "./text";
 
 /** Wins on a board as its view changes: a row newly in Done, and the
@@ -60,7 +61,7 @@ export function useDeskWins(view: BoardView | null, id: string) {
 export function DeskTabs({ tabs, current, pick, close, children }: { tabs: TabItem[]; current: string; pick: (id: string) => void; close: (id: string) => void; children?: ComponentChildren }) {
   return (
     <div class="board-desk-tabs" data-board-tabs data-place-tabs>
-      <Tabs label="The board's tabs" tabs={tabs} current={current} onPick={pick} onClose={close} />
+      <PlaceTabs label="The board's tabs" tabs={tabs} current={current} onPick={pick} onClose={close} />
       {children}
     </div>
   );
@@ -133,35 +134,28 @@ export interface BoardInbox {
   answer: (i: InboxItem, choice: string, note?: string) => Promise<boolean>;
 }
 
+/** No Inbox, where the page reads none. */
+const noInbox = (_project: string | null): Inbox | null => null;
+
 export function useBoardInbox(view: BoardView | null): BoardInbox | null {
   const api = usePlatformApi();
-  useSubscribe((fn) => chat.subscribe(fn));
-  const said = chat.inbox?.heard ?? 0;
-  const project = view?.board.project;
-  const [read, setRead] = useState<{ project: string; items: InboxItem[] } | null>(null);
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (!api.inbox || !project) return;
-    let live = true;
-    api.inbox.read(project).then(
-      (v) => live && setRead({ project, items: v.items ?? [] }),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [project, said, tick]);
+  const project = view?.board.project ?? null;
+  // The project's one read, shared with Needs you and the panel (Arugula #2110).
+  const read = (api.inbox?.use ?? noInbox)(project);
   const inbox = api.inbox;
-  if (!inbox || !view || !read || read.project !== project) return null;
+  if (!inbox || !view || !read) return null;
+  const items = read.items ?? [];
   return {
     byRow: boardItems(
       view.zones.flatMap((z) => z.rows),
-      read.items,
+      items,
     ),
-    items: read.items,
+    items,
     me: inbox.me(),
     name: inbox.name,
     answer: (i, choice, note) =>
       inbox.answer(i.id, choice, note).then(
-        () => (setTick((n) => n + 1), true),
+        () => true,
         (e: Error) => (api.toast(`Couldn't answer it: ${e.message}`), false),
       ),
   };
@@ -214,8 +208,10 @@ export function workerOf(r: BoardRow, board: string): PanelTarget | null {
 }
 
 /** The board's right third under Needs you (#1520): the agent panel, with ✦ and the board's tab (# channel first, ⇄ Lead 🔒), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
-export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void }) {
+export function BoardSide({ view, id, phone, above, peek, onPeekClose, write: asked }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
   const AgentPanel = usePanel();
+  // Opened to write in (a phone's Tell a board, #1819): the channel's box takes focus as it opens, once; ⇄ lets it go.
+  const [write, setWrite] = useState(!!asked);
   const b = view.board;
   const lead = b.lead;
   // The channel first (#1617); ⇄ goes to the lead.
@@ -232,7 +228,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
     return () => void (live = false);
   }, [b.project, lead?.session, lead?.machine]);
   const leadT: PanelTarget | null = lead ? { kind: "agent", role: "lead", machine: lead.machine, session: lead.session, pane: lead.pane, board: b.id, title: b.title, label: "Lead 🔒", note: also.length ? `Also leads: ${also.join(", ")}` : undefined } : null;
-  const channelT: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}` };
+  const channelT: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}`, autofocus: write || undefined };
   const board = side === "lead" && leadT ? leadT : channelT;
   const boardKey = panelKey(board);
   /** The tab in front: the board's (its key), a peeked worker's, or the chief of staff (undefined). */
@@ -240,6 +236,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
   const flip = () => {
     const next = side === "lead" ? "channel" : "lead";
     setSide(next);
+    setWrite(false);
     setFront(panelKey(next === "lead" && leadT ? leadT : channelT));
   };
   // A worker peeked comes to the front; let go, the board's tab is.
@@ -248,7 +245,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
   if (!AgentPanel) return (
     <>
       {above}
-      <LeadPanel view={view} id={id} phone={phone} />
+      <LeadPanel view={view} id={id} phone={phone} write={write} />
     </>
   );
   const shown = front === undefined || front === boardKey || front === peekKey ? front : boardKey;
@@ -267,10 +264,10 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose }: { view:
 }
 
 /** The lead's panel where the page has no agent panel: who leads and where, then the board's thread, which its lead reads, with the box to write to it. */
-export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; phone: boolean }) {
+export function LeadPanel({ view, id, phone, write }: { view: BoardView; id: string; phone: boolean; write?: boolean }) {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
-  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}));
+  useSubscribe((fn) => api.ownPane?.watch(fn) ?? (() => {}), [api.ownPane]);
   const lead = view.board.lead;
   const machine = lead ? lead.machine_name || api.machine(lead.machine)?.name || "" : "";
   const name = lead ? shownSession(lead.session) : "No lead yet";
@@ -288,14 +285,24 @@ export function LeadPanel({ view, id, phone }: { view: BoardView; id: string; ph
       )}
     </div>
   );
+  // The board's thread, loaded here so its 📞 sits in the head and its call bar under it (Arugula #1921).
+  const thread = useLeadRoom(id);
+  const room = thread.room;
+  const inCall = useInCall(room?.id);
   return (
-    <Panel label="The board's lead" head={head}>
-      <LeadThread id={id} phone={phone} name={lead ? "the lead" : "the board's thread"} />
+    <Panel
+      label="The board's lead"
+      head={head}
+      tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
+      lede={room ? inCall ? <CallBar room={room.id} /> : <CallLive room={room.id} now={room.call} /> : undefined}
+    >
+      <LeadThread {...thread} phone={phone} write={write} name={lead ? "the lead" : "the board's thread"} />
     </Panel>
   );
 }
 
-function LeadThread({ id, phone, name }: { id: string; phone: boolean; name: string }): ComponentChildren {
+/** The board's thread, once it has loaded, or why it hasn't. */
+function useLeadRoom(id: string): { room: ChatRoom | null; error: string | null; on: boolean | null } {
   const [room, setRoom] = useState<ChatRoom | null>(null);
   const [error, setError] = useState<string | null>(null);
   const on = chat.on;
@@ -308,11 +315,18 @@ function LeadThread({ id, phone, name }: { id: string; phone: boolean; name: str
     );
     return () => void (live = false);
   }, [id, on]);
+  // Again when control says it changed: who's on its call (Arugula #2216).
+  const roomId = room?.id;
+  useEffect(() => (roomId ? chat.onRoom(roomId, () => void boards.thread(id).then(setRoom, () => {})) : undefined), [roomId, id]);
+  return { room, error, on };
+}
+
+function LeadThread({ room, error, on, phone, name, write }: { room: ChatRoom | null; error: string | null; on: boolean | null; phone: boolean; name: string; write?: boolean }): ComponentChildren {
   if (on === false) return <p class="m-meta">The lead's thread comes with chat, which is off for you.</p>;
   if (!room) return <p class="m-meta">{error ? `The thread didn't load: ${error}` : "Loading the thread…"}</p>;
   return (
     <div class="chat-thread board-lead-thread" data-board-thread={room.id}>
-      <RoomBody key={room.id} room={room} phone={phone} embedded name={name} empty={{ title: "Nothing said to the lead yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
+      <RoomBody key={room.id} room={room} phone={phone} embedded autofocus={write} name={name} empty={{ title: "Nothing said to the lead yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
     </div>
   );
 }

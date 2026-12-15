@@ -23,6 +23,15 @@ export interface SignedIn {
 
 let signedIn: SignedIn | null = null;
 export const getSignedIn = () => signedIn;
+const signedInSet = new Set<() => void>();
 export function setSignedIn(s: SignedIn | null) {
   signedIn = s;
+  for (const fn of [...signedInSet]) fn();
+}
+
+/** Hear who's signed in being set, as `subscribe` on a session can't
+ * before there is one (Arugula #2018). */
+export function onSignedInSet(fn: () => void): () => void {
+  signedInSet.add(fn);
+  return () => void signedInSet.delete(fn);
 }

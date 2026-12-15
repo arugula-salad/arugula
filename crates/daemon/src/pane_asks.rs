@@ -45,7 +45,7 @@ use crate::{
 fn ask_of(p: &PaneSummary, panes: &[PaneSummary]) -> Option<PaneAsk> {
     let i = &p.info;
     let r = i.reason.as_ref()?;
-    // It waits on a card or a to-do of its own (Arugula #1464): that is
+    // It waits on a card of its own (Arugula #1464): that is
     // its person's Inbox item already.
     if r.bundle.as_deref().is_some_and(|b| b.starts_with(WAITS_BUNDLE)) {
         return None;
@@ -253,7 +253,7 @@ mod tests {
         p
     }
 
-    /// A pane waiting on its own card or to-do (Arugula #1464).
+    /// A pane waiting on its own card (Arugula #1464).
     fn waits() -> Reason {
         let mut r = reason(ReasonKind::Input, None);
         r.bundle = Some(format!("{WAITS_BUNDLE}/work"));

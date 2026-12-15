@@ -21,12 +21,14 @@ import { openPicker } from "./picker";
 import { openGoTo } from "../../shared/kit/frame/goto";
 import { agentNotifyItems, notificationItems, notificationParts, notifyThisDevice } from "./notify";
 import { openGettingStarted, openTailscale } from "./welcome";
-import { turnOnHooks } from "./agents-setup";
+import { restartClaude, turnOnHooks } from "./agents-setup";
+import { hooksTurnedOn } from "../hints/hooks";
 import { openDeveloper } from "./developer";
 import { openMachineTelemetry } from "./machine-telemetry";
 import { openSharing } from "./sharing";
 import { openAccess } from "./access";
 import { directory } from "../hosts";
+import { renamesOnControl } from "../../shared/hosted";
 import { openRules } from "./rules";
 import { openAppearance } from "../../shared/ui/appearance";
 import { desktopApp, desktopPlatform, openInNewWindow } from "../../shared/desktop";
@@ -47,7 +49,7 @@ import { openSettings } from "./settings-route";
 import { openFeedback } from "./feedback";
 import { addPlugin, NVIM_DOCS, openHelp, openHelpCard, removePlugin, runsNvim, useNvim } from "../hints/nvim";
 import { type Tone } from "../../shared/ui/state-chip";
-import { signInForPhone } from "./phone-offer";
+import { showPhone, signInForPhone } from "./phone-offer";
 
 
 /** A pane's right-click menu. `workspace` is the directory it's in when
@@ -492,9 +494,13 @@ export const COMMANDS: Record<string, (client: Client, args: Record<string, stri
   "pane.attach": (client, { pane }) => void client.attachFiles(Number(pane)),
   "pane.picker": (client, { pane }) => openPicker(client, Number(pane)),
   "push.enable": (client) => notifyThisDevice(client),
-  "hooks.turn-on": (client) => void turnOnHooks(client),
+  "hooks.turn-on": (client) => void turnOnHooks(client).then((ok) => ok && hooksTurnedOn(client)),
+  /** Arugula #2164: a Claude Code from before the hooks, started again. */
+  "hooks.restart-claude": (client, { pane }) => void restartClaude(client, Number(pane)),
   /** The phone offer's Sign in (hints/phone): join, then a QR code. */
   "phone.sign-in": () => void signInForPhone(),
+  /** Signed in already (hints/phone-joined): the QR code alone. */
+  "phone.show": (client) => void showPhone(client),
   /** Follow someone in the session (their client). */
   "people.follow": (client, { client: them }) => client.follow(Number(them)),
   /** The team's settings: the app's, where there is one (its invite links
@@ -576,6 +582,8 @@ function renameItems(client: Client): MenuItem[] {
   const session = getControlSession();
   if (!host?.id || !session) return [];
   const id = host.id;
+  // A cloud workspace's box isn't one control renames yet (Arugula #2204).
+  if (!renamesOnControl(session.daemons, id)) return [];
   return [
     {
       label: "Rename machine…",

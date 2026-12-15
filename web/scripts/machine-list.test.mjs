@@ -4,7 +4,7 @@
 // and the stats line. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { machineSections, pinnedCards, statsLine } from "../src/app/machine-list.ts";
+import { machineSections, newSessionSpots, pinnedCards, statsLine, yourWorkHosts } from "../src/app/machine-list.ts";
 
 const site = { id: "p1", name: "Site" };
 const app = { id: "p2", name: "App" };
@@ -93,9 +93,67 @@ test("pinned sessions first, in pin order, and not again under their machine", (
   assert.deepEqual(pinnedCards(machines, [], (m) => m.id).machines, machines);
 });
 
+// "Needs you" is Needs you's own count, passed in, so the line and the
+// list below it agree (Arugula #1718).
+test("Your work, on your personal project: your machines and its Cloud workspaces, a paused one too (Arugula #2208)", () => {
+  const own = "prj_personal0001";
+  const work = { dev0000: { project: own, role: "owner" }, other0000: { project: "prj_team0001", role: "owner" }, look0000: { project: own, role: "viewer" }, nap0000: { project: own, role: "owner" } };
+  const hosts = [
+    host("mini", []),
+    host("pal", [], { owner: "pal" }),
+    host("box", [], { teamBox: true }),
+    host("dev", [], { hosted: true }),
+    host("other", [], { hosted: true }),
+    host("look", [], { hosted: true }),
+    host("nap", [], { hosted: true, state: "asleep" }),
+    host("stray", [], { hosted: true }),
+  ];
+  const hosted = (id) => work[id];
+  assert.deepEqual(yourWorkHosts(hosts, { project: own, personal: true, hosted }), ["mini", "dev", "nap"]);
+  assert.deepEqual(yourWorkHosts(hosts, { project: "prj_team0001", personal: false, hosted }), [], "a team's project lists none, its box neither");
+});
+
+test("with only a Cloud workspace, Your work lists it", () => {
+  const own = "prj_personal0001";
+  const hosts = [host("dev", [], { hosted: true })];
+  assert.deepEqual(yourWorkHosts(hosts, { project: own, personal: true, hosted: () => ({ project: own, role: "owner" }) }), ["dev"]);
+});
+
 test("the stats line", () => {
   const h = host("mini", [[1, null, [[10, [1, 2]]]], [2, null, [[11, [3]]]]]);
-  const { machines } = machineSections([h], [pane("mini", 1, { attention: "needs_input" }), pane("mini", 2), pane("mini", 3)]);
-  assert.equal(statsLine(1, machines[0].sessions), "1 machine · 2 sessions · 3 panes · 1 needs you");
-  assert.equal(statsLine(2, []), "2 machines · 0 sessions · 0 panes");
+  const { machines } = machineSections([h], [pane("mini", 1), pane("mini", 2), pane("mini", 3)]);
+  assert.equal(statsLine(1, machines[0].sessions, 1), "1 machine · 2 sessions · 3 panes · 1 needs you");
+  assert.equal(statsLine(1, machines[0].sessions, 2), "1 machine · 2 sessions · 3 panes · 2 need you");
+  assert.equal(statsLine(2, [], 0), "2 machines · 0 sessions · 0 panes");
+});
+
+test("New session offers the project's Cloud workspace, a paused one too, beside your machines (Arugula #2199)", () => {
+  const work = { dev0000: { project: "p1", role: "owner" }, other0000: { project: "p2", role: "owner" }, look0000: { project: "p1", role: "viewer" }, nap0000: { project: "p1", role: "editor" }, gone0000: { project: "p1", role: "owner" } };
+  const hosts = [
+    host("mini", [], { status: "online" }),
+    host("pal", [], { status: "online", owner: "pal" }),
+    host("dev", [], { hosted: true, status: "online" }),
+    host("other", [], { hosted: true, status: "online" }),
+    host("look", [], { hosted: true, status: "online" }),
+    host("nap", [], { hosted: true, status: "offline", state: "asleep" }),
+    host("gone", [], { hosted: true, status: "offline", state: "offline" }),
+  ];
+  const spots = newSessionSpots(hosts, { project: "p1", hosted: (id) => work[id] });
+  assert.deepEqual(
+    spots.map((h) => h.name),
+    ["mini", "dev", "nap"],
+  );
+});
+
+test("with only a Cloud workspace, New session is there", () => {
+  const spots = newSessionSpots([host("dev", [], { hosted: true, status: "online" })], { project: "p1", hosted: () => ({ project: "p1", role: "owner" }) });
+  assert.deepEqual(spots.map((h) => h.name), ["dev"]);
+});
+
+test("solo, with no team: the box in your personal project is offered there, by that project's id", () => {
+  const own = "prj_personal0001";
+  const hosts = [host("dev", [], { hosted: true, status: "online" })];
+  const hosted = () => ({ project: own, role: "owner" });
+  assert.deepEqual(newSessionSpots(hosts, { project: own, hosted }).map((h) => h.name), ["dev"]);
+  assert.deepEqual(newSessionSpots(hosts, { project: "prj_team0001", hosted }), [], "not in a team project's list");
 });

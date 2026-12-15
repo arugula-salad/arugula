@@ -146,7 +146,15 @@ Xvfb scripts are in `xvfb/`) or binaries.yml itself also runs
 `desktop-changes` job asks the API for the pull request's files, so other
 pull requests skip it. It builds the musl daemon and CLI itself
 (`just static-daemon`; check.yml gets them from `static`), cold, and
-pulls the test image from GHCR. Adding the `full-check` label to a pull
+pulls the test image from GHCR. A pull request that changes the iPhone
+app or what it builds on (`native/ios/`, `native/core/`, the crates and
+vendored Ghostty the core depends on by path, the toolchain's pins,
+`scripts/native-notices`, binaries.yml or `.github/actions/macos-setup`)
+also runs **native-ios** (`just native-ios`: the core for iOS, the app
+for the simulator, `check-info.sh` and PushTests; #2215), on GitHub's
+`macos-15` (our Macs' Tart image has no Xcode), so a fork's pull request
+runs it too. `native-ios-changes` decides, as `desktop-changes` does;
+a push to main that changes them runs it too. Adding the `full-check` label to a pull
 request from a branch of this repository dispatches check.yml on that
 branch (`.github/workflows/full-check.yml`, the same as `gh workflow run
 check.yml --ref BRANCH`); a fork's pull request can't. To run it again,
@@ -184,6 +192,11 @@ clippy, and 5 a spec that imported a file nobody committed.
   perf), both projects, so a spec that can't load fails in seconds
   whatever pr-plan picked, the nightlies' included. It needs web's
   packages and nothing built.
+- **pr-talker-python-floor**: `talker.py test` under the lowest Python
+  the call worker's header allows (`requires-python` in
+  `crates/daemon/src/calls/transcriber.py`, read from it), since `uv` may
+  give a user that one (Arugula #2272). The daemon's own test runs it only
+  under the runner's `python3`.
 - **pr-build** (the debug binaries, as check.yml's build:
   `.github/actions/build-debug`) and **pr-e2e (N)** run the specs pr-plan
   picked (`.github/actions/e2e-shard`, which check.yml's e2e runs too). A
@@ -451,6 +464,10 @@ panics if it exits first. A `Daemon` has its `port`, `block_port` and
 - `raw`, `get`, `post`: requests over the socket (the owner's, so no
   credential); `tcp`: one over TCP with exactly the headers given; `ws`: a
   WebSocket request with the local token; `token`, `bearer`, `url`, `sock`.
+  A request with no answer in 90 s (plus the `timeout=` it asks the daemon
+  to wait) fails naming itself, with the end of the daemon's log
+  (`state/daemon.log`, where its output goes), rather than hanging until
+  nextest's timeout says nothing (#2035).
 - `wait_for(what, f)`, and `arugula_testkit::wait_for` with a timeout of
   its own.
 - `stop` (SIGTERM, as systemd stops it), `kill` (SIGKILL), `signal`, then
@@ -470,6 +487,12 @@ taken before the daemon binds it, #66); `strays`, the cleanup above; and
 `Scratch`, a temp dir removed on drop. `crates/arugulad/tests/integration/agentd/` builds
 on it for agent block tests: a sessions dir for the fake agent, and helpers
 to open blocks and wait on them.
+
+A test that runs the `arugula` CLI gets it from `arugula_cli!()`, never
+`target/debug/arugula`: any `cargo build` (another test's too) replaces that
+file, and a test that ran it then found nothing there (#2034).
+`arugula_cli!()` builds the CLI under a lock and gives this test process its
+own link to it, removed when the process exits.
 
 ### Waiting
 

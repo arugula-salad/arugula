@@ -20,6 +20,7 @@ import { directory } from "../shell/hosts";
 import { followSource, Machines } from "../shell/machines";
 import { shellPlatformApi } from "../shell/platform-api";
 import { AgentDialogLayer, startAgent } from "../shell/ui/agent-dialog";
+import { ClaudeSignInLayer, signInWithClaude } from "../shell/ui/claude-signin";
 import { measureCell, type Cell } from "../shell/ui/cells";
 import { installKeys } from "../shell/ui/keys";
 import { MachineView, OldLinkLanding } from "../shell/views";
@@ -252,6 +253,18 @@ export async function newShell(id: string, session: AppSession | null, place?: s
   return pane;
 }
 
+/** A Claude Code agent block on the reader's own machine `id`, with
+ * `config` (its prompt, title and work): its pane, or why not. As iPhone's
+ * New idea starts one there (Arugula #1818). */
+export async function newAgent(id: string, session: AppSession | null, config: Record<string, unknown>): Promise<number> {
+  const h = hostById(id, session);
+  if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
+  const res = await up.machines.fleet.request(h.name, "POST", "/api/blocks", { type: "agent", config: { agent: "claude", ...config } });
+  const v = await res.json<{ block?: number; error?: string }>().catch(() => null);
+  if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
+  return v.block;
+}
+
 /** Whether machine `id` still has pane `pane` (a place's terminal pane,
  * Arugula #1863): null while the page doesn't hear from that machine. */
 export function shellHere(id: string, pane: number, session: AppSession | null): boolean | null {
@@ -281,14 +294,20 @@ export async function endShell(id: string, pane: number, place: string, session:
 
 /** A pull request (`owner/repo#N`) as a forge block on the reader's first
  * own machine that answers, to review it there (Arugula #1800: a place
- * pane's Review, until the pane reviews in place, #1808). */
-export async function openForge(pr: string, session: AppSession | null): Promise<{ machine: string; pane: number }> {
+ * pane's Review, until the pane reviews in place, #1808). Opened to review
+ * (Arugula #1789), its Files lead; `beside`, its row's agent block, puts it
+ * beside that agent when the agent is on one of the reader's own machines
+ * that answers, else it opens alone as before. */
+export async function openForge(pr: string, session: AppSession | null, opts: { review?: boolean; beside?: { machine: string; pane: number } } = {}): Promise<{ machine: string; pane: number }> {
   const { machines } = await boot(session);
   // With no session, the home daemon's own page: its machine (as `hostById`).
   const fleet = machines.fleet.list;
-  const h = fleet.find((h) => h.id && !h.owner && h.state === "connected") ?? (session ? undefined : fleet.find((h) => h.name === directory.home));
+  const by = opts.beside && machines.fleet.hostById(opts.beside.machine);
+  const near = by && !by.owner && by.state === "connected" ? by : undefined;
+  const h = near ?? fleet.find((h) => h.id && !h.owner && h.state === "connected") ?? (session ? undefined : fleet.find((h) => h.name === directory.home));
   if (!h) throw new Error("none of your machines is online");
-  const res = await machines.fleet.request(h.name, "POST", "/api/blocks", { type: "forge", config: { pr }, local: true });
+  const split = near ? { split: opts.beside!.pane, from_pane: opts.beside!.pane } : {};
+  const res = await machines.fleet.request(h.name, "POST", "/api/blocks", { type: "forge", config: { pr, ...(opts.review ? { review: true } : {}) }, local: true, ...split });
   const v = await res.json<{ block?: number; error?: string }>().catch(() => null);
   if (!res.ok || typeof v?.block !== "number") throw new Error(v?.error ?? `${h.name} said ${res.status}`);
   return { machine: h.id ?? h.name, pane: v.block };
@@ -366,6 +385,12 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
         startAgent(c, {});
         return true;
       });
+    if (at.at === "machine" && at.signin)
+      machines.untilShown((c) => {
+        if (!c.connected) return false;
+        signInWithClaude(c);
+        return true;
+      });
   }, [project, machine, name, pane, known, list]);
   // Arugula #1658: a machine's page dials its machine, after the one the
   // address names is picked above, so the client it replaces isn't dialed
@@ -384,6 +409,7 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
           show={at.at === "machines" ? at.show : undefined}
           card={at.at === "machines" ? at.session : undefined}
           add={at.at === "machines" && !!at.add}
+          cloud={at.at === "machines" && !!at.cloud}
           session={session}
         />
       </main>
@@ -400,6 +426,7 @@ function Place({ project, at, b: { machines, cell, show }, session }: { project:
       {/* An old `#swarm` link lands here (Lift 6a). */}
       <OldLinkLanding client={client} />
       <AgentDialogLayer />
+      <ClaudeSignInLayer />
     </PlatformApiContext.Provider>
   );
 }

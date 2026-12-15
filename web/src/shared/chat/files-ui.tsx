@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ChatFile } from "../proto";
-import { kindText, MAX_FILES, pastedName, sizeText, tooBig, type Pending } from "./files";
+import { keepFiles, keptFiles, kindText, MAX_FILES, pastedName, sizeText, tooBig, type Pending } from "./files";
 import { upload } from "./files-upload";
 import { Modal } from "../ui/modal";
 import { ObjectChip } from "../ui/state-chip";
@@ -15,17 +15,25 @@ import { AttachIcon, CloseIcon, DownloadIcon, IconButton } from "../ui/icons";
 
 // ---- the composer's side
 
-/** Files chosen for the next message in `room`, uploading as they arrive. */
-export function useAttachments(room: string, setError: (e: string | null) => void) {
-  const [items, setItems] = useState<Pending[]>([]);
+/** Files chosen for the next message in `room`, uploading as they arrive.
+ * With `draft` (the draft's storage key), the ones that are up are kept
+ * beside its text, so leaving the room and coming back finds them still
+ * attached, the upload reused (Arugula #2092). */
+export function useAttachments(room: string, setError: (e: string | null) => void, draft?: string) {
+  const store = draft && `${draft}:files`;
+  const [kept] = useState(() => keptFiles(store ? readStore(store) : null));
+  const [items, setItems] = useState<Pending[]>(kept.items);
   const aborts = useRef(new Map<string, () => void>());
-  const count = useRef(0);
-  useEffect(
-    () => () => {
+  const count = useRef(Math.max(0, ...kept.items.map((x) => Number(x.key.slice(1)) || 0)));
+  useEffect(() => {
+    if (kept.stale.length) setError(`${kept.stale.join(", ")}: kept too long to send, attach ${kept.stale.length > 1 ? "them" : "it"} again`);
+    return () => {
       for (const abort of aborts.current.values()) abort();
-    },
-    [],
-  );
+    };
+  }, []);
+  useEffect(() => {
+    if (store) writeStore(store, keepFiles(items));
+  }, [store, items]);
   const patch = (key: string, p: Partial<Pending>) => setItems((xs) => xs.map((x) => (x.key === key ? { ...x, ...p } : x)));
 
   const add = (files: File[]) => {
@@ -39,7 +47,7 @@ export function useAttachments(room: string, setError: (e: string | null) => voi
         setError(`${name}: ${refused}`);
         continue;
       }
-      setItems((xs) => [...xs, { key, name, size: f.size, progress: 0, state: "uploading" }]);
+      setItems((xs) => [...xs, { key, name, size: f.size, progress: 0, state: "uploading", at: Date.now() }]);
       const up = upload(room, f, name, (p) => patch(key, { progress: p }));
       aborts.current.set(key, up.abort);
       up.done.then(
@@ -64,6 +72,23 @@ export function useAttachments(room: string, setError: (e: string | null) => voi
     busy: items.some((x) => x.state === "uploading"),
     clear: () => setItems([]),
   };
+}
+
+function readStore(key: string): string | null {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(key: string, v: string | null) {
+  try {
+    if (v) sessionStorage.setItem(key, v);
+    else sessionStorage.removeItem(key);
+  } catch {
+    // storage refused: the files last while the room is open
+  }
 }
 
 /** Files on a paste or a drop, as a list (a pasted picture is a file). */

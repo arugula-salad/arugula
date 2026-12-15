@@ -248,13 +248,19 @@ fn git(dir: &Path, args: &[&str]) {
 /// A clone of `acme/widgets` at `dir`, from a bare repository at
 /// `root/acme/widgets.git`.
 fn clone_of_widgets(root: &Path, dir: &Path) {
-    let seed = root.join("seed");
+    clone_of(root, "widgets", dir);
+}
+
+/// A clone of `acme/<name>` at `dir`, from a bare repository at
+/// `root/acme/<name>.git`.
+fn clone_of(root: &Path, name: &str, dir: &Path) {
+    let seed = root.join(format!("seed-{name}"));
     std::fs::create_dir_all(&seed).unwrap();
     git(&seed, &["init", "-q", "-b", "main"]);
-    std::fs::write(seed.join("README"), "widgets\n").unwrap();
+    std::fs::write(seed.join("README"), format!("{name}\n")).unwrap();
     git(&seed, &["add", "."]);
     git(&seed, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"]);
-    let bare = root.join("acme/widgets.git");
+    let bare = root.join(format!("acme/{name}.git"));
     std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
     git(root, &["clone", "-q", "--bare", &seed.display().to_string(), &bare.display().to_string()]);
     git(root, &["clone", "-q", &bare.display().to_string(), &dir.display().to_string()]);
@@ -327,12 +333,13 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         )
         .unwrap();
     assert_eq!(asked["ask"], "prp_0", "{asked}");
-    // Arugula #1855: it names no machine, so the card names this one, the
-    // asking block's, for its lead: not the board's old lead's.
+    // Arugula #1988: it names no machine and no session, so the card names
+    // none either: control keeps a running lead where it is, and starts a
+    // board's first on the asking machine.
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
     assert_eq!(
         card["proposal"],
-        json!({ "action": "run_board", "board": BOARD, "machine": here, "machines": ["mini"], "cap": 2,
+        json!({ "action": "run_board", "board": BOARD, "machines": ["mini"], "cap": 2,
             "why": "its plan is ready" })
     );
     assert_eq!((&card["session"], &card["pane"]), (&json!("Chief of staff"), &json!(chief)), "{card}");
@@ -374,7 +381,7 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     let a = f.answer("approve-0").unwrap();
     assert_eq!(a["answer"], "failed", "{a}");
     let why = a["error"].as_str().unwrap();
-    assert!(why.contains("has no clone of acme/site (or the project's 1 other repos)"), "{a}");
+    assert!(why.contains("has no clone of acme/site (or the board's 1 other repo)"), "{a}");
     assert!(f.issued.lock().unwrap().is_empty(), "no ticket asked for");
     assert_eq!(d.get("/api/panes").as_array().unwrap().len(), before, "nothing started");
 
@@ -387,7 +394,8 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     assert_eq!(a["answer"], "approved", "{a}");
     let lead_block = a["block"].as_u64().unwrap();
     let said = a["said"].as_str().unwrap();
-    assert!(said.starts_with(&format!("started the board's lead %{lead_block}")), "{a}");
+    // Arugula #1988: by the name a run_board's session takes, and its slug.
+    assert!(said.starts_with(&format!("started the board's lead Lead · Launch (%{lead_block}, @lead-launch)")), "{a}");
     assert!(said.contains("it leads the board"), "{a}");
 
     // Under a start ticket for this machine's lead, and the board's lead now.
@@ -425,7 +433,7 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
     // Arugula #1788: the name the answer gives the lead is one an @mention
     // reaches it by, and so is the name it was started under; one that was
     // never its own reaches no one.
-    let given = said.split_once(" (").and_then(|(_, r)| r.split_once(") ")).map(|(n, _)| n).unwrap().to_owned();
+    let given = said.split_once(", @").and_then(|(_, r)| r.split_once(") ")).map(|(n, _)| n).unwrap().to_owned();
     assert_eq!(given, "lead-launch", "{a}");
     for (i, name) in [given.as_str(), "lead-brd1"].into_iter().enumerate() {
         let note = format!("Reach by name {i}?");
@@ -459,7 +467,9 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
         .unwrap();
     assert_eq!(asked["ask"], "prp_1", "{asked}");
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[1];
-    assert_eq!((&card["proposal"]["cap"], &card["proposal"]["machine"]), (&json!(3), &json!(here)), "{card}");
+    // A cap change names no machine (Arugula #1988): the lead stays where it
+    // runs.
+    assert_eq!((&card["proposal"]["cap"], card["proposal"].get("machine")), (&json!(3), None), "{card}");
     // The chief of staff tells the lead in the board's thread, which reaches
     // whoever leads the board, and its next prompt carries the approval.
     let told = "Jake approved the wider grant: 3 issue agents at once. Start the waiting rows.";
@@ -479,8 +489,10 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
 
     // Arugula #1744: an issue agent started under the grant, naming no mode,
     // runs in auto with the lead's tools and the person's settings, in the
-    // board's project.
-    let started = mcp.call("start_agent", json!({ "board": BOARD, "issue": "#5", "prompt": "Fix it" })).unwrap();
+    // board's project. The chief of staff works in no repo, so it names the
+    // clone (Arugula #2232).
+    let started =
+        mcp.call("start_agent", json!({ "board": BOARD, "issue": "#5", "prompt": "Fix it", "cwd": clone })).unwrap();
     let agent = started["pane"].as_u64().or_else(|| started["block"].as_u64()).expect("its block");
     let p = pane(&d, agent).expect("the issue agent");
     assert_eq!(p["session_project"]["id"], "prj_2", "the board's project: {p}");
@@ -509,7 +521,8 @@ fn run_this_board_starts_its_lead_which_hears_the_boards_thread_and_its_wider_gr
 /// running the board's lead (the asker, by `session` `me`), and asking again
 /// for the same card does nothing more; a session that isn't running is
 /// said so. A restart is the same card with a new session: the old lead's
-/// schedules move to it, and the old lead is told it no longer leads.
+/// schedules for the board move to it, its others stay its own (Arugula
+/// #2073), and the old lead is told it no longer leads.
 #[test]
 fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_leads_schedules() {
     let f = Fake::default();
@@ -540,14 +553,20 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     let state = state.lock().unwrap().clone();
     d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
 
-    // The feedback session: an agent block that runs now, with a schedule.
+    // The feedback session: an agent block that runs now, with a schedule
+    // for the board and one of its own, as a chief of staff's stand-up.
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Feedback",
         "prompt": "hello" });
     let feedback = d.open_with(json!({ "type": "agent", "config": config }));
     d.wait(feedback, "idle");
     let mcp = Mcp::bridge(&d, Some(feedback));
-    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback" }))
+    mcp.call("watch", json!({ "kind": "schedule", "cron": "47 8 * * *", "tz": "America/New_York", "prompt": "Triage the new feedback", "board": BOARD }))
         .unwrap();
+    mcp.call(
+        "watch",
+        json!({ "kind": "schedule", "cron": "0 9 * * mon", "tz": "America/New_York", "prompt": "The weekly stand-up" }),
+    )
+    .unwrap();
 
     // It asks to lead the board itself: one card, naming it.
     mcp.call(
@@ -557,6 +576,8 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     .unwrap();
     let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
     assert_eq!(card["proposal"]["session"], "Feedback", "{card}");
+    // Arugula #1855: `me` leads from this machine, which the card names.
+    assert!(card["proposal"]["machine"].as_str().is_some_and(|m| !m.is_empty()), "{card}");
 
     // Approved: the grant is in, and it leads by its own pane, told so.
     f.granted.store(true, Ordering::SeqCst);
@@ -593,18 +614,109 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     assert_eq!(a["answer"], "failed", "{a}");
     assert!(a["error"].as_str().unwrap().contains("Nobody isn't running on"), "{a}");
 
-    // A restart: a new session leads, the old lead's schedule is its, and
-    // the old lead is told.
+    // A restart: a new session leads, the old lead's schedule for the board
+    // is its, the stand-up stays the old lead's, and the old lead is told.
     let a = approve("lead-4", "prp_2", Some("new"));
     assert_eq!(a["answer"], "approved", "{a}");
     let said = a["said"].as_str().unwrap();
     assert!(said.starts_with("started the board's lead"), "{a}");
-    assert!(said.contains("Feedback's 1 schedule moved to it"), "{a}");
+    assert!(said.contains("Feedback's 1 schedule for the board moved to it"), "{a}");
     let leads = f.leads.lock().unwrap().clone();
     assert_eq!(leads.last().unwrap()["session"], "Lead · Launch", "{leads:?}");
     let kept: Value = serde_json::from_slice(&std::fs::read(state.join("schedules.json")).unwrap()).unwrap();
-    assert_eq!(kept[0]["session_name"], "Lead · Launch", "{kept}");
+    let whose =
+        |prompt: &str| kept.as_array().unwrap().iter().find(|s| s["prompt"] == prompt).unwrap()["session_name"].clone();
+    assert_eq!(whose("Triage the new feedback"), "Lead · Launch", "{kept}");
+    assert_eq!(whose("The weekly stand-up"), "Feedback", "{kept}");
     d.wait_for("the old lead hears it", || prompts(&d, feedback).contains("You no longer lead it"));
+    assert!(prompts(&d, feedback).contains("your others stay yours"));
+
+    drop(mcp);
+    drop(d);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// Arugula #2274: a chief of staff in no repo asks for a new lead on each
+/// of two boards of one project, whose rows are in different repos, on a
+/// machine with clones of both and of a third repo of the project's. The
+/// card names the repo it was asked for; each lead starts in a worktree of
+/// its own board's clone, as control names it, never the third repo's; a
+/// board whose repo has no clone here starts nothing, naming it.
+#[test]
+fn each_boards_new_lead_works_in_its_own_boards_repo_never_another_of_the_projects() {
+    let f = Fake::default();
+    *f.project.lock().unwrap() = "prj_1".into();
+    let (_rt, url) = serve(f.clone());
+    let tmp = std::env::temp_dir().join(format!("arugula-board-repos-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let agents = tmp.join("agents");
+    let bin = agents.join("claude/node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let acp = bin.join("claude-agent-acp");
+    std::fs::write(&acp, format!("#!/bin/sh\nexec {PYTHON} {} \"$@\"\n", fake())).unwrap();
+    std::fs::set_permissions(&acp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The project's third repo, first by name: where an arbitrary pick lands.
+    let home = tmp.join("home");
+    let clones: Vec<_> = ["api", "site", "widgets"].map(|n| (n, home.join(format!("dev/acme/{n}")))).into();
+    for (name, dir) in &clones {
+        clone_of(&tmp.join("git"), name, dir);
+    }
+
+    let agents_dir = agents.display().to_string();
+    let home_dir = home.display().to_string();
+    let env = [("ARUGULA_AGENTS_DIR", agents_dir.as_str()), ("HOME", home_dir.as_str())];
+    let d = Daemon::child_in(&[], &env, move |state| enroll(state, &url));
+    d.wait_for("the daemon on the relay", || f.said.lock().unwrap().iter().any(|v| v["t"] == "ops"));
+
+    // The chief of staff works in no repo.
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": tmp, "title": "Chief of staff",
+        "prompt": "hello" });
+    let chief = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(chief, "idle");
+    let mcp = Mcp::bridge(&d, Some(chief));
+
+    // Its card for brd_1 names the repo it asked for, for control to check
+    // and the card to say.
+    mcp.call(
+        "ask_approval",
+        json!({ "action": "run_board", "board": "brd_1", "session": "new", "repo": "acme/widgets",
+            "why": "its plan is ready", "project": "prj_1" }),
+    )
+    .unwrap();
+    let card = &f.asked("POST /api/daemon/projects/prj_1/proposals")[0];
+    assert_eq!(card["proposal"]["repo"], "acme/widgets", "{card}");
+
+    // Approved, each board's lead gets its own board's repos from control.
+    f.granted.store(true, Ordering::SeqCst);
+    let approve = |id: &str, board: &str, title: &str, repos: Value| {
+        f.send(json!({ "t": "op", "id": id, "op": { "op": "agents.approved", "ask": format!("prp_{id}"),
+            "project": "prj_1", "action": "run_board", "session": "Chief of staff", "pane": chief, "board": board,
+            "board_title": title, "repos": repos } }));
+        d.wait_for("its answer", || f.answer(id).is_some());
+        f.answer(id).unwrap()
+    };
+    let lands = |a: &Value, repo: &str| {
+        assert_eq!(a["answer"], "approved", "{a}");
+        let block = a["block"].as_u64().unwrap();
+        let b = d.get(&format!("/api/blocks/{block}"));
+        let cwd = std::fs::canonicalize(b["state"]["cwd"].as_str().unwrap_or_default()).unwrap();
+        for (name, dir) in &clones {
+            let clone = std::fs::canonicalize(dir).unwrap();
+            let inside = cwd.starts_with(&clone) && cwd != clone;
+            assert_eq!(inside, *name == repo, "{} in acme/{name}'s clone? {a}", cwd.display());
+        }
+        assert_eq!(std::fs::read_to_string(cwd.join("README")).unwrap(), format!("{repo}\n"));
+    };
+    lands(&approve("w", "brd_1", "Widgets", json!(["acme/widgets"])), "widgets");
+    lands(&approve("s", "brd_2", "Site", json!(["acme/site"])), "site");
+
+    // A board whose repo has no clone here doesn't fall back to another of
+    // the project's: nothing starts, and it says which.
+    let a = approve("d", "brd_3", "Docs", json!(["acme/docs"]));
+    assert_eq!(a["answer"], "failed", "{a}");
+    assert!(a["error"].as_str().unwrap().contains("has no clone of acme/docs, so"), "{a}");
+    assert_eq!(f.issued.lock().unwrap().len(), 2, "no third lead signed");
 
     drop(mcp);
     drop(d);

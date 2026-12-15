@@ -114,9 +114,12 @@ test("each ar-chip tone reads at 4.5:1 on its own tint, light and dark", () => {
 });
 
 test("the kit is opt-in: its rules are :root's tokens and ar- classes, no element selectors", () => {
-  const rules = [...kit.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?:^|\})\s*([^{}]+)\{/g)].map((m) => m[1].trim());
+  // A rule's selector follows a `}`, or the `{` of an at-rule it sits in
+  // (`@media (pointer: coarse) { .ar-menu-item {`); the at-rule's own
+  // prelude isn't a selector.
+  const rules = [...kit.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/(?:^|[{}])\s*([^{}]+)\{/g)].map((m) => m[1].trim());
   assert.ok(rules.length > 20);
-  for (const sel of rules) {
+  for (const sel of rules.filter((s) => !s.startsWith("@"))) {
     for (const part of sel.replace(/:is\([^)]*\)/g, "").split(",").map((s) => s.trim())) {
       // `.ar-x`, or `.ar-x > :is(h1, h2)` style descendants of one; never a bare element.
       assert.ok(part === ":root" || part.startsWith(".ar-"), `${part} must start at an ar- class`);

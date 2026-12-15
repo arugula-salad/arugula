@@ -46,6 +46,16 @@ runs:
         echo "CI_RUNS=$RUNNER_TEMP/runs" >> "$GITHUB_ENV"
         echo "CARGO_TARGET_DIR=$GITHUB_WORKSPACE/target" >> "$GITHUB_ENV"
         echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+    # Only Ubuntu's apt sources (scripts/ci-apt-sources, Arugula #2183):
+    # GitHub's images carry packages.microsoft.com and others we install
+    # nothing from, and one of them answering 403 failed apt-get update and
+    # the job. Before anything here or later (Playwright's --with-deps) runs apt.
+    - name: Ubuntu's apt sources only
+      shell: bash
+      run: |
+        if [ "$(uname -s)" = Linux ] && [ -d /etc/apt/sources.list.d ] && sudo -n true 2>/dev/null; then
+          sudo scripts/ci-apt-sources
+        fi
     # geek had these: vi and nvim for the layout spec; myhostname resolves *.localhost (browser-ports' sites) for Node,
     # as systemd's resolver did there; zstd for the caches.
     # The runner image may have them all (home-cloud's gha-runner, target

@@ -25,6 +25,71 @@ const box = async (page: Page, sel: string) => (await page.locator(sel).first().
 test.describe("computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
+  test("A call's summary (Arugula #1923): what was decided and what's open, its proposals one click each as you, what the call already did linked (#2060), one that can't be made as plain text (#2067), and the transcript a jump away", async ({ page }) => {
+    await open(page, `/p/${P}/chat/ch_00000004`);
+    const card = page.locator('[data-call-summary="2"]');
+    await expect(card.locator("[data-summary-heading]")).toHaveText("Call summary · 14 min · Jake, Sam");
+    await expect(card.locator('[data-summary-section="decided"] li')).toHaveText(["Ship it Thursday."]);
+    await expect(card.locator('[data-summary-section="questions"] li')).toHaveText(["Who tells support?", "How long is the window? · answered: #58"]);
+    await expect(card.locator('[data-summary-section="questions"] a[href="/issues/iss_58"]')).toHaveText("#58");
+    // Filed while the call ran (Arugula #2060): its link, and nothing to click.
+    const filed = card.locator('[data-proposal="p3"][data-proposal-done="already"]');
+    await expect(filed).toContainText("Filed as #58");
+    await expect(filed.locator('a[href="/issues/iss_58"]')).toHaveText("Play a tone when Chief joins");
+    await expect(filed.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
+    const issue = card.locator('[data-proposal="p1"]');
+    const ask = card.locator('[data-proposal="p2"]');
+    const support = card.locator('[data-proposal="p4"]');
+    // It names where it goes (Arugula #2067).
+    await expect(issue.locator("[data-proposal-make]")).toHaveText("Make this issue in Arugula");
+    // A channel has no board row for an ask, so control says Sam can't make
+    // it: plain text, never a button that can only fail (Arugula #2067).
+    await expect(ask).toHaveAttribute("data-proposal-plain", "true");
+    await expect(ask).toContainText("Do we need a flag?");
+    await expect(ask.locator("[data-proposal-make], [data-proposal-dismiss]")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([]);
+
+    await issue.locator("[data-proposal-make]").click();
+    await expect(card.locator('[data-proposal="p1"][data-proposal-done="made"]')).toContainText("Made by you · #77");
+    await expect(card.locator('[data-proposal="p1"] a[href="/issues/iss_77"]')).toHaveText("Write the release notes");
+    await support.locator("[data-proposal-dismiss]").click();
+    await expect(card.locator('[data-proposal="p4"][data-proposal-done="dismissed"]')).toContainText("Dismissed by you");
+    expect(await page.evaluate(() => window.__fx.proposed)).toEqual([
+      { room: "ch_00000004", seq: 2, id: "p1", make: true },
+      { room: "ch_00000004", seq: 2, id: "p4", make: false },
+    ]);
+
+    await expect(card.locator("[data-summary-transcript]")).toHaveText("Read the transcript");
+    await card.locator("[data-summary-transcript]").click();
+    await expect(page.locator('[data-msg="1"]')).toBeInViewport();
+  });
+
+  test("A call is one item (Arugula #2219): live with who's on it and Join, then how long it ran, who was on it and its summary, with its transcript and hand-offs in its thread, not the room", async ({ page }) => {
+    await open(page, `/p/${P}/chat/dm_00000002`);
+    const ended = page.locator('[data-call-item="2"]');
+    await expect(ended.locator("[data-call-item-heading]")).toHaveText("Call · 14 min · Sam and Mira");
+    await expect(ended).toContainText("ended");
+    await expect(ended.locator("[data-call-item-join]")).toHaveCount(0);
+    // Its summary is on it, made through the summary's own post.
+    await expect(ended.locator('[data-call-summary="5"] [data-summary-section="decided"] li')).toHaveText(["No flag."]);
+    // What the call posted isn't loose in the room.
+    for (const seq of [3, 4, 5]) await expect(page.locator(`[data-msg="${seq}"]`)).toHaveCount(0);
+    await expect(ended.locator("[data-thread-footer]")).toContainText("3 replies");
+
+    // The call on now: who's on it, as the room says, and Join.
+    const live = page.locator('[data-call-item="6"]');
+    await expect(live).toHaveAttribute("data-call-item-on", "");
+    await expect(live.locator("[data-call-item-heading]")).toHaveText("Call · Mira");
+    await expect(live).toContainText("live");
+    await expect(live.locator("[data-call-item-join]")).toHaveText("Join");
+
+    // Read the transcript opens the call's thread.
+    await ended.locator("[data-summary-transcript]").click();
+    await expect(page.locator('[data-msg="3"]')).toBeVisible();
+    await expect(page.locator('[data-msg="3"]')).toContainText("No flag.");
+    await expect(page.locator('[data-msg="4"]')).toContainText("Request from the call");
+  });
+
   test("Chat is the frame's: the room is the bar's last step, each room a kit row, and no head or presence row of its own", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await expect(page.locator("[data-app-path]")).toHaveText(/Arugula ▾\s*Chat\s*#general/);
@@ -175,6 +240,60 @@ test.describe("computer", () => {
     await expect(room.locator("[data-attach-chip]")).toHaveCount(0);
   });
 
+  test("a draft's staged file is still there when you leave the room and come back, its upload reused, and sending posts it (Arugula #2092)", async ({ page }) => {
+    let n = 0;
+    await page.route(/\/api\/chat\/rooms\/[^/]+\/files/, (r) => r.fulfill({ json: { id: `fl_${++n}`, name: new URL(r.request().url()).searchParams.get("name"), mime: "image/png", kind: "file", size: 8, url: "/x" } }));
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const box = page.getByRole("textbox", { name: "Message #general" });
+    await box.fill("the plan");
+    await page.locator(`[data-room-view="${GENERAL}"] [data-attach-input]`).setInputFiles({ name: "plan.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]) });
+    const chip = page.locator(`[data-room-view="${GENERAL}"] [data-attach-chip="plan.png"]`);
+    await expect(chip).toBeVisible();
+    await expect(chip).not.toHaveClass(/uploading/);
+    // Away to #design, and back.
+    await page.locator('[data-chat-room="ch_00000002"]').click();
+    await expect(page.locator('[data-room-view="ch_00000002"]')).toBeVisible();
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+    await page.locator(`[data-chat-room="${GENERAL}"]`).click();
+    await expect(box).toHaveValue("the plan");
+    await expect(chip).toBeVisible();
+    expect(n).toBe(1);
+    await box.press("Enter");
+    await expect.poll(() => page.evaluate(() => window.__fx.posted.at(-1))).toMatchObject({ text: "the plan", files: ["fl_1"] });
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+    // Sent, it's gone from the draft: back again, no chip.
+    await page.locator('[data-chat-room="ch_00000002"]').click();
+    await page.locator(`[data-chat-room="${GENERAL}"]`).click();
+    await expect(box).toBeVisible();
+    await expect(page.locator("[data-attach-chip]")).toHaveCount(0);
+  });
+
+  test("cut, undo, redo, paste and select all are the text field's own in the composer, a thread's reply and an edit (Arugula #2044)", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
+    await open(page, `/p/${P}/chat/${GENERAL}?thread=1`);
+    const edits = async (field: Locator) => {
+      await field.fill("");
+      await field.pressSequentially("one two");
+      for (let i = 0; i < 3; i++) await field.press("Shift+ArrowLeft");
+      await field.press("ControlOrMeta+x");
+      await expect(field).toHaveValue("one ");
+      await field.press("ControlOrMeta+z");
+      await expect(field).toHaveValue("one two");
+      await field.press("ControlOrMeta+Shift+z");
+      await expect(field).toHaveValue("one ");
+      await field.press("ControlOrMeta+v");
+      await expect(field).toHaveValue("one two");
+      await field.press("ControlOrMeta+a");
+      await field.press("Backspace");
+      await expect(field).toHaveValue("");
+    };
+    await edits(page.locator(`[data-room-view="${GENERAL}"]`).getByRole("textbox", { name: "Message #general" }));
+    await edits(page.locator('[data-thread-panel="1"]').getByRole("textbox", { name: "Reply in thread" }));
+    // ↑ in an empty composer edits your last message.
+    await page.locator(`[data-room-view="${GENERAL}"]`).getByRole("textbox", { name: "Message #general" }).press("ArrowUp");
+    await edits(page.getByRole("textbox", { name: "Edit message" }));
+  });
+
   test("a dialog of Chat's (New direct message) opens over the stream, and a click on it reaches it", async ({ page }) => {
     await open(page, `/p/${P}/chat/${GENERAL}`);
     await page.locator('[data-room-new="tm_1/dms"]').click();
@@ -186,6 +305,31 @@ test.describe("computer", () => {
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       return !!top && (top === b || b.contains(top));
     })).toBe(true);
+  });
+
+  test("a call on in a room shows to its readers not on it (Arugula #2216): a 📞 and how many on its row, and under its head who's on it and Join", async ({ page }) => {
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const dm = page.locator('[data-chat-room="dm_00000001"]');
+    const mark = dm.locator("[data-call-live]");
+    await expect(mark).toHaveText("1");
+    await expect(mark).toHaveAttribute("aria-label", "On a call: Jake");
+    // A room with calls but nobody on one has no mark, nor a strip.
+    await expect(page.locator(`[data-chat-room="${GENERAL}"] [data-call-live]`)).toHaveCount(0);
+    await expect(page.locator("[data-call-live-bar]")).toHaveCount(0);
+    await dm.click();
+    const strip = page.locator('[data-room-view="dm_00000001"] [data-call-live-bar="dm_00000001"]');
+    await expect(strip).toContainText("On a call");
+    await expect(strip.locator("[data-call-live-who]")).toHaveText("Jake");
+    const join = strip.locator('[data-call-join="dm_00000001"]');
+    await expect(join).toHaveAttribute("aria-keyshortcuts", "p");
+    // Join is the 📞's: this page has no calls, so the call bar says why, in
+    // the strip's place; closed, the strip is back.
+    await join.click();
+    const ended = page.locator('[data-call="dm_00000001"][data-call-phase="ended"]');
+    await expect(ended).toBeVisible();
+    await expect(strip).toHaveCount(0);
+    await ended.locator("[data-call-dismiss]").click();
+    await expect(strip).toBeVisible();
   });
 
   test("your presence is behind your picture while chat is on (Arugula #1079)", async ({ page }) => {
@@ -439,8 +583,8 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(staff.locator('[data-msg="2"] .receipt-icon')).toHaveAttribute("data-receipt", "1");
     for (const [seq, tone, words] of [
       [3, "quiet", /read$/],
-      [4, "quiet", /answered ↗$/],
-      [6, "warn", /offline or didn't answer$/],
+      [9, "quiet", /answered ↗$/],
+      [11, "warn", /offline or didn't answer$/],
     ] as const) {
       const icon = staff.locator(`[data-msg="${seq}"] .receipt-icon`);
       await expect(icon).toHaveAttribute("data-tone", tone);
@@ -462,6 +606,49 @@ test.describe("Tags (Arugula #1522)", () => {
     await answered.click();
     await expect(card(issue, 4)).toHaveText([/answered ↗$/]);
     await expect(card(issue, 4).locator(".mention-link")).toHaveAttribute("title", "Reply 5");
+  });
+
+  test("Arugula's own post is Arugula's, with its mark, and its ask's card shows no raw age (Arugula #2049)", async ({ page }, info) => {
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const post = page.locator('[data-room-view="dm_00000003"] [data-msg="5"]');
+    await expect(post).toBeVisible();
+    // Arugula, its mark and no "via": never a deleted account's letters.
+    await expect(post.locator(".thread-name")).toHaveText("Arugula");
+    await expect(post.locator("[data-arugula-avatar] svg.mark")).toBeVisible();
+    await expect(post.locator("[data-via]")).toHaveCount(0);
+    await expect(post).not.toContainText("deleted account");
+    // The withdrawn ask's receipt: who and why, but no age since 1970.
+    const card = post.locator('[data-link-card-ask="ask_cleared"][data-ask-state="withdrawn"]');
+    await expect(card).toContainText("the issue closed");
+    await expect(card).not.toContainText(/\d{3,}d\b/);
+    await post.screenshot({ path: info.outputPath("arugula-post.png") });
+  });
+
+  test("the chief of staff's log line is a small centered line under its name, its real message after it a message; a system line's link is a link (Arugula #2091)", async ({ page }, info) => {
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const view = page.locator('[data-room-view="dm_00000003"]');
+    const line = view.locator('[data-msg="6"]');
+    await expect(line).toHaveClass("msg-system");
+    await expect(line).toHaveAttribute("data-log-line", "");
+    await expect(line.locator("b")).toHaveText("Chief of staff:");
+    await expect(line).toContainText('Done alone (1 of 50 today): closed %12 "lint", an agent your card started');
+    await expect(line.locator("time")).toBeVisible();
+    await expect(line.locator(".msg-avatar, .thread-name")).toHaveCount(0);
+    const css = await line.evaluate((el) => ({ align: getComputedStyle(el).textAlign, size: parseFloat(getComputedStyle(el).fontSize) }));
+    const body = await view.locator('[data-msg="7"] .thread-text, [data-msg="7"] p').first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    expect(css.align).toBe("center");
+    expect(css.size).toBeLessThan(body);
+    // The real message after it starts its own run: its face and name.
+    const real = view.locator('[data-msg="7"]');
+    await expect(real).toHaveClass(/first/);
+    await expect(real.locator(".msg-avatar.is-chief")).toBeVisible();
+    // The platform's line: its link a link, not raw Markdown.
+    const platform = view.locator('[data-msg="8"]');
+    await expect(platform.locator('a[href="/issues/iss_108"]')).toHaveText("#108");
+    await expect(platform).not.toContainText("](");
+    await expect(platform.locator("b")).toHaveCount(0);
+    await view.locator('[data-msg="6"]').scrollIntoViewIfNeeded();
+    await view.screenshot({ path: info.outputPath("cos-log-line.png") });
   });
 
   test("a thread agent's read mark is a row in its reply's receipt, not a pill of its own (#1560)", async ({ page }) => {
@@ -536,8 +723,9 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     }
   });
 
-  // Arugula #1715: an agent's role is its face, its person's picture the corner.
-  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, each with its person's picture in the corner; other agents keep the robot", async ({ page }) => {
+  // Arugula #1715: an agent's role is its face, its person's picture the
+  // corner; any other agent is ✻, never its person's picture (#2019).
+  test("a lead's face is ✻ on its board's color, the chief of staff's ✦, any other agent's ✻, each with its person's picture in the corner", async ({ page }) => {
     await open(page, `/p/${P}/chat/ob_00000002`);
     const lead = page.locator('[data-room-view="ob_00000002"] .avatar-wrap.by-agent').first();
     await expect(lead).toHaveAttribute("data-agent-face", "✻");
@@ -552,9 +740,30 @@ test.describe("Board tags everywhere, agents by what they are (Arugula #1582)", 
     await expect(faces.first()).toHaveAttribute("data-agent-face", "✦");
     await expect(faces.first().locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
     await expect(page.locator('.chat-about-who .k-avatar[aria-label="Chief of staff"]')).toHaveText("✦");
-    await expect(faces.nth(1)).not.toHaveAttribute("data-agent-face", /./);
-    await expect(faces.nth(1).locator("[data-agent-mark]")).not.toHaveAttribute("data-agent-person", /./);
+    await expect(faces.nth(1)).toHaveAttribute("data-agent-face", "✻");
+    await expect(faces.nth(1).locator(".msg-avatar")).toHaveText("✻");
+    await expect(faces.nth(1).locator(".msg-avatar img")).toHaveCount(0);
+    await expect(faces.nth(1).locator("[data-agent-mark]")).toHaveAttribute("data-agent-person", /./);
   });
+
+  // Arugula #2019: a thread's faces draw an agent's reply under its mark, apart
+  // from its person's own, in light and dark.
+  for (const scheme of THEMES) {
+    test(`a thread's repliers: an agent under its mark, its person under their picture (${scheme})`, async ({ page }) => {
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await open(page, `/p/${P}/chat/${AGENTS}`);
+      await settle(page);
+      const faces = page.locator(`[data-room-view="${AGENTS}"] [data-thread-footer="2"] .thread-footer-faces > *`);
+      await expect(faces).toHaveCount(3);
+      // The newest first on the wire, drawn oldest first: the chief, Sam, Sam's issue agent.
+      await expect(faces.nth(0)).toHaveAttribute("data-agent-face", "✦");
+      await expect(faces.nth(1)).not.toHaveClass(/by-agent/);
+      await expect(faces.nth(2)).toHaveAttribute("data-agent-face", "✻");
+      await expect(faces.nth(2).locator(".msg-avatar img")).toHaveCount(0);
+      await page.locator(`[data-room-view="${AGENTS}"] [data-msg="2"]`).screenshot({ path: test.info().outputPath(`thread-faces-${scheme}.png`) });
+    });
+  }
 
   // Arugula #1569: a person starts a thread in #agents and a board's channel
   // from a message's hover tools, as in any channel.
@@ -817,6 +1026,19 @@ test.describe("phone", () => {
     const count = (await page.locator('[data-chat-room="ch_00000003"] .k-row-meta').last().boundingBox())!;
     expect(count.x + count.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   });
+
+  test("a call on in a room: its row's 📞 and, in the room, who's on it with Join on the screen (Arugula #2216)", async ({ page }) => {
+    await open(page, `/p/${P}/chat`);
+    const dm = page.locator('[data-chat-room="dm_00000001"]');
+    await expect(dm.locator("[data-call-live]")).toBeVisible();
+    await dm.click();
+    const join = page.locator('[data-call-live-bar="dm_00000001"] [data-call-join]');
+    await expect(join).toBeVisible();
+    // A phone has no `p`.
+    await expect(join).not.toHaveAttribute("aria-keyshortcuts", /./);
+    const b = (await join.boundingBox())!;
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+  });
 });
 
 // Arugula #1610: a phone's other places have their views in a row under the
@@ -919,5 +1141,166 @@ test.describe("A chief of staff is a person's, not a machine's (Arugula #1653)",
     await expect(old.locator('[data-tag="cos"]')).toHaveText(["@Sam's chief of staff", "@Sam's chief of staff"]);
     await expect(old.locator('[data-tag="lead"]')).toHaveText("@Design lift lead");
     await expect(old).not.toContainText("dust/");
+  });
+});
+
+// Arugula #1880: the chief of staff stands apart, and its room says when it's live.
+test.describe("the chief of staff, active and distinct (Arugula #1880)", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const theme of THEMES)
+    test(`its ✦ is Joy on a well, and its room's head and row say how it stands (${theme})`, async ({ page }, info) => {
+      await prepare(page);
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
+      await open(page, `/p/${P}/chat/dm_00000003`);
+      await settle(page);
+      const view = page.locator('[data-room-view="dm_00000003"]');
+      const head = view.locator(".chat-head");
+      const row = page.locator("[data-agents-staff]");
+      const face = view.locator('[data-msg="4"] .msg-avatar');
+      // Its face: the ✦ in Joy's gradient on a well, not an identity tint like a lead's ✻.
+      await expect(face).toHaveClass(/is-chief/);
+      await expect(face).not.toHaveAttribute("style", /--id/);
+      await expect(face.locator(".k-chief")).toHaveText("✦");
+      expect(await face.locator(".k-chief").evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("gradient");
+      await expect(head.locator(".k-chief")).toHaveText("✦");
+      await expect(row.locator(".k-chief")).toHaveText("✦");
+      // A page that can't tell how it stands says nothing.
+      await expect(head).not.toHaveAttribute("data-chief-live", /./);
+      await expect(head.locator("[data-chief-state]")).toHaveCount(0);
+      // Working: the mark and its word in the head, an accent edge and the glow, ◉ on its row.
+      await page.evaluate(() => window.__fx.chief("working"));
+      await expect(head).toHaveAttribute("data-chief-live", "working");
+      await expect(head.locator("[data-chief-state]")).toHaveText(/◉\s*working/);
+      expect(await head.evaluate((el) => getComputedStyle(el).boxShadow)).toContain("inset");
+      expect(await head.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("gradient");
+      await expect(row.locator('[data-chief-live="working"] [data-state="working"]')).toHaveCount(1);
+      await page.screenshot({ path: info.outputPath(`chief-working-${theme}.png`) });
+      // Idle: ○ idle, a faint edge, no glow, nothing on its row.
+      await page.evaluate(() => window.__fx.chief("idle"));
+      await expect(head.locator("[data-chief-state]")).toHaveText(/○\s*idle/);
+      await expect(head.locator("[data-chief-state]")).toHaveAttribute("title", "wakes on its own");
+      expect(await head.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+      await expect(row.locator("[data-state]")).toHaveCount(0);
+      // Asleep: ▲ asleep, and the ✦ goes faint in the head and on its row.
+      await page.evaluate(() => window.__fx.chief("asleep"));
+      await expect(head.locator("[data-chief-state]")).toHaveText(/▲\s*asleep/);
+      await expect.poll(() => head.evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
+      for (const at of [head, row]) expect(await at.locator(".k-chief").evaluate((el) => getComputedStyle(el).backgroundImage)).toBe("none");
+      await page.screenshot({ path: info.outputPath(`chief-asleep-${theme}.png`) });
+    });
+});
+
+// Arugula #1875: sending a message flashed a left-right scrollbar under the
+// stream: the post slides in from 24px right (the kit's news, data-arrive)
+// past the list's edge. Every frame from the send until the list settles, no
+// box in the room that can scroll across (the list, the composer; not one in
+// a message), nor the page, is wider inside than it is; the slide still
+// plays, clipped by the list as before.
+async function watchOverflow(page: Page, root: string) {
+  await page.evaluate((root) => {
+    const seen: string[] = [];
+    const arrived = { now: false };
+    const name = (el: Element) => `${el.tagName.toLowerCase()}${el.id ? `#${el.id}` : ""}${el.classList.length ? `.${[...el.classList].join(".")}` : ""}`;
+    const widest = (el: Element) => {
+      let w: Element = el;
+      for (const c of el.querySelectorAll("*")) if (c.getBoundingClientRect().right > w.getBoundingClientRect().right) w = c;
+      return `${name(w)} (${Math.round(w.getBoundingClientRect().right - el.getBoundingClientRect().right)}px over)`;
+    };
+    const check = () => {
+      if (document.querySelector(`${root} [data-msg][data-arrive]`)) arrived.now = true;
+      const top = document.scrollingElement!;
+      if (top.scrollWidth > top.clientWidth) seen.push(`page: ${widest(document.body)}`);
+      for (const el of document.querySelectorAll(`${root}, ${root} *`)) {
+        const x = getComputedStyle(el).overflowX;
+        // A message's own boxes (a table, code) scroll across on purpose.
+        if ((x === "auto" || x === "scroll") && !el.closest("[data-msg]") && el.scrollWidth > el.clientWidth) seen.push(`${name(el)}: ${widest(el)}`);
+      }
+    };
+    let on = true;
+    const frame = () => {
+      check();
+      if (on) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+    (window as unknown as { __overflow: { seen: string[]; arrived: { now: boolean }; stop: () => void } }).__overflow = { seen, arrived, stop: () => (on = false) };
+  }, root);
+  return async () => {
+    // Long enough for the list to settle: its scroll, the receipt, the composer.
+    await page.waitForTimeout(800);
+    return page.evaluate(() => {
+      const o = (window as unknown as { __overflow: { seen: string[]; arrived: { now: boolean }; stop: () => void } }).__overflow;
+      o.stop();
+      return { arrived: o.arrived.now, overflow: [...new Set(o.seen)] };
+    });
+  };
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+] as const)
+  test.describe(`sending at ${width}×${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    for (const [room, text] of [
+      [GENERAL, "Shipping the fix now."],
+      [AGENTS, "Deploying web at 12:30. @A2P please rebase"],
+    ] as const)
+      test(`a message sent in ${room === AGENTS ? "#agents" : "#general"} never makes the stream or the composer scroll across (Arugula #1875)`, async ({ page }) => {
+        await open(page, `/p/${P}/chat/${room}`);
+        const view = page.locator(`[data-room-view="${room}"]`);
+        const box = view.getByRole("textbox", { name: /^Message / });
+        await expect(box).toBeVisible();
+        await expect(view.locator("[data-msg]").first()).toBeVisible();
+        const before = await view.locator("[data-msg]").count();
+        await box.fill(text);
+        const stop = await watchOverflow(page, `[data-room-view="${room}"]`);
+        await box.press("Enter");
+        await expect(view.locator("[data-msg]")).toHaveCount(before + 1);
+        expect(await stop()).toEqual({ arrived: true, overflow: [] });
+      });
+  });
+
+// What a message can hold is never wider than the list, so the list clipping
+// across (Arugula #1875) hides nothing: a wide table and a long code line
+// scroll in their own boxes, a long link or word wraps, a board's link is a
+// chip. (Pictures and link cards are max-width: 100%, style.css.)
+test.describe("sending wide things at 390×844", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("nothing a message holds is wider than the list it's in (Arugula #1875)", async ({ page }) => {
+    await open(page, `/p/${P}/chat/${GENERAL}`);
+    const view = page.locator(`[data-room-view="${GENERAL}"]`);
+    const box = view.getByRole("textbox", { name: /^Message / });
+    await expect(box).toBeVisible();
+    await expect(view.locator("[data-msg]").first()).toBeVisible();
+    const before = await view.locator("[data-msg]").count();
+    const cols = Array.from({ length: 12 }, (_, i) => `column ${i + 1}`);
+    const text = [
+      `https://example.com/${"a-very-long-path-segment/".repeat(12)}?q=${"x".repeat(80)}`,
+      "Supercalifragilistic".repeat(8),
+      `https://app.arugula.io/p/${P}/boards/brd_00000000000000000000000000000002`,
+      "",
+      `| ${cols.join(" | ")} |`,
+      `|${" --- |".repeat(cols.length)}`,
+      `| ${cols.map((c) => `${c} value`).join(" | ")} |`,
+      "",
+      "```",
+      `const line = "${"wide ".repeat(60)}";`,
+      "```",
+    ].join("\n");
+    await box.fill(text);
+    const stop = await watchOverflow(page, `[data-room-view="${GENERAL}"]`);
+    await box.press("Enter");
+    const sent = view.locator("[data-msg]").nth(before);
+    await expect(sent.locator("table")).toBeVisible();
+    await expect(sent.locator("pre")).toBeVisible();
+    expect((await stop()).overflow).toEqual([]);
+    // Settled: what's in the list fits it, scrollbar or not.
+    const list = view.locator(".thread-list");
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    // The table and the code scroll in their own boxes.
+    for (const own of [sent.locator(".md-table"), sent.locator("pre").first()]) expect(await own.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   });
 });

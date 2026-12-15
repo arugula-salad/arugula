@@ -33,8 +33,8 @@ use std::{
 };
 
 use arugula_control_wire::telemetry::{
-    AgentRuntime, Arch, BlockKind, Channel, ControlKind, Counts, Crash, Event, LabsFlag, MAX_CRASHES, MAX_EVENTS,
-    MAX_WOULD_REFUSE, Os, Report, Surface, TELEMETRY, View, would_refuse_key,
+    AgentRuntime, Arch, BlockKind, Channel, ControlKind, Counts, Crash, Event, LabsFlag, MAX_CRASHES, MAX_EVENTS, Os,
+    Report, Surface, TELEMETRY, View,
 };
 use arugula_e2e::now_ms;
 use arugula_proto::{
@@ -195,26 +195,6 @@ pub fn add_note(c: &mut Counts, n: &TelemetryNoteRequest) {
         add(c.views.entry(view).or_default(), k);
     }
     add(&mut c.web_errors, n.web_errors);
-}
-
-/// A block method its kind doesn't list, which its block answered
-/// (#1796): `KIND.METHOD.WHO`, counted so a week of them shows what
-/// refusing unlisted methods would refuse.
-pub fn would_refuse(key: &str) {
-    count(|c| add_would_refuse(c, key));
-}
-
-/// `key` into `c`'s would-be refusals: only a well-formed key, and no new
-/// one past [`MAX_WOULD_REFUSE`].
-pub fn add_would_refuse(c: &mut Counts, key: &str) {
-    if !would_refuse_key(key) {
-        return;
-    }
-    if let Some(n) = c.would_refuse.get_mut(key) {
-        *n = n.saturating_add(1).min(DAY_MAX);
-    } else if c.would_refuse.len() < MAX_WOULD_REFUSE {
-        c.would_refuse.insert(key.to_owned(), 1);
-    }
 }
 
 /// What the mux tells telemetry of (its `Usage`).

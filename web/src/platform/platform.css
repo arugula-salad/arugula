@@ -225,6 +225,11 @@ html[data-native-tabs] .platform {
   overflow: hidden;
 }
 
+/* The thread's handle (Arugula #2172) reaches into the gap beside it. */
+.platform-chat .chat:not(.phone) > .chat-body .chat-details.chat-thread-panel {
+  overflow: visible;
+}
+
 /* Beside #agents or a board's channel: who's in it and who a post reaches. */
 .chat-about-list {
   display: grid;

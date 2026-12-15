@@ -2,17 +2,23 @@
 // #1361): Overview (Home.swift) first, then the project's boards and Docs,
 // the machines and chat, whichever process behind control answers them. On
 // an iPad the bar folds out into a sidebar, with the bell and your picture at
-// its foot (Arugula #1366). Every place is headed by the project's menu and
-// New, and on an iPhone the bell and your picture too (TabHeading); the
-// project's issues open from its menu and from a board's rows. Each place is a list
-// beside what's picked in it on an iPad, and one screen at a time on an
-// iPhone.
+// its foot (Arugula #1366). On an iPhone the bar is Home · Boards · ＋ · Chat ·
+// More (Places.swift, Arugula #1928), as the web phone's and Android's: ＋
+// opens New, and More a sheet of Docs, Machines, Running and Settings. Every
+// place is headed by the project's menu, New on an iPad, and on an iPhone the
+// bell and your picture (TabHeading); the project's issues open from its menu
+// and from a board's rows. Each place is a list beside what's picked in it on
+// an iPad, and one screen at a time on an iPhone.
 
 import SwiftUI
 import UIKit
 
 /// "iPhone" or "iPad", for what the app says about the device it's on.
 @MainActor var device: String { UIDevice.current.model }
+
+/// An iPhone, upright or on its side: it gets the bar of option B
+/// (Places.swift). An iPad keeps the five places in its sidebar.
+@MainActor var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
 struct HomeView: View {
     let control: Control
@@ -28,7 +34,11 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var phase
     /// Whether an iPad's sidebar is out, which holds the bell and your picture.
     @State private var sidebar = false
-    @State private var tab = AppTab.overview
+    @State private var tab = AppTab.first
+    /// An iPhone's More, and the web page it opens once it has gone.
+    @State private var more = false
+    @State private var picked: WebPage?
+    @State private var web: WebPage?
     /// The project's issues, from its menu.
     @State private var issues = false
     /// New, from any place's heading, and what it made, for the Overview.
@@ -90,10 +100,26 @@ struct HomeView: View {
             NewSheet(control: control, model: model, fleet: fleet, open: { o in
                 tab = .overview
                 made = o
-            }, toast: show) {
+            }, toast: show, made: {
                 Task { if let p = scope.current { await model.load(control, project: p.id) } }
-            }
+            }, call: { tab = .overview })
             .environmentObject(scope)
+        }
+        // More (an iPhone's): Docs and Machines are places; Running and
+        // Settings the web's pages, over everything once it has gone.
+        .sheet(isPresented: $more, onDismiss: {
+            web = picked
+            picked = nil
+        }) {
+            MoreSheet(project: scope.current?.id) { item in
+                if let t = item.tab { tab = t } else { picked = item.page(project: scope.current?.id) }
+                more = false
+            }
+            // Settings' web view warms and signs in while More is open (Arugula #2121).
+            .onAppear { WebPane.shared.warm(control) }
+        }
+        .fullScreenCover(item: $web) { page in
+            SettingsScreen(control: control, page: page) { web = nil }
         }
         .sheet(isPresented: $inbox, onDismiss: { focus = nil }) {
             InboxSheet(control: control, live: live, fleet: fleet, model: model, focus: focus) { inbox = false }.environmentObject(scope)
@@ -104,6 +130,7 @@ struct HomeView: View {
         .background(Palette.void)
         .environmentObject(scope)
         .environment(\.goOverview, { tab = .overview })
+        .environment(\.goBoards, { tab = .boards })
         .environment(\.showIssues, { issues = true })
         .environment(\.makeNew, { making = true })
         .environment(\.showInbox, { inbox = true })
@@ -129,7 +156,9 @@ struct HomeView: View {
     /// sidebar's foot holds the bell and your picture (Arugula #1366); with
     /// it folded, as in portrait, they're back in the place's heading.
     @ViewBuilder private var places: some View {
-        if #available(iOS 18.0, *) {
+        if isPhone {
+            bar
+        } else if #available(iOS 18.0, *) {
             TabView(selection: $tab) {
                 ForEach(AppTab.allCases) { t in
                     Tab(t.rawValue, systemImage: t.symbol, value: t) {
@@ -156,6 +185,36 @@ struct HomeView: View {
                 ForEach(AppTab.allCases) { t in
                     place(t).tabItem { Label(t.rawValue, systemImage: t.symbol) }.tag(t)
                 }
+            }
+        }
+    }
+
+    /// An iPhone's bar (Arugula #1928): Home · Boards · ＋ · Chat · More. ＋
+    /// and More open their sheets and leave the place as it was; More is lit
+    /// while Docs or Machines, its places, is open.
+    @ViewBuilder private var bar: some View {
+        let picking = Binding<BarItem>(
+            get: { tab.lit },
+            set: { item in
+                if let t = item.tab {
+                    tab = t
+                } else if item == .new {
+                    making = true
+                } else {
+                    more = true
+                }
+            })
+        TabView(selection: picking) {
+            ForEach(BarItem.allCases) { item in
+                Group {
+                    switch item {
+                    case .home, .boards, .chat: place(item.tab ?? .overview)
+                    case .more: place(tab.lit == .more ? tab : .docs)
+                    case .new: Color.clear
+                    }
+                }
+                .tabItem { Label(item.rawValue, systemImage: item.symbol) }
+                .tag(item)
             }
         }
     }
@@ -210,6 +269,60 @@ struct HomeView: View {
         }
         guard let project = p.session_project?.id ?? personal else { return nil }
         return ZoomRoute(project: project, zoom: .work("pane:\(machine):\(pane)"))
+    }
+}
+
+/// An iPhone's More (Arugula #1928): the places off its bar, then the web's
+/// Running and Settings (Places.swift's MoreItem). Look stays out: the app
+/// has one look. The sheet is as tall as its four rows, with a hairline
+/// between them: a medium sheet left a blank block under them, and the
+/// list a stray line over Docs (Jake's QA).
+struct MoreSheet: View {
+    let project: String?
+    let pick: (MoreItem) -> Void
+    /// The rows' height, as last laid out: the sheet's.
+    @State private var height: CGFloat = 300
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("More")
+                .font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.fg)
+                .frame(maxWidth: .infinity, minHeight: 56)
+            Rectangle().fill(Palette.raised).frame(height: 0.5)
+            ForEach(MoreItem.allCases) { item in
+                if item != MoreItem.allCases.first {
+                    Rectangle().fill(Palette.raised).frame(height: 0.5).padding(.leading, 58).padding(.trailing, 20)
+                }
+                Button { pick(item) } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 17)).foregroundStyle(Palette.accent).frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.rawValue).font(Face.ui(16, "Medium")).foregroundStyle(Palette.fg)
+                            if let detail = item.detail {
+                                Text(detail).font(Face.ui(13)).foregroundStyle(Palette.dim)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                // Running is the project's: none before one is picked.
+                .disabled(item == .running && project == nil)
+                .accessibilityIdentifier("more-\(item.rawValue)")
+            }
+        }
+        .padding(.bottom, 12)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.void)
+        .presentationDetents([.height(height)])
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("more-sheet")
     }
 }
 
@@ -333,7 +446,8 @@ struct TabHeading: ViewModifier {
                         }
                         .accessibilityIdentifier("project-switcher")
                         Spacer(minLength: 8)
-                        if buttons, let makeNew {
+                        // An iPhone's New is on its bar (Arugula #1928).
+                        if buttons, !isPhone, let makeNew {
                             HeadingButton(symbol: "plus", label: "New", primary: true, action: makeNew)
                                 .accessibilityIdentifier("heading-new")
                         }
@@ -353,6 +467,10 @@ struct TabHeading: ViewModifier {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal)
+                // The bell's count sits 4pt above the bell (InboxBell): room
+                // for it, or Home's pager (in a team's project) cuts its top
+                // off (Arugula #2114).
+                .padding(.top, InboxBell.overhang)
                 .padding(.bottom, 10)
                 .background(Palette.void)
             }
@@ -429,6 +547,10 @@ struct Loaded<T, Content: View>: View {
     var every: Duration?
     /// Look again whenever this changes: a live stream's cue.
     var trigger: Int = 0
+    /// What it showed last time, shown at once while it looks again (Arugula #2120).
+    var cached: (() -> T?)?
+    /// Shown instead of the spinner while nothing is there yet: a list's skeleton.
+    var waiting: AnyView?
     @ViewBuilder var content: (T) -> Content
     @State private var value: T?
     @State private var problem: String?
@@ -439,11 +561,14 @@ struct Loaded<T, Content: View>: View {
                 content(value)
             } else if let problem {
                 Problem(message: problem) { Task { await refresh() } }
+            } else if let waiting {
+                waiting
             } else {
                 ProgressView().tint(Palette.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .task {
+            if value == nil, let kept = cached?() { value = kept }
             await refresh()
             guard let every else { return }
             while !Task.isCancelled {

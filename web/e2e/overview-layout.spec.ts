@@ -9,7 +9,8 @@
 // back; Reset puts tab 1 back; a closed default pane stays closed; an
 // agent's prompt waits in a tab of its own, answered there; the next
 // morning yesterday's panes go to the closed list; and an empty tab 1
-// invites you to ask the chief of staff for something. On the
+// invites you to ask the chief of staff for something. Its panes and tabs
+// drag as Machines' do (Arugula #1897). On the
 // Overview's fixture (./overview-fixture.ts), with the platform's layouts
 // made up here (./place-layout-fake.ts).
 import AxeBuilder from "@axe-core/playwright";
@@ -261,6 +262,42 @@ test("the grip over Boards is a drag with a tip, which axe passes (no name on a 
   await expect(grips.first()).toHaveAttribute("title", "Drag Boards to move it");
   const r = await new AxeBuilder({ page }).include("[data-pane-grip]").withRules(["aria-prohibited-attr", "aria-allowed-attr"]).analyze();
   expect(r.violations).toEqual([]);
+});
+
+test("a pane dragged onto the strip before a tab is a tab of its own there, and a tab's chip dragged onto Boards' edge joins tab 1 there, as on Machines (Arugula #1897)", async ({ page }, info) => {
+  const l = await open(page);
+  await l.lead(doc(1));
+  const two = (await l.lead(doc(2))).pane;
+  await pane(page, "Doc 1").locator("[data-pane-move]").click();
+  await expect(tabs(page)).toHaveCount(2);
+  const press = async (from: { x: number; y: number; width: number; height: number }, x: number, y: number) => {
+    await page.mouse.move(from.x + Math.min(40, from.width / 2), from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 8 });
+  };
+  // Doc 2's title row onto the left half of Doc 1's chip: the marker before it, then a tab of its own there.
+  const chip = (await tabs(page).nth(1).boundingBox())!;
+  await press((await pane(page, "Doc 2").locator(".k-pane-head").boundingBox())!, chip.x + 6, chip.y + chip.height / 2);
+  await expect(page.locator("[data-ov-tabs] .k-tab-marker + [role=tab]")).toContainText("Doc 1");
+  await page.screenshot({ path: info.outputPath("overview-drag-pane-to-strip.png") });
+  await page.mouse.up();
+  await expect.poll(() => l.posted.slice(-2)).toMatchObject([{ op: "move", pane: two, tab: null }, { op: "move_tab", index: 1 }]);
+  await expect(tabs(page)).toHaveCount(3);
+  await expect(tabs(page).nth(1)).toContainText("Doc 2");
+  await expect(page.locator("[data-layout-pane]")).toHaveCount(0);
+  // Doc 2's chip onto Boards' bottom edge: the half it would take shows, then Doc 2 sits under Boards in tab 1, and its tab goes.
+  const boards = page.locator('[data-ov-default="boards"]');
+  const b = (await boards.boundingBox())!;
+  await press((await tabs(page).nth(1).boundingBox())!, b.x + b.width / 2, b.y + b.height - 20);
+  await expect(boards.locator('[data-drop-edge="bottom"]')).toBeVisible();
+  await page.screenshot({ path: info.outputPath("overview-drag-tab-to-pane.png") });
+  await page.mouse.up();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "place", pane: two, target: "boards", edge: "bottom" });
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(tabs(page).nth(1)).toContainText("Doc 1");
+  const col = page.locator('[data-tree-dir="column"]', { has: boards });
+  await expect(col.locator("[data-layout-pane] .k-pane-title")).toHaveText(["Doc 2"]);
+  await expect(pane(page, "Doc 2")).toHaveAttribute("data-pane-touched", "");
 });
 
 test("Add a pane is Open anything: kinds while empty, a search across them, and axe passes it (#1602)", async ({ page }) => {

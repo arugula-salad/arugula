@@ -40,6 +40,16 @@ fn watch_fired(id: &str, watch: &str, session: &str, text: &str) -> String {
     .to_string()
 }
 
+/// This daemon's machine id, as control names a room's lead's machine.
+fn machine(d: &arugula_testkit::Daemon) -> String {
+    arugula_e2e::DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap().id()
+}
+
+/// The staff room's lead, as control answers it: `session` on `machine`.
+fn lead(f: &Fake, machine: &str, machine_name: &str, session: &str) {
+    *f.staff_lead.lock().unwrap() = json!({ "machine": machine, "machine_name": machine_name, "session": session });
+}
+
 fn block_state(d: &arugula_testkit::Daemon, block: u64) -> Value {
     d.get(&format!("/api/blocks/{block}"))["state"].clone()
 }
@@ -286,6 +296,107 @@ fn a_chief_of_staff_that_cant_answer_says_so_once_in_its_staff_room() {
     assert_eq!(posts().len(), 1, "a turn that ends well says nothing");
     f.outbox.lock().unwrap().push(staff_post("p4", 8, "no-credit: and now?"));
     d.wait_for("a second line", || posts().len() == 2);
+
+    drop(d);
+    let _ = std::fs::remove_dir_all(&sessions);
+}
+
+/// Arugula #2167: a chief of staff started before Characters (its session
+/// by its project's id, its first prompt an older recipe) is given the
+/// current recipe on its next wake, once, and its person is told in staff,
+/// naming the room's lead (Arugula #2234). A second block for the same home
+/// here is pointed out there, once.
+#[test]
+fn a_chief_of_staff_on_an_older_recipe_gets_the_current_one_on_its_next_wake() {
+    let session = "Chief of staff · prj_1";
+    let (_rt, f, d, block, sessions) = boot_with("cosolder", json!({ "session": session }));
+    lead(&f, &machine(&d), "dust", session);
+    let posts = || f.posts.lock().unwrap().clone();
+    let recipe = arugula_proto::characters::cos().body.trim_end();
+
+    f.outbox.lock().unwrap().push(staff_post_to("p1", 5, "still there?", "Chief of staff", session));
+    d.wait_for("a second turn", || turns(&d, block) == 2);
+    let prompt = last_prompt(&d, block);
+    assert!(prompt.starts_with("Arugula gives you its current chief of staff recipe"), "{prompt}");
+    assert!(prompt.contains(recipe), "the whole current recipe");
+    assert!(prompt.contains("still there?"), "and what woke it");
+    d.wait_for("the line in staff", || posts().len() == 1);
+    let (room, body) = posts().remove(0);
+    assert_eq!(room, STAFF);
+    let text = body["text"].as_str().unwrap();
+    assert_eq!(text, format!("Your chief of staff, {session} on dust (%{block}), now runs the current recipe."));
+    assert_eq!(body["session"], json!(session), "as its own, so it isn't woken: {body}");
+    d.wait_for("idle again", || idle(&d, block));
+
+    // Its next wake is only what woke it.
+    f.outbox.lock().unwrap().push(staff_post_to("p2", 6, "and now?", "Chief of staff", session));
+    d.wait_for("a third turn", || turns(&d, block) == 3);
+    let prompt = last_prompt(&d, block);
+    assert!(!prompt.contains("current chief of staff recipe") && prompt.contains("and now?"), "{prompt}");
+    d.wait_for("idle again", || idle(&d, block));
+    assert_eq!(posts().len(), 1, "told once: {:?}", posts());
+
+    // A second one for the same home, on the current recipe (as a start
+    // marks it): a wake says so in staff, once.
+    let fake = format!("{}/../daemon/tests/fake_acp.py", env!("CARGO_MANIFEST_DIR"));
+    let config = json!({ "agent": "acp", "command": ["python3", fake], "cwd": sessions, "title": "Chief of staff · Personal",
+                         "session": session, "prompt": recipe,
+                         "recipe_mark": arugulad_base::chief_recipe::current() });
+    let other = d.post("/api/blocks", json!({ "type": "agent", "config": config }))["block"].as_u64().unwrap();
+    d.wait_for("its first turn to end", || turns(&d, other) == 1 && idle(&d, other));
+    f.outbox.lock().unwrap().push(staff_post_to("p3", 7, "who's here?", "Chief of staff", session));
+    d.wait_for("the line in staff", || posts().len() == 2);
+    let (lo, hi) = (block.min(other), block.max(other));
+    assert_eq!(
+        posts()[1].1["text"],
+        format!(
+            "2 chiefs of staff for this home run on this machine: %{lo}, %{hi}. Each one wakes on your posts and its own \
+             watches. Close all but one, or Restart from the ⋯, which closes the others."
+        )
+    );
+    d.wait_for("idle again", || idle(&d, block) && idle(&d, other));
+    f.outbox.lock().unwrap().push(staff_post_to("p4", 8, "again?", "Chief of staff", session));
+    d.wait_for("the daemon's answer", || answer(&f, "p4").is_some());
+    d.wait_for("idle again", || idle(&d, block) && idle(&d, other) && states(&f).contains(&(8, "read".into())));
+    assert_eq!(posts().len(), 2, "pointed out once: {:?}", posts());
+
+    drop(d);
+    let _ = std::fs::remove_dir_all(&sessions);
+}
+
+/// Arugula #2234: a chief of staff on an older recipe that stood down (the
+/// staff room's lead is another machine's session, or another session
+/// here) is woken with what woke it alone: no recipe, and nothing posted in
+/// staff. Once it leads the room again, it's given the recipe.
+#[test]
+fn a_chief_of_staff_that_stood_down_gets_no_recipe_and_posts_nothing() {
+    let session = "Chief of staff · prj_1";
+    let (_rt, f, d, block, sessions) = boot_with("cosstood", json!({ "session": session }));
+    let posts = || f.posts.lock().unwrap().clone();
+    lead(&f, "m-geek", "geek", session);
+
+    f.outbox.lock().unwrap().push(staff_post_to("p1", 5, "still there?", "Chief of staff", session));
+    d.wait_for("a second turn", || turns(&d, block) == 2);
+    let prompt = last_prompt(&d, block);
+    assert!(!prompt.contains("current chief of staff recipe") && prompt.contains("still there?"), "{prompt}");
+    d.wait_for("idle again", || idle(&d, block) && states(&f).contains(&(5, "read".into())));
+
+    // Another session here leads it: the same.
+    lead(&f, &machine(&d), "dust", "Chief of staff · chr_9");
+    f.outbox.lock().unwrap().push(staff_post_to("p2", 6, "and now?", "Chief of staff", session));
+    d.wait_for("a third turn", || turns(&d, block) == 3);
+    let prompt = last_prompt(&d, block);
+    assert!(!prompt.contains("current chief of staff recipe") && prompt.contains("and now?"), "{prompt}");
+    d.wait_for("idle again", || idle(&d, block) && states(&f).contains(&(6, "read".into())));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(posts().is_empty(), "it posts nothing: {:?}", posts());
+
+    // It leads the room again: now it's given the recipe, and says so.
+    lead(&f, &machine(&d), "dust", session);
+    f.outbox.lock().unwrap().push(staff_post_to("p3", 7, "back?", "Chief of staff", session));
+    d.wait_for("a fourth turn", || turns(&d, block) == 4);
+    assert!(last_prompt(&d, block).starts_with("Arugula gives you its current chief of staff recipe"));
+    d.wait_for("the line in staff", || posts().len() == 1);
 
     drop(d);
     let _ = std::fs::remove_dir_all(&sessions);

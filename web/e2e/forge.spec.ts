@@ -115,6 +115,9 @@ test("a pull request opens from the menu; the review asked of you is approved th
   await expect(el.locator("[data-item-head] .item-title")).toHaveText("CI: delete the kept build once it passes 30 GB");
   await expect.poll(() => page.evaluate((b) => window.__arugula.client.title(b), block)).toMatch(/^#84 CI: delete the kept build/);
   await expect(el.locator("[data-item-pill]")).toHaveText("Open");
+  // Arugula #1789: a PR asking your review opens on its Files; its checks are a tab away.
+  await expect(el.locator("[data-item-panel]")).toHaveAttribute("data-item-panel", "files");
+  await el.locator('[data-item-tab="checks"]').click();
   await expect(el.locator("[data-check]")).toHaveCount(2);
   // What waits on you is the one strip, and it's on the rail too.
   await expect(el.locator('[data-item-next="warn"]')).toContainText("Your review is asked for");

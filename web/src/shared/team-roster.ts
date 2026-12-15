@@ -200,5 +200,7 @@ export async function makeInvite(o: {
 /** How long a link has left, roughly. */
 export function expiresIn(at: number): string {
   const min = Math.max(1, Math.round((at - Date.now()) / 60_000));
-  return min < 90 ? `expires in ${min} min` : `expires in ${Math.round(min / 60)} h`;
+  if (min < 90) return `expires in ${min} min`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `expires in ${h} h` : `expires in ${Math.round(h / 24)} days`;
 }

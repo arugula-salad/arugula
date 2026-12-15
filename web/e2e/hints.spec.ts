@@ -247,8 +247,12 @@ test("the bell on a device that could be notified: Notify this device turns it o
   try {
     await push.stub(page, "laptop");
     await context.grantPermissions(["notifications"]);
-    // A joined machine's: with no account, the phone offer is said instead
-    // (hints-phone.spec.ts).
+    // A joined machine's: with no account, the phone offer is said instead,
+    // and joined, the phone's own goes first (hints-phone.spec.ts).
+    await page.addInitScript(() => {
+      const seen = JSON.parse(localStorage.getItem("arugula.seen") ?? "{}");
+      localStorage.setItem("arugula.seen", JSON.stringify({ ...seen, "seen:phone-joined": 1 }));
+    });
     await page.route(/\/api\/host$/, async (r) => {
       const real = (await (await r.fetch()).json()) as Record<string, unknown>;
       return r.fulfill({ json: { ...real, control_state: { state: "joined", url: "https://control.arugula.io", kind: "account", connected: true } } });

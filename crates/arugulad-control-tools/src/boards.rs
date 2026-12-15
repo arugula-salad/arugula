@@ -71,13 +71,14 @@ use crate::mcp::{
     tools::{Call, Kind, Out, done, parse},
 };
 use crate::{control::CloudRefused, mux::Api};
+use arugulad_base::characters;
 
 pub(crate) const READ_TOOL: &str = "board_read";
 pub(crate) const WRITE_TOOL: &str = "board_write";
 
 pub(crate) const READ_DESCRIPTION: &str = "Read a project's board in Arugula cloud (an epic when it has a goal; with this machine's boards.read grant over its project). One row is one piece of work: an issue (or a PR with no issue), or a note, with a one-line note and what is attached to it (work: PRs, agent blocks, runs; proof: runs, links). The lanes follow the work and nobody sets them. Lane by the row's primary item: Next (Plane triage, backlog or unstarted; a note), Doing (a Plane started state; or an agent block that isn't closed, or a run running), Review (a PR is open; or a Plane started state with 'review' in its name), Done (the issue is completed or canceled, or the PR merged or closed). A canceled item (a Plane project's cancelled state, or a native issue closed as not planned or a duplicate) is Done, marked cancelled and never proven; any other Done row is proven by CI or by evidence, or not proven yet. Groups are the plan's phases or waves. Returns the board as 72-column text, each row by its item (#N, IDENT-N), its Docs (the research and prototypes linked to it, with the ids unlink_doc takes), and its progress; a Steps block after the lanes puts open rows in order by what they wait on (blocks edges, stacked PRs; Doing and Review rows are step 1), with the longest open chain; with verbose: true, also the JSON with ids, revs and each row's step. With board (brd_…): that board, or only its matching rows with q (an item's number #541, a Plane key ARUGU-12, or words in the title or note), lane (next, doing, review or done) and group (its title or zon_…), under a line that says how many of the rows are shown. Without: the project's boards (the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project), to pick one from. With live: true, what runs in each of the project's environments (commit, release, open pin, when observed; else unknown, never \"not live\"), and the board's rows each runs.";
 
-pub(crate) const WRITE_DESCRIPTION: &str = "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue by Closes Arugula #N, or (#N) in its title; other mentions only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). link_doc puts a Doc on a board, or on one row as its spike or research; unlink_doc takes it off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item of a batch doesn't stop the rest.";
+pub(crate) const WRITE_DESCRIPTION: &str = "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue by Closes Arugula #N, or (#N) in its title; other mentions only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). link_doc puts a Doc on a board, or on one row as its spike or research; unlink_doc takes it off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item doesn't stop the rest.";
 
 /// The most a batch takes.
 const BATCH_MAX: usize = wire::RESOLVE_MAX;
@@ -229,6 +230,9 @@ pub struct CloseBoardArgs {
     pub board: String,
     /// What a person can now do, not empty.
     pub done_note: String,
+    /// For its open asks: the option you went with, or your own words.
+    #[serde(default)]
+    pub picked: Option<String>,
     #[serde(default)]
     pub verbose: bool,
 }
@@ -363,13 +367,18 @@ pub struct AskArgs {
     /// Why you ask, at most 2000 characters. Folded on the card.
     #[serde(default)]
     pub why: Option<String>,
-    /// Up to four answers, each at most 80 characters, as buttons. None: they
-    /// type an answer.
+    /// Up to four answers, each at most 80 characters, as buttons; they may
+    /// still answer in their own words instead. None: they type an answer.
     #[serde(default)]
     pub options: Vec<String>,
     /// One of the options, marked as what you would pick.
     #[serde(default)]
     pub recommend: Option<String>,
+    /// true when it asks for an approval only the person may give, such as
+    /// a prod write, a deploy or spending: if its issue closes unanswered,
+    /// nothing is approved and no pick is kept for it.
+    #[serde(default)]
+    pub approval: bool,
     #[serde(default)]
     pub verbose: bool,
 }
@@ -646,7 +655,7 @@ pub(crate) const WRITE: &[Kind] = &[
     },
     Kind {
         name: "close_board",
-        description: "Close a board with a note saying what a person can now do.",
+        description: "Close a board with a note on what a person can now do.",
         schema: schema_for_type::<CloseBoardArgs>,
         flag: None,
     },
@@ -720,6 +729,12 @@ fn given(v: impl serde::Serialize) -> Result<Value, String> {
     Ok(body)
 }
 
+/// close_board's body: `picked` only when given, so an older control never sees it.
+fn close_body(a: &CloseBoardArgs) -> Result<Value, String> {
+    let picked = a.picked.clone().filter(|p| !p.trim().is_empty());
+    given(CloseBoard { done_note: a.done_note.clone(), picked })
+}
+
 /// They act as this machine's owner: only the owner's own agents may.
 async fn owners_boards(c: &Call<'_>, what: &str) -> Result<(), String> {
     if let Some(me) = c.me()
@@ -734,17 +749,19 @@ async fn boards_call(c: &Call<'_>, method: Method, path: &str, body: Option<Valu
     c.app().control.cloud(method, path, body.as_ref()).await.map_err(said)
 }
 
-/// Post `ask`. A control from before Arugula #1465 knows no
-/// `conversation` and refuses the body ([`unknown_field`]): it's asked
-/// again once without it, so the ask goes in and its answer wakes no one.
-async fn ask_call(c: &Call<'_>, path: &str, ask: NewAsk) -> Result<Value, String> {
-    let has = ask.conversation.is_some();
+/// Post `ask`, and whether it went in as an approval. A control from
+/// before Arugula #1465 knows no `conversation`, and one from before #2096
+/// no `approval`, and refuses the body ([`unknown_field`]): it's asked
+/// again once without them, so the ask goes in, its answer wakes no one and
+/// it is a plain ask.
+async fn ask_call(c: &Call<'_>, path: &str, ask: NewAsk) -> Result<(Value, bool), String> {
+    let has = ask.conversation.is_some() || ask.approval;
     match c.app().control.cloud(Method::POST, path, Some(&given(ask.clone())?)).await {
         Err(CloudRefused::Said { status, said: s, .. }) if has && unknown_field(status, &s) => {
-            let bare = NewAsk { conversation: None, ..ask };
-            boards_call(c, Method::POST, path, Some(given(bare)?)).await
+            let bare = NewAsk { conversation: None, approval: false, ..ask };
+            Ok((boards_call(c, Method::POST, path, Some(given(bare)?)).await?, false))
         }
-        r => r.map_err(said),
+        r => r.map(|v| (v, ask.approval)).map_err(said),
     }
 }
 
@@ -958,7 +975,7 @@ where
 /// A board as given: its `brd_…` id as it is, else its title, matched among
 /// the open boards of the project the call means (`project`, by the issues'
 /// rule), then of the others this machine reaches.
-async fn board_named(c: &Call<'_>, board: &str, project: Option<&str>) -> Result<String, String> {
+pub(crate) async fn board_named(c: &Call<'_>, board: &str, project: Option<&str>) -> Result<String, String> {
     let board = board.trim();
     if board.is_empty() || board.starts_with("brd_") {
         return Ok(board.to_owned());
@@ -1784,17 +1801,32 @@ async fn own_conversation(c: &Call<'_>) -> Option<String> {
     arugulad_base::agent_mentions::conversation(c.app(), c.own_pane()?).await
 }
 
+/// Whether the calling session runs in an agent block (Arugula #2139): its
+/// lead is then a room of its owner's `lead` character. A terminal isn't.
+async fn own_block(c: &Call<'_>) -> bool {
+    let Some(me) = c.own_pane() else { return false };
+    c.app().mux.api(|r| Api::Block(me, r)).await.flatten().is_some_and(|b| b.kind() == arugula_proto::BlockType::Agent)
+}
+
 /// What `lead_board` sends: the session's name, the pane it leads from, so
-/// the page finds that pane without guessing from the name, and its
-/// conversation, which its board's posts are told by (Arugula #1563). A
-/// release names none of them, and a pane with no name sends neither.
-fn lead_request(session: Option<String>, pane: Option<u32>, conversation: Option<String>, release: bool) -> LeadBoard {
+/// the page finds that pane without guessing from the name, its
+/// conversation, which its board's posts are told by (Arugula #1563), and
+/// whether it's an agent block's (Arugula #2139). A release names none of
+/// them, and a pane with no name sends neither.
+fn lead_request(
+    session: Option<String>,
+    pane: Option<u32>,
+    conversation: Option<String>,
+    block: bool,
+    release: bool,
+) -> LeadBoard {
     if release {
-        return LeadBoard { session, pane: None, conversation: None, release };
+        return LeadBoard { session, pane: None, conversation: None, release, block: false };
     }
     let pane = session.as_ref().and(pane);
     let conversation = session.as_ref().and(conversation);
-    LeadBoard { session, pane, conversation, release }
+    let block = session.is_some() && block;
+    LeadBoard { session, pane, conversation, release, block }
 }
 
 /// `board_write`.
@@ -1828,9 +1860,13 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                     Some(_) => own_conversation(c).await,
                     None => None,
                 },
+                lead_block: session.is_some() && own_block(c).await,
             };
             let v = boards_call(c, Method::POST, &agent_project_boards(&chosen.id), Some(given(new)?)).await?;
             let mut view = view_of(v)?;
+            if let Some(pane) = c.own_pane().filter(|_| session.is_some()) {
+                characters::keep_lead(c.app(), pane, &view.board, view.lead_character.as_ref()).await;
+            }
             let planned = plan(c, &mut view, a.groups).await;
             let said = view.said.as_deref().map(|s| format!(" Note: {s}.")).unwrap_or_default();
             let mut lines =
@@ -1855,8 +1891,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
         }
         "close_board" => {
             let a: CloseBoardArgs = args(a)?;
-            let body = given(CloseBoard { done_note: a.done_note })?;
-            let v = boards_call(c, Method::POST, &agent_board_close(&a.board), Some(body)).await?;
+            let v = boards_call(c, Method::POST, &agent_board_close(&a.board), Some(close_body(&a)?)).await?;
             board_done("Closed a board", v, a.verbose)
         }
         "reopen_board" => {
@@ -1871,9 +1906,19 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 return Err(format!("{NO_SESSION_NAME} The board stays as it was."));
             }
             let conversation = if a.release { None } else { own_conversation(c).await };
-            let body = given(lead_request(session, c.own_pane(), conversation, a.release))?;
+            let block = !a.release && own_block(c).await;
+            let body = given(lead_request(session, c.own_pane(), conversation, block, a.release))?;
             let v = boards_call(c, Method::POST, &agent_board_lead(&a.board), Some(body)).await?;
             let view = view_of(v)?;
+            // Its block is its `lead` character on calls, or no longer
+            // (Arugula #2140).
+            match (c.own_pane(), a.release) {
+                (Some(pane), false) => {
+                    characters::keep_lead(c.app(), pane, &view.board, view.lead_character.as_ref()).await
+                }
+                (Some(pane), true) => characters::let_go_lead(c.app(), pane, &view.board.id).await,
+                (None, _) => {}
+            }
             let said = view.said.as_deref().map(|s| format!(" Note: {s}.")).unwrap_or_default();
             let what = if a.release { "Let go of a board's lead" } else { "Took the lead of a board" };
             let watch = super::watches::lead_watch(c, &view.board.id, a.release).await;
@@ -1916,11 +1961,17 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 why: a.why,
                 options: a.options,
                 recommend: a.recommend,
+                approval: a.approval,
                 conversation,
             };
-            let v = ask_call(c, &agent_board_row_ask(&a.board, &row.id), ask).await?;
+            let wanted = ask.approval;
+            let (v, approval) = ask_call(c, &agent_board_row_ask(&a.board, &row.id), ask).await?;
             let view = view_of(v)?;
-            one_row(&view, &asked_line(&view, &row.id, &row.item_label()), &row.id, a.verbose)
+            let mut line = asked_line(&view, &row.id, &row.item_label());
+            if wanted && !approval {
+                line += " Arugula cloud doesn't take approval asks yet, so it went in as a plain ask: don't close its issue before they answer.";
+            }
+            one_row(&view, &line, &row.id, a.verbose)
         }
         "withdraw_ask" => {
             let a: WithdrawAskArgs = args(a)?;
@@ -2420,7 +2471,8 @@ mod tests {
                 goal: a.goal,
                 lead_session: None,
                 lead_pane: None,
-                lead_conversation: None
+                lead_conversation: None,
+                lead_block: false,
             })
             .unwrap(),
             json!({ "title": "Epic" })
@@ -2429,19 +2481,22 @@ mod tests {
 
     /// Taking the lead sends the caller's pane with its name (#1368), so the
     /// page finds the pane by it, and its conversation (Arugula #1563), which
-    /// its board's posts are told by; a release sends neither, and a pane
-    /// with no name none.
+    /// its board's posts are told by, and whether it's an agent block's
+    /// (Arugula #2139); a release sends none of them, and a pane with no
+    /// name none.
     #[test]
     fn taking_the_lead_sends_the_callers_pane_and_conversation() {
         let (name, convo) = (|| Some("Product Improvements".to_owned()), || Some("c-1".to_owned()));
-        let took = given(lead_request(name(), Some(1177), convo(), false)).unwrap();
+        let took = given(lead_request(name(), Some(1177), convo(), false, false)).unwrap();
         assert_eq!(
             took,
             json!({ "session": "Product Improvements", "pane": 1177, "conversation": "c-1", "release": false })
         );
-        let nameless = given(lead_request(None, Some(1177), convo(), false)).unwrap();
+        let block = given(lead_request(name(), Some(1177), convo(), true, false)).unwrap();
+        assert_eq!(block["block"], json!(true));
+        let nameless = given(lead_request(None, Some(1177), convo(), true, false)).unwrap();
         assert_eq!(nameless, json!({ "release": false }));
-        let released = given(lead_request(name(), Some(1177), convo(), true)).unwrap();
+        let released = given(lead_request(name(), Some(1177), convo(), true, true)).unwrap();
         assert_eq!(released, json!({ "session": "Product Improvements", "release": true }));
     }
 
@@ -2501,6 +2556,22 @@ mod tests {
         );
     }
 
+    /// close_board passes on what its closer picked, for its asks' line.
+    #[test]
+    fn close_board_says_what_it_picked_only_when_given() {
+        let close = |a: Value| close_body(&serde_json::from_value(a).unwrap()).unwrap();
+        assert_eq!(
+            close(json!({ "board": "b", "done_note": "Log in.", "picked": "Keep both" })),
+            json!({ "done_note": "Log in.", "picked": "Keep both" })
+        );
+        for a in [
+            json!({ "board": "b", "done_note": "Log in." }),
+            json!({ "board": "b", "done_note": "Log in.", "picked": "" }),
+        ] {
+            assert_eq!(close(a), json!({ "done_note": "Log in." }));
+        }
+    }
+
     /// hold takes what is left, and release only the row (#841).
     #[test]
     fn hold_takes_a_reason_and_release_takes_none() {
@@ -2538,10 +2609,27 @@ mod tests {
             why: a.why,
             options: a.options,
             recommend: a.recommend,
+            approval: a.approval,
             conversation: None,
         })
         .unwrap();
         assert_eq!(body, json!({ "who": "acc", "question": "Ship?", "options": ["Yes", "No"] }));
+        // An approval says so (Arugula #2096); a plain ask never sends it.
+        let a: AskArgs = serde_json::from_value(
+            json!({ "board": "b", "item": "#7", "who": "acc", "question": "Load prod?", "approval": true }),
+        )
+        .unwrap();
+        let body = given(NewAsk {
+            who: a.who,
+            question: a.question,
+            why: a.why,
+            options: a.options,
+            recommend: a.recommend,
+            approval: a.approval,
+            conversation: None,
+        })
+        .unwrap();
+        assert_eq!(body, json!({ "who": "acc", "question": "Load prod?", "options": [], "approval": true }));
         assert!(serde_json::from_value::<AskArgs>(json!({ "board": "b", "item": "#7", "question": "Ship?" })).is_err());
     }
 

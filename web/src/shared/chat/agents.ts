@@ -13,6 +13,46 @@ export function isSystemLine(m: ChatMessage): boolean {
   return m.via === "system" && !m.author;
 }
 
+/** An agent's log line (Arugula #2091: the chief of staff's "Done alone"):
+ * `via` `system` under its author and agent. Drawn as a system line, under
+ * the agent's name, and never unread. */
+export function isLogLine(m: ChatMessage): boolean {
+  return m.via === "system" && !!m.author && !!m.agent;
+}
+
+/** Whether `m` is drawn apart from the messages around it, as a line:
+ * what happened (#119), the platform's (#122) or an agent's log line, or
+ * a call's item (Arugula #2219). A message after one starts its own run. */
+export function lineApart(m: ChatMessage): boolean {
+  return !!m.system || m.via === "system" || !!m.call;
+}
+
+/** A system line's text, its Markdown links (`→ [#108](/issues/iss_…)`)
+ * apart (Arugula #2091): a link only to a page of ours (`/…`) or to
+ * `http(s)`; any other stays as written. */
+export function lineParts(text: string): ({ text: string } | { link: string; href: string })[] {
+  const out: ({ text: string } | { link: string; href: string })[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/\[([^\]\n]+)\]\(([^)\s]+)\)/g)) {
+    const href = m[2];
+    if (!/^(\/(?!\/)|https?:\/\/[^\s/])/i.test(href)) continue;
+    if (m.index > at) out.push({ text: text.slice(at, m.index) });
+    out.push({ link: m[1], href });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push({ text: text.slice(at) });
+  return out;
+}
+
+/** A message Arugula itself wrote (control's `via` `arugula`, no author: a
+ * taken row #765, a closed session #1691, a cleared ask #1870, shared
+ * characters #1931; or `guided`: a guided session's summary #2243 and its
+ * recording's clips #2244): drawn as a message, Arugula's, with its mark,
+ * never as a deleted account's (Arugula #2049). */
+export function isArugulaLine(m: ChatMessage): boolean {
+  return (m.via === "arugula" || m.via === "guided") && !m.author;
+}
+
 /** The GitHub login of a comment brought in from GitHub (M205: an issue
  * opened there, whose comments cross): no author, `via` `github:<login>`.
  * Null for any other message. */
@@ -36,7 +76,7 @@ export function webhookName(m: ChatMessage): string | null {
 /** Who wrote a message, as it's shown: its author's name, or "<owner>'s
  * agent on <machine>" for one an agent wrote (M197), everywhere it shows. */
 export function authorLabel(m: ChatMessage): string {
-  if (isSystemLine(m)) return "Arugula";
+  if (isSystemLine(m) || isArugulaLine(m)) return "Arugula";
   const gh = githubLogin(m);
   if (gh) return gh;
   const ci = ciName(m);

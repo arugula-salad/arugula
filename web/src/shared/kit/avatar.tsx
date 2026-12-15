@@ -16,11 +16,14 @@ export const initials = (name: string) =>
     .join("");
 
 /** `id`: whose color (an account, an agent's name, a lead's board): the name
- * unless given. `mark`: an agent's other than ✻ (the chief of staff's ✦). */
+ * unless given. `mark`: an agent's other than ✻ (the chief of staff's ✦,
+ * which wears Joy on a well of its own rather than an identity tint,
+ * Arugula #1880). */
 export function Avatar({ name, agent, id, mark }: { name: string; agent?: boolean; id?: string; mark?: string }) {
+  const chief = mark === "✦";
   return (
-    <span class={agent ? "k-avatar is-agent" : "k-avatar"} style={idStyle(id ?? name)} role="img" aria-label={name} title={name} data-kit="avatar">
-      {agent ? (mark ?? "✻") : initials(name)}
+    <span class={agent ? (chief ? "k-avatar is-agent is-chief" : "k-avatar is-agent") : "k-avatar"} style={idStyle(id ?? name)} role="img" aria-label={name} title={name} data-kit="avatar">
+      {agent ? chief ? <span class="k-chief">✦</span> : (mark ?? "✻") : initials(name)}
     </span>
   );
 }

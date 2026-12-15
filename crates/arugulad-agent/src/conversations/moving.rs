@@ -1,4 +1,4 @@
-//! Move here: a Claude Code conversation running in a terminal outside
+//! Move here: a Claude Code or Codex conversation running in a terminal outside
 //! Arugula, stopped there so Continue here can go on with it. Gently:
 //! SIGINT, then SIGTERM after a short wait, never SIGKILL; and only the
 //! owner's own process, on this machine. One that won't stop is left

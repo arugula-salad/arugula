@@ -6,7 +6,9 @@
 // phone. Once a day at most, and never on a joined machine, where
 // push-device's toast keeps quiet too. Time is the page's clock, moved on
 // (Playwright's `clock`): the pane's wait is the daemon's own. The cloud's
-// answers are stood in for, as welcome.spec.ts does.
+// answers are stood in for, as welcome.spec.ts does. Signed in, the first
+// wait says the phone's there instead (hints/phone-joined, Arugula #2165),
+// at once and only once.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -89,6 +91,7 @@ async function backAt(page: Page, at: number) {
 }
 
 const offer = (page: Page) => page.locator('.hint-toast[data-hint="phone-away"]');
+const joinedOffer = (page: Page) => page.locator('.hint-toast[data-hint="phone-joined"]');
 
 test("a pane waited while the page was idle: the offer on return wraps at 360px, and Sign in joins, then the phone's QR code", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 740 });
@@ -178,4 +181,39 @@ test("never on a joined machine", async ({ page }) => {
   await backAt(page, t + 7 * MIN);
   await page.waitForTimeout(1500);
   await expect(offer(page)).toHaveCount(0);
+});
+
+test("signed in, a prompt already waiting as the page opens gets the phone's QR code, not push's offer, once", async ({ page }) => {
+  // Waiting before the page is there: the daemon's word.
+  const all = (await (await fetch(`${base}/api/panes`)).json()) as { id: number }[];
+  expect(all.length).toBeGreaterThan(0);
+  const attention = (pane: number, state: string) =>
+    fetch(`${base}/api/panes/${pane}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }) });
+  for (const p of all) expect((await attention(p.id, "needs_input")).ok).toBe(true);
+  await openFresh(page, true);
+  const url = "https://control.arugula.io";
+  await page.route(/\/api\/setup(\?.*)?$/, (r) => r.fulfill({ json: { control: { url, joined: url } } }));
+  await expect(joinedOffer(page)).toContainText("Answer these from your phone too");
+  await expect(page.locator('[data-hint="push-device"]')).toHaveCount(0);
+
+  // Answered in the terminal before it's read: it stays.
+  for (const p of all) await attention(p.id, "idle");
+  await expect.poll(() => page.evaluate(() => window.__arugula.client.state!.panes.some((p) => p.attention === "needs_input"))).toBe(false);
+  await page.waitForTimeout(500);
+  await expect(joinedOffer(page)).toBeVisible();
+
+  await joinedOffer(page).locator("[data-hint-act]").click();
+  const qr = page.locator("[data-phone-qr]");
+  await expect(qr).toContainText("Open Arugula on your phone");
+  await expect(qr.getByRole("img", { name: "QR code for https://app.arugula.io" })).toBeVisible();
+  await expect(page.locator("[data-phone-signin]")).toHaveCount(0);
+  await qr.locator("[data-phone-done]").click();
+  await expect(qr).toHaveCount(0);
+
+  // Seen: the next page's wait says nothing of it.
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.__arugula?.client.connected)).toBe(true);
+  await waits(page);
+  await page.waitForTimeout(1000);
+  await expect(joinedOffer(page)).toHaveCount(0);
 });

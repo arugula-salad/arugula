@@ -99,14 +99,9 @@ pub struct SessionStartArgs {
 
 /// The recipes `session_start` starts a hosted session as: its name, and
 /// its standing instructions (Arugula #1276). They name a hosted session's
-/// tools; a chief of staff on a machine runs [`CHIEF_OF_STAFF_ON_A_MACHINE`]
-/// (Arugula #1337).
+/// tools; a chief of staff on a machine runs its character template's
+/// recipe, `characters/cos.md` (Arugula #1337, #1902).
 pub(crate) const RECIPES: &[(&str, &str)] = &[(CHIEF_OF_STAFF, include_str!("recipes/chief-of-staff-hosted.md"))];
-
-/// The chief of staff's standing instructions as an agent block on one of
-/// the person's machines, a Cloud workspace included (Arugula #1337): the
-/// tools an agent block has, where [`RECIPES`]' names a hosted session's.
-pub(crate) const CHIEF_OF_STAFF_ON_A_MACHINE: &str = include_str!("recipes/chief-of-staff.md");
 
 /// A board lead's standing instructions as an agent block (Arugula #1440):
 /// it starts an issue agent per ready row, talks to them in their issues'

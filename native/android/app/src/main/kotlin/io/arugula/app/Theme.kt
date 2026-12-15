@@ -240,7 +240,10 @@ fun Avatar(name: String, size: Int = 36, agent: Boolean = false, picture: androi
     for (c in name) hash = hash * 33u + c.code.toUInt()
     Box(Modifier.size(size.dp)) {
         Box(Modifier.size(size.dp).clip(RoundedCornerShape((size * 0.22).dp)).background(tones[(hash % tones.size.toUInt()).toInt()]), contentAlignment = Alignment.Center) {
-            if (picture != null) {
+            // An agent is the agent mark, never its person's initials or picture (Arugula #2019).
+            if (agent) {
+                Text("✻", style = Face.display((size * 0.55).sp, FontWeight.Black), color = Palette.void)
+            } else if (picture != null) {
                 androidx.compose.foundation.Image(picture, null, Modifier.size(size.dp), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             } else {
                 Text(initials.ifEmpty { "?" }, style = Face.display((size * 0.5).sp, FontWeight.Black), color = Palette.void)

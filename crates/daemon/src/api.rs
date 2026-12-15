@@ -18,12 +18,13 @@ use arugula_proto::{
         RunRequest, RunResponse, SecretFinding, SendRequest, WaitRequest, WaitResult,
     },
     op::ops::{
-        AcpAgentAdd, AcpAgentRemove, AcpAgentsList, AdapterInstall, AdaptersList, AgentsGet, AgentsRefresh, ClosePane,
-        FeedbackSend, FlagSet, FlagsList, ListPanes, MachineReset, MachinesList, NotifyGet, NotifySet, PaneAsk,
-        PaneAskWithdraw, PaneAttention, PaneDetection, PaneDiffOf, PaneDrivers, PaneFollowUp, PaneFollowUpAck,
-        PaneInbox, PaneKeys, PaneMentions, PaneMouse, PaneNvimOpen, PanePermit, PanePorts, PaneProcess, PanePrompt,
-        PaneSend, PaneWait, PushKeyGet, PushSubscribe, PushTest, RemoteSessionsList, RuleForget, RulesForgetAll,
-        RulesList, SharingGet, SharingSet, ShellEnvGet, ShellEnvRefresh, TelemetryGet, TelemetryNote, TelemetrySet,
+        AcpAgentAdd, AcpAgentRemove, AcpAgentsList, AdapterInstall, AdaptersList, AgentsGet, AgentsRefresh,
+        CallSummarise, ClaudeLoginCancel, ClaudeLoginFinish, ClaudeLoginStart, ClosePane, FeedbackSend, FlagSet,
+        FlagsList, ListPanes, MachineReset, MachinesList, NotifyGet, NotifySet, PaneAsk, PaneAskWithdraw,
+        PaneAttention, PaneDetection, PaneDiffOf, PaneDrivers, PaneFollowUp, PaneFollowUpAck, PaneInbox, PaneKeys,
+        PaneMentions, PaneMouse, PaneNvimOpen, PanePermit, PanePorts, PaneProcess, PanePrompt, PaneSend, PaneWait,
+        PushKeyGet, PushSubscribe, PushTest, RemoteSessionsList, RuleForget, RulesForgetAll, RulesList, SharingGet,
+        SharingSet, ShellEnvGet, ShellEnvRefresh, TelemetryGet, TelemetryNote, TelemetrySet,
     },
 };
 use axum::{
@@ -99,6 +100,7 @@ pub fn routes() -> Router<Arc<App>> {
         .op::<TelemetrySet>()
         .op::<TelemetryNote>()
         .op::<FeedbackSend>()
+        .op::<CallSummarise>()
         .op::<SharingGet>()
         .op::<SharingSet>()
         .op::<RemoteSessionsList>()
@@ -111,6 +113,10 @@ pub fn routes() -> Router<Arc<App>> {
         .op::<AcpAgentsList>()
         .op::<AcpAgentAdd>()
         .op::<AcpAgentRemove>()
+        // Sign in with Claude on a hosted box (Arugula #2203).
+        .op::<ClaudeLoginStart>()
+        .op::<ClaudeLoginFinish>()
+        .op::<ClaudeLoginCancel>()
         .route("/api/blocks", post(open_block))
         .route("/api/blocks/{id}", get(describe))
         .route("/api/blocks/{id}/call/{method}", post(call))
@@ -966,11 +972,7 @@ async fn call(
         let gate = method == "approve" && ["key", "member"].iter().any(|k| args.get(*k).is_some());
         let answering = !gate && matches!(method.as_str(), "answer" | "decline" | "terminal" | "approve" | "deny");
         if !(answering && app.mux.api(|r| Api::Holds(id, r)).await.unwrap_or(false)) {
-            let out = block_call(&app, id, &b, &method, args, by).await;
-            if !called.listed {
-                crate::block_calls::unlisted(kind, &method, caller, &out);
-            }
-            return out.map(Json).map_err(bad);
+            return block_call(&app, id, &b, &method, args, by).await.map(Json).map_err(bad);
         }
         return answer_terminal(&app, id, &method, args, by).await.map(answered);
     }

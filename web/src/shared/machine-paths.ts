@@ -16,14 +16,16 @@ export type MachineAt =
    * (#1032). Without either, the Machines page (Arugula #1346): every
    * machine's sessions in the project; `show`, scrolled to a machine (its
    * id, or a name where it has none) and `session`, to that session's card
-   * (Arugula #1349); `add`, with Add a machine open (Lift 7); `running`,
+   * (Arugula #1349); `add`, with Add a machine open (Lift 7), and `cloud`
+   * with it on "In the cloud" (Arugula #2200); `running`,
    * with the Running drawer open (the Runs list's old address lands there,
    * Lift 6a). An old `?agents` (Agents only, gone in Lift 6a) is Machines. */
-  | { at: "machines"; pane?: number; name?: string; layer?: string; pop?: true; show?: string; session?: number; add?: true; running?: true }
+  | { at: "machines"; pane?: number; name?: string; layer?: string; pop?: true; show?: string; session?: number; add?: true; cloud?: true; running?: true }
   /** A machine's page, with a pane to show: shared from (`share`), a person
    * to follow there (`follow`), alone in its window (`pop`); or with
-   * Start an agent open (`agent`). */
-  | { at: "machine"; machine: string; pane?: number; share?: true; follow?: string; pop?: true; agent?: true }
+   * Start an agent open (`agent`), or a cloud workspace's Sign in with
+   * Claude (`signin`, Arugula #2203). */
+  | { at: "machine"; machine: string; pane?: number; share?: true; follow?: string; pop?: true; agent?: true; signin?: true }
   /** Every pane on every machine (decision 3: under Machines), at a pane's
    * card (`focus`) or on one board's agents. */
   | { at: "swarm"; focus?: { machine?: string; pane: number }; board?: string }
@@ -66,6 +68,7 @@ export function parseMachines(rest: string[], q: URLSearchParams, hash = ""): Ma
       ...(show && NAME.test(show) ? { show } : {}),
       ...(session !== undefined ? { session } : {}),
       ...(pane === undefined && !name && q.has("add") ? { add: true } : {}),
+      ...(pane === undefined && !name && q.has("add") && q.has("cloud") ? { cloud: true } : {}),
       ...(pane === undefined && !name && q.has("running") ? { running: true } : {}),
     };
   }
@@ -92,6 +95,7 @@ export function parseMachines(rest: string[], q: URLSearchParams, hash = ""): Ma
     ...(follow ? { follow } : {}),
     ...(q.has("pop") ? { pop: true } : {}),
     ...(q.has("agent") ? { agent: true } : {}),
+    ...(q.has("signin") ? { signin: true } : {}),
   };
 }
 
@@ -120,11 +124,11 @@ export function machinesPath(m: MachineAt, slug?: string | null): string {
   // Flags as bare words, as the shell's fragments have them.
   const flags =
     m.at === "machine"
-      ? (["share", "pop", "agent"] as const).filter((k) => m[k])
+      ? (["share", "pop", "agent", "signin"] as const).filter((k) => m[k])
       : m.at === "machines" && m.pop
         ? ["pop"]
         : m.at === "machines"
-          ? (["add", "running"] as const).filter((k) => m[k])
+          ? (["add", "cloud", "running"] as const).filter((k) => m[k] && (k !== "cloud" || m.add))
           : [];
   const qs = [q.toString(), ...flags].filter(Boolean).join("&");
   const layer = m.at === "machines" && m.layer ? `#${m.layer}` : "";
@@ -143,7 +147,7 @@ export function controlHash(m: MachineAt): string {
   if (m.at === "machines") return m.layer ?? (m.pane !== undefined ? `${m.pop ? "pop" : "pane"}=${m.pane}` : m.show && /^[0-9a-f]{6,64}$/.test(m.show) ? `machine=${m.show}` : "");
   if (m.pop && m.pane !== undefined) return `pop=${m.machine}.${m.pane}`;
   if (m.pane !== undefined) return `pane=${m.machine}.${m.pane}${m.share ? "&share" : ""}${m.follow ? `&follow=${encodeURIComponent(m.follow)}` : ""}`;
-  return `machine=${m.machine}${m.agent ? "&agent" : ""}`;
+  return `machine=${m.machine}${m.agent ? "&agent" : ""}${m.signin ? "&signin" : ""}`;
 }
 
 /** The address that opens `pane` alone in a window of its own (#497),
@@ -178,8 +182,8 @@ export function fromControl(hash: string, search = ""): string | null {
     }
     return machinesPath({ at: "machine", machine: m[1], pane, ...(m[3] ? { share: true } : {}), ...(follow ? { follow } : {}) });
   }
-  m = /^#machine=([0-9a-f]{6,64})(&agent)?$/.exec(hash);
-  if (m) return machinesPath({ at: "machine", machine: m[1], ...(m[2] ? { agent: true } : {}) });
+  m = /^#machine=([0-9a-f]{6,64})(&agent)?(&signin)?$/.exec(hash);
+  if (m) return machinesPath({ at: "machine", machine: m[1], ...(m[2] ? { agent: true } : {}), ...(m[3] ? { signin: true } : {}) });
   m = /^#swarm(?:=(?:board:(brd_[\w-]+)|(?:([0-9a-f]+)\.)?(\d+)))?$/.exec(hash);
   if (m) return machinesPath({ at: "swarm", ...(m[1] ? { board: m[1] } : {}), ...(m[3] ? { focus: { ...(m[2] ? { machine: m[2] } : {}), pane: Number(m[3]) } } : {}) });
   m = /^#pop=(?:([0-9a-f]+)\.)?(\d+)$/.exec(hash);

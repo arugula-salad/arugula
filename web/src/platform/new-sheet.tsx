@@ -5,18 +5,24 @@
 // you say is filed as an "Idea: …" issue, with what its agent is asked to
 // do, and Arugula cloud's agent takes it; its thread opens, where the
 // agent asks a question or two and posts the Doc it writes. Where cloud
-// can't take it, the thread says why. The kit's Sheet: Back closes it.
+// can't take it (its thread says why), the sheet asks "Run it on one of
+// your machines?" (Arugula #1818, iPhone's `onMachine`): picked, it starts
+// a Claude Code agent block there on the idea's issue, whose thread is the
+// conversation, and that thread opens. A page that doesn't reach machines
+// opens the thread as before. The kit's Sheet: Back closes it.
 
 import { useEffect, useState } from "preact/hooks";
-import type { ProjectBoard } from "../shared/proto";
+import type { NativeIssue, ProjectBoard } from "../shared/proto";
 import { boards } from "../shared/boards/store";
+import { chat } from "../shared/chat-store";
 import { openOnChannel } from "../shared/boards/phone-channel";
 import { issues } from "../shared/issues/store";
 import { Button } from "../shared/kit/button";
 import { TextField } from "../shared/kit/field";
 import { Row } from "../shared/kit/row";
 import { Sheet } from "../shared/kit/sheet";
-import { usePlatformApi } from "../shared/platform-api";
+import { usePlatformApi, type MachinePanes, type PlatformApi } from "../shared/platform-api";
+import { useSubscribe } from "../shared/ui/hooks";
 import { names, roomPath } from "./links";
 import { go, pathOf } from "./router";
 import { session } from "./session";
@@ -41,6 +47,11 @@ export function NewSheet({ project, close }: { project: string; close: () => voi
   const [words, setWords] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The idea's issue, when cloud didn't take it: it runs on a machine instead.
+  const [unhosted, setUnhosted] = useState<NativeIssue | null>(null);
+  // Why the machine picked didn't start it.
+  const [failed, setFailed] = useState<string | null>(null);
+  const mp = api.machinePanes;
   useEffect(() => {
     if (step !== "board" || list) return;
     boards.list(project).then(
@@ -62,12 +73,44 @@ export function NewSheet({ project, close }: { project: string; close: () => voi
     try {
       const me = session.me?.name || session.me?.login || "the person";
       const made = await issues.create(project, { title: ideaTitle(text), body: `${ideaInstructions(me)}\n\n---\n\n${text}`, labels: [], assignees: [] });
-      const a = await issues.agent(made.id);
+      let a;
+      try {
+        a = await issues.agent(made.id);
+      } catch (e) {
+        if (!mp?.newAgent) throw e;
+        setProblem((e as Error).message);
+        setUnhosted(made);
+        setBusy(false);
+        return;
+      }
+      if (!a.session && mp?.newAgent) {
+        // The thread says why (no box, no repo): try a machine.
+        setUnhosted(made);
+        setBusy(false);
+        return;
+      }
       close();
       api.toast(a.session ? `Started: ${made.title}` : `Filed ${made.title}; its thread says why no agent took it`);
       go(roomPath(a.room, undefined, a.seq));
     } catch (e) {
       setProblem((e as Error).message);
+      setBusy(false);
+    }
+  };
+  /** The idea as an agent block on machine `m`, working on its issue; its conversation is the issue's thread. */
+  const onMachine = async (issue: NativeIssue, m: MachinePanes) => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
+    try {
+      const prompt = `${issue.body}\n\nThis is Arugula issue #${issue.number} (${issue.id}) in project ${project}. Talk with them in its thread (post_thread with room ${issue.id}, and read_thread there for their answers). You're an agent block on ${m.name}, so the Doc is the arugula \`doc\` tool's: kind \`new\`, then \`fill\`.`;
+      await mp!.newAgent!(m.machine, { prompt, title: issue.title, work: { issue: `#${issue.number}`, project } });
+      const room = await chat.openObject(issue.id);
+      close();
+      api.toast(`Started on ${m.name}: ${issue.title}`);
+      go(roomPath(room.id));
+    } catch (e) {
+      setFailed((e as Error).message);
       setBusy(false);
     }
   };
@@ -91,7 +134,18 @@ export function NewSheet({ project, close }: { project: string; close: () => voi
           ) : (
             list.map((b) => <Row key={b.id} title={b.title} meta={[b.lead ? `led by ${b.lead.session}` : "no lead"]} onClick={() => tell(b)} data-new-tell={b.id} />)
           ))}
-        {step === "idea" && (
+        {step === "idea" && unhosted && (
+          <>
+            <p class="m-meta">{`Arugula cloud can't run it for you${problem ? `: ${problem}` : ""}. Run it on one of your machines?`}</p>
+            <Machines machines={mp!} issue={unhosted} pick={(m) => void onMachine(unhosted, m)} />
+            {failed && (
+              <p class="m-meta" role="alert">
+                {failed}
+              </p>
+            )}
+          </>
+        )}
+        {step === "idea" && !unhosted && (
           <>
             <TextField label="Your idea" lines={4} placeholder="Say it however it comes out…" value={words} onInput={setWords} autoFocus data-new-idea-words="" />
             {problem && <p class="m-meta" role="alert">{problem}</p>}
@@ -103,4 +157,17 @@ export function NewSheet({ project, close }: { project: string; close: () => voi
       </div>
     </Sheet>
   );
+}
+
+/** Your online machines to run an idea on, as they come and go; or that none is. */
+function Machines({ machines, issue, pick }: { machines: NonNullable<PlatformApi["machinePanes"]>; issue: NativeIssue; pick: (m: MachinePanes) => void }) {
+  useSubscribe(machines.watch);
+  const online = machines.list();
+  if (online.length === 0)
+    return (
+      <p class="m-meta" data-new-idea-none="">
+        No machine is online
+      </p>
+    );
+  return <>{online.map((m) => <Row key={m.machine} title={m.name} meta={["Agent block", `#${issue.number}`]} onClick={() => pick(m)} data-new-idea-on={m.machine} />)}</>;
 }

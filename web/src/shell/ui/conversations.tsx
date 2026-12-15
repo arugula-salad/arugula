@@ -6,9 +6,9 @@
 // Continue here, a terminal pane in its folder running the person's own
 // `claude --resume <id>` (or `codex resume <id>`), in a new tab named after
 // it (no adapter to install); Go to pane when it's open here already. One
-// that Claude Code runs in a terminal outside Arugula on this machine asks
+// that Claude Code or Codex runs in a terminal outside Arugula on this machine asks
 // first ("Running in iTerm. Move here?"): *Move here* stops it there
-// (SIGINT, then SIGTERM: the daemon's `move_here`, Arugula #1399) and
+// (SIGINT, then SIGTERM: the daemon's `move_here`, Arugula #1399, #2079) and
 // continues it here; if it won't stop, the row says to quit it there. If
 // its folder is gone, the row says so and offers to run it in home. `⋯` holds *Open as agent block* (stopped, its transcript
 // as it grows) and *Fork here*; a Codex one has neither.
@@ -23,7 +23,7 @@
 // each asked through the page's fleet, not control: none of them is "here",
 // so Continue here and Move here run on its machine and a pane they open
 // shows on its machine's page, as Open in Panes does. One open in a pane
-// already isn't listed: it's in Not on a card.
+// already is listed with Go to pane, which shows that pane there (#2078).
 //
 // With more than one host (#78), the dialog lists every host's, grouped by
 // host and then repo: each host is asked over the fleet's connection (M25)
@@ -31,12 +31,25 @@
 // asked, and one that doesn't answer in a few seconds says so. Opening one
 // of another host's opens it on that host and shows it there. The page is
 // this machine's.
+//
+// On the Overview a Cloud workspace of the reader's is one of their
+// machines (Arugula #2208). A paused one's conversations are on its disk,
+// so it isn't woken to be asked: it shows as a line with Wake it, and its
+// list once it's back.
+//
+// The owner can fold it to one line, "Conversations (N)", and hide a
+// folder from its `⋯` (Arugula #2135). Each machine keeps both for its
+// owner (`conversations.view`), so every browser, phone and app that reaches
+// it, the daemon's page and the Overview alike, shows it the same. A folder
+// is a path on its machine; "Hidden (N)" at the end of the machine's list
+// brings one back. The dialog never folds: it was opened to pick one.
 
 import { OPS, opPath } from "../ops";
+import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ApiResponse, Client } from "../client";
 import { directory } from "../hosts";
-import type { ContinueConversationRequest, ContinueConversationResponse, OpenConversationRequest, OpenConversationResponse, PaneId } from "../../shared/proto";
+import type { ContinueConversationRequest, ContinueConversationResponse, ConversationsView, ConversationsViewRequest, OpenConversationRequest, OpenConversationResponse, PaneId } from "../../shared/proto";
 import { getFleet } from "./hosts";
 import type { Fleet } from "../fleet";
 import { countView } from "../../shared/telemetry";
@@ -46,10 +59,11 @@ import { Modal } from "../../shared/ui/modal";
 import { PageHeader } from "../../shared/ui/page-header";
 import { EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { openMenu, type MenuItem } from "../../shared/ui/menu";
-import { CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
+import { ChevronIcon, CloseIcon, IconButton, MoreIcon } from "../../shared/ui/icons";
 import { useSubscribe } from "../../shared/ui/hooks";
-import { conversationContinued } from "./machine-telemetry";
 import { homeOf, tilde } from "./home-path";
+import { CloudAsleep, type Workspace } from "./cloud-asleep";
+import { shownProject } from "../project-view";
 
 export interface Conversation {
   id: string;
@@ -132,6 +146,19 @@ export function yourWorkHome(): boolean {
   return !navigator.webdriver || !!(window as { __arugulaFirstRun?: boolean }).__arugulaFirstRun;
 }
 
+/** The owner's machine holds nothing but the session its first start made,
+ * one idle shell nobody has used: its home is Your work, not that shell
+ * (Arugula #2074). Picking the session or its tab ends it
+ * (`Client.selectSession`), as does a line entered in it, a second pane or a
+ * second session. */
+export function firstStartHome(client: Client): boolean {
+  const state = client.state;
+  if (!state || state.roles || !yourWorkHome() || shownProject()) return false;
+  const shown = client.shownSessions();
+  if (shown.length !== 1 || shown[0].tabs.length !== 1 || !client.firstStart(shown[0].id)) return false;
+  return client.tabView(shown[0].tabs[0])?.root.type === "pane";
+}
+
 /** A folder's name: its repo, as people call it. */
 function repoName(cwd: string): string {
   return cwd.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || cwd || "(no folder)";
@@ -144,6 +171,12 @@ interface HostConvs {
   state: "reading" | "ok" | "asleep" | "away";
   list: Conversation[];
   note?: string;
+  /** How its owner keeps Your work there (#2135), as it answered; `keeps`:
+   * it answered so at all (an older daemon doesn't, and is never asked to
+   * keep it, nor is one that won't list them for the reader). */
+  keeps?: boolean;
+  folded?: boolean;
+  hidden?: string[];
 }
 
 /** How long a host gets to answer before it's shown as not answering. */
@@ -189,13 +222,18 @@ function elsewhere(c: Conversation): string {
 /** Your work on the Overview (Arugula #1400): the reader's own machines,
  * by name, asked through `fleet`; `show` opens a pane of one, `toast` says
  * what went wrong, and `counted` hears how many it lists (null while it
- * reads), so the page knows whether it's empty. */
+ * reads), a paused Cloud workspace to wake counting as one, so the page
+ * knows whether it's empty. */
 export interface YourWorkOn {
   fleet: Fleet;
   hosts: string[];
   show: (host: string, pane: PaneId) => void;
   toast: (text: string) => void;
   counted?: (n: number | null) => void;
+  /** A Cloud workspace's, by its machine's name: what wakes its box (#2208). */
+  workspaceOf?: (host: string) => Workspace | undefined;
+  /** The page's pane head (its title and line); the fold's chevron goes at its end. */
+  head?: ComponentChildren;
 }
 
 /** The machine's conversations as Your work: a page (`done` unset) or the
@@ -226,6 +264,8 @@ export function YourWork({
   const [busy, setBusy] = useState(false);
   /** Repos shown in full, by `host:cwd`. */
   const [more, setMore] = useState<Set<string>>(new Set());
+  /** Hosts whose "Hidden (N)" is open. */
+  const [hiddenOpen, setHiddenOpen] = useState<Set<string>>(new Set());
   /** The conversation whose folder is gone, as Continue here found: offer home. */
   const [gone, setGone] = useState<{ id: string; host: string; cwd: string } | null>(null);
   /** The one Move here couldn't stop, and what the daemon said. */
@@ -270,7 +310,8 @@ export function YourWork({
       within(ask(h.host, path), HOST_MS)
         .then(async (res) => {
           if (!res.ok) throw new Error(`couldn't list them (${res.status})`);
-          set({ host: h.host, state: "ok", list: (await res.json<{ conversations: Conversation[] }>()).conversations });
+          const got = await res.json<{ conversations: Conversation[]; folded?: boolean; hidden?: string[] }>();
+          set({ host: h.host, state: "ok", list: got.conversations, keeps: typeof got.folded === "boolean", folded: !!got.folded, hidden: got.hidden ?? [] });
         })
         .catch((e: Error) => {
           if (!multi && !on && gen === loads.current) setError(e.message);
@@ -308,13 +349,13 @@ export function YourWork({
     return hosts.map((h) => {
       const home = homeOf(h.list.map((c) => c.cwd));
       const hits = h.list.filter((c) => {
-        // On the Overview, one open in a pane is in Not on a card instead.
-        if (on && openHere(c, h.host)) return false;
         const hay = `${c.title} ${c.first_prompt ?? ""} ${c.last_prompt ?? ""} ${c.cwd}`.toLowerCase();
         return words.every((w) => hay.includes(w));
       });
       const groups = new Map<string, Conversation[]>();
+      const hidden = new Set(h.hidden ?? []);
       for (const c of [...hits].sort((a, b) => b.updated_ms - a.updated_ms)) {
+        if (hidden.has(c.cwd)) continue;
         const g = groups.get(c.cwd) ?? [];
         g.push(c);
         groups.set(c.cwd, g);
@@ -327,15 +368,45 @@ export function YourWork({
       });
       return { h, repos: order.map((f) => ({ host: h.host, cwd: f, home, convs: groups.get(f)! })) };
     });
-  }, [hosts, query, where.cwd, here, on && fleet!.panes]);
+  }, [hosts, query, where.cwd, here]);
   /** A repo's rows as shown: three, or all of them once asked, or while searching. */
   const shown = (r: Repo) => (query || more.has(`${r.host}:${r.cwd}`) ? r.convs : r.convs.slice(0, PER_REPO));
   const convs: Conv[] = view.flatMap((v) => v.repos.flatMap((r) => shown(r).map((c) => ({ c, host: r.host }))));
   const reading = !!hosts && hosts.some((h) => h.state === "reading");
   const total = hosts?.reduce((n, h) => n + h.list.length, 0) ?? 0;
   const listed = view.reduce((n, v) => n + v.repos.reduce((m, r) => m + r.convs.length, 0), 0);
-  const counted = !hosts || (reading && listed === 0) ? null : listed;
+  const hiddenCount = hosts?.reduce((n, h) => n + (h.hidden?.length ?? 0), 0) ?? 0;
+  /** A paused Cloud workspace of the reader's, shown as a line to wake (#2208). */
+  const napping = (h: HostConvs) => (h.state === "asleep" && on?.workspaceOf?.(h.host)) || undefined;
+  const naps = hosts?.filter(napping).length ?? 0;
+  // Hidden folders count too: "Hidden (N)" is how they come back; and a box to wake.
+  const counted = !hosts || (reading && listed === 0) ? null : listed + hiddenCount + naps;
   useEffect(() => on?.counted?.(counted), [counted]);
+  // Folded when its machine says so; on the Overview, when any of them does.
+  const folded = !dialog && !!hosts?.some((h) => h.state === "ok" && h.folded);
+  const keeps = (h: HostConvs) => h.state === "ok" && !!h.keeps;
+
+  /** Keep a change to how Your work is kept on `host` (#2135); shown at
+   * once, and put back as the machine has it if it can't keep it. */
+  const keep = async (host: string, req: ConversationsViewRequest, now: (h: HostConvs) => HostConvs) => {
+    setHosts((cur) => cur && cur.map((h) => (h.host === host ? now(h) : h)));
+    const op = OPS["conversations.view"];
+    try {
+      const res = await within(host === here ? client!.request(op.method, opPath("conversations.view"), req) : fleet!.request(host, op.method, opPath("conversations.view"), req), HOST_MS);
+      if (!res.ok) throw new Error(`${res.status}`);
+      const v = await res.json<ConversationsView>();
+      setHosts((cur) => cur && cur.map((h) => (h.host === host ? { ...h, folded: v.folded, hidden: v.hidden } : h)));
+    } catch (e) {
+      toast(`couldn't keep that on ${host || "this machine"}: ${(e as Error).message}`);
+      load();
+    }
+  };
+  /** Fold or open it on every machine it lists that keeps it. */
+  const fold = (f: boolean) => {
+    for (const h of hosts ?? []) if (keeps(h)) void keep(h.host, { folded: f }, (x) => ({ ...x, folded: f }));
+  };
+  const hide = (host: string, cwd: string) => void keep(host, { hide: cwd }, (h) => ({ ...h, hidden: [...(h.hidden ?? []).filter((x) => x !== cwd), cwd] }));
+  const unhide = (host: string, cwd: string) => void keep(host, { show: cwd }, (h) => ({ ...h, hidden: (h.hidden ?? []).filter((x) => x !== cwd) }));
 
   useEffect(() => {
     if (sel >= convs.length && convs.length > 0) setSel(convs.length - 1);
@@ -350,7 +421,7 @@ export function YourWork({
    * stop it there and go on with it here. Never another host's, but on the
    * Overview any of the reader's own: it goes on in a pane on that machine. */
   const movable = (c: Conversation, host: string): boolean =>
-    (host === here || !!on) && c.agent !== "codex" && c.live?.entrypoint === "cli" && runsElsewhere(c, host);
+    (host === here || !!on) && c.live?.entrypoint === "cli" && runsElsewhere(c, host);
 
   /** Continue here: where it's open already, else `claude --resume` in a
    * terminal pane on its host. `home`: its folder is gone, run it there.
@@ -371,7 +442,7 @@ export function YourWork({
     setBusy(true);
     try {
       let v: ContinueConversationResponse | null;
-      if (move) setRefused(null);
+      setRefused(null);
       if (there) {
         // Moving waits for it to stop there, which takes as long as it takes.
         const asked = fleet.request(host, OPS["conversation.continue"].method, opPath("conversation.continue"), { id: c.id, home, ...(move ? { move_here: true } : {}) } satisfies ContinueConversationRequest);
@@ -379,7 +450,7 @@ export function YourWork({
         const body = await res.json<Partial<ContinueConversationResponse> & { error?: string }>().catch(() => null);
         v = res.ok && typeof body?.conversation === "string" ? (body as ContinueConversationResponse) : null;
         const why = body?.error ?? `couldn't continue it on ${host} (${res.status})`;
-        if (!v && move && res.status === 409) setRefused({ id: c.id, host, why });
+        if (!v && res.status === 409) setRefused({ id: c.id, host, why });
         else if (!v) toast(why);
       } else {
         v = await client!.continueConversation({
@@ -388,7 +459,7 @@ export function YourWork({
           move,
           from: where.split,
           session: where.session,
-          refused: move ? (why) => setRefused({ id: c.id, host, why }) : undefined,
+          refused: (why) => setRefused({ id: c.id, host, why }),
         });
       }
       // Moving refused: it's still running there; show it as it is.
@@ -399,7 +470,6 @@ export function YourWork({
         return;
       }
       if (there) show(host, v.pane);
-      conversationContinued();
       close();
     } catch (e) {
       toast(`couldn't continue it on ${host}: ${(e as Error).message}`);
@@ -421,7 +491,6 @@ export function YourWork({
     const block = await client!.openConversation({ id: c.id, then, split: where.split, session: where.session });
     setBusy(false);
     if (block === null) return;
-    conversationContinued();
     close();
   };
 
@@ -444,7 +513,6 @@ export function YourWork({
       }
       if (v.error) toast(v.error);
       show(host, v.block);
-      conversationContinued();
       close();
     } catch (e) {
       toast(`couldn't open it on ${host}: ${(e as Error).message}`);
@@ -503,7 +571,7 @@ export function YourWork({
           data-your-work-empty
         />
       )}
-      {!multi && hosts && !reading && total > 0 && convs.length === 0 && (!on || query) && (
+      {!multi && hosts && !reading && total > 0 && convs.length === 0 && (query || (!on && !hiddenCount)) && (
         <EmptyLine clear={() => setQuery("")}>Nothing matches.</EmptyLine>
       )}
       {view.map(({ h, repos }) => (
@@ -524,6 +592,17 @@ export function YourWork({
                   <b class="yw-repo-name">{repoName(r.cwd)}</b>
                   <span class="yw-mono">{tilde(r.cwd, r.home)}</span>
                   {branch && <span class="yw-mono">⎇ {branch}</span>}
+                  {keeps(h) && (
+                    <IconButton
+                      label="More"
+                      class="secondary sq small yw-repo-tools"
+                      aria-haspopup="menu"
+                      data-folder-more
+                      onClick={(e: MouseEvent) => openMenu(e, [{ label: "Hide this folder", attrs: { "data-hide-folder": "" }, run: () => hide(r.host, r.cwd) }], e.currentTarget as HTMLElement)}
+                    >
+                      <MoreIcon size="sm" />
+                    </IconButton>
+                  )}
                 </div>
                 <ul class="yw-rows">
                   {rows.map((c) => {
@@ -569,7 +648,7 @@ export function YourWork({
                         <span class="yw-meta">
                           {(c.live || c.block !== null) && (
                             <span class="yw-live" data-live>
-                              ● {openHere(c, r.host) ? "in a pane here" : `running in ${elsewhere(c)}`}
+                              ● {openHere(c, r.host) ? (on ? "in a pane" : "in a pane here") : `running in ${elsewhere(c)}`}
                             </span>
                           )}
                           <span class="yw-tool">{codex ? "Codex" : "Claude Code"}</span>
@@ -629,15 +708,73 @@ export function YourWork({
               </section>
             );
           })}
+          {napping(h) && <CloudAsleep name={h.host} workspace={napping(h)} tag="yw" />}
+          {!!h.hidden?.length && (
+            <div class="yw-hidden" data-hidden-folders={h.host}>
+              <button
+                class="yw-more"
+                aria-expanded={hiddenOpen.has(h.host)}
+                data-hidden-toggle
+                onClick={() =>
+                  setHiddenOpen((s) => {
+                    const n = new Set(s);
+                    if (!n.delete(h.host)) n.add(h.host);
+                    return n;
+                  })
+                }
+              >
+                <ChevronIcon open={hiddenOpen.has(h.host)} /> Hidden ({h.hidden.length})
+              </button>
+              {hiddenOpen.has(h.host) && (
+                <ul class="yw-rows">
+                  {h.hidden.map((cwd) => (
+                    <li key={cwd} class="yw-repo-head" title={cwd} data-hidden-folder={cwd}>
+                      <b class="yw-repo-name">{repoName(cwd)}</b>
+                      <span class="yw-mono">{tilde(cwd, homeOf(h.list.map((c) => c.cwd)))}</span>
+                      <button class="secondary small yw-repo-tools" data-show-folder onClick={() => unhide(h.host, cwd)}>
+                        Show
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       ))}
       {error && <p class="error yw-error">{error}</p>}
     </div>
   );
+  // Folded (#2135): one line, the whole of it opens it again.
+  const unfold = (
+    <button type="button" class={on ? "ov-head k-needs-fold" : "yw-more yw-fold"} aria-expanded={false} data-yw-unfold onClick={() => fold(false)}>
+      <ChevronIcon open={false} />
+      {on ? <h2>Conversations ({listed})</h2> : <b class="yw-repo-name">Conversations ({listed})</b>}
+    </button>
+  );
+  const foldButton = !!hosts?.some(keeps) && (
+    <IconButton label="Fold" class={on ? "secondary sq small k-needs-end" : "secondary sq small"} aria-expanded data-yw-fold onClick={() => fold(true)}>
+      <ChevronIcon open />
+    </IconButton>
+  );
+  const cls = dialog ? "your-work in-dialog" : on ? "your-work on-overview" : phone ? "your-work page phone" : "your-work page";
+  if (folded)
+    return (
+      <div class={`${cls} folded`} data-your-work data-your-work-folded>
+        {unfold}
+      </div>
+    );
   return (
-    <div class={dialog ? "your-work in-dialog" : on ? "your-work on-overview" : phone ? "your-work page phone" : "your-work page"} data-your-work onKeyDown={dialog ? onKey : undefined}>
-      {/* The Overview heads it as it heads Not on a card. */}
-      {on ? null : dialog ? (
+    <div class={cls} data-your-work onKeyDown={dialog ? onKey : undefined}>
+      {/* The Overview heads it with its own pane head, the fold at its end. */}
+      {on ? (
+        on.head && (
+          <header class="ov-head">
+            {on.head}
+            {foldButton}
+          </header>
+        )
+      ) : dialog ? (
         <div class="yw-dialog-head">
           <h2>Your work</h2>
           <span class="yw-sub">{sub}</span>
@@ -661,7 +798,7 @@ export function YourWork({
           />
         </div>
       ) : (
-        <PageHeader title={title} sub={sub} />
+        <PageHeader title={title} sub={sub} actions={foldButton} />
       )}
       {list}
     </div>

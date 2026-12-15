@@ -9,7 +9,7 @@ import type { Client } from "../client";
 import { usePhone, useSubscribe } from "../../shared/ui/hooks";
 import { HostButton } from "./hosts";
 import { closePlace, type Place } from "./place-links";
-import { ConnectionChip } from "./shell/context-header";
+import { ConnectionChip, SignIn, SignInWhy } from "./shell/context-header";
 import { openMenu, useMenuOpenFrom, type MenuItem } from "../../shared/ui/menu";
 import { useRef } from "preact/hooks";
 import { settingsItems } from "./commands";
@@ -85,12 +85,14 @@ export function AppBar({
       <>
         {!all && <ConnectionChip client={client} />}
         {children}
+        <SignInWhy client={client} />
       </>
     );
     const tools = (
       <>
         <UpdateChip client={client} />
         {end}
+        <SignIn client={client} />
       </>
     );
     return <TopBar steps={steps} views={views} tools={tools} data-at={at} />;

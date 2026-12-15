@@ -34,6 +34,7 @@ use crate::agentd;
 
 use std::{
     io::{Read, Write as _},
+    net::TcpStream,
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::{Path, PathBuf},
     process::Command,
@@ -93,6 +94,12 @@ impl Real {
 
     /// A request to the forge's API as `user`: its status and JSON.
     fn try_api(&self, method: &str, path: &str, user: &str, body: Option<Value>) -> (u16, Value) {
+        self.request(method, path, user, body).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// As `try_api`, but a request that doesn't go out is an `Err`, not a
+    /// panic (for a `Drop`, which may run while a test panics).
+    fn request(&self, method: &str, path: &str, user: &str, body: Option<Value>) -> Result<(u16, Value), String> {
         let url = format!("{}{path}", self.api_base());
         let m = reqwest::Method::from_bytes(method.as_bytes()).unwrap();
         let mut req = self.http.request(m, &url);
@@ -104,10 +111,10 @@ impl Real {
             req = req.json(&b);
         }
         self.rt.block_on(async {
-            let r = req.send().await.unwrap_or_else(|e| panic!("{method} {url}: {e}"));
+            let r = req.send().await.map_err(|e| format!("{method} {url}: {e}"))?;
             let status = r.status().as_u16();
             let text = r.text().await.unwrap_or_default();
-            (status, serde_json::from_str(&text).unwrap_or(Value::String(text)))
+            Ok((status, serde_json::from_str(&text).unwrap_or(Value::String(text))))
         })
     }
 
@@ -164,10 +171,149 @@ esac
         Daemon::child_labs_env(&["--owner", OWNER, "--tailscale-socket", "/nonexistent/sock"], &all)
     }
 
-    /// A webhook base the forge's container reaches the daemon by.
-    fn hook_base(&self, d: &Daemon) -> String {
-        format!("http://{}:{}", self.hook_host, d.port)
+    /// A webhook base the forge's container reaches the daemon by: its
+    /// [`hook_door`], on the host's address that `host.docker.internal` is
+    /// in the container. On Linux that's the bridge's gateway, read from
+    /// the container's /etc/hosts (compose's `host-gateway`); `None` when
+    /// it can't be found, and the door isn't opened anywhere wider.
+    fn hook_base(&self, d: &Daemon) -> Option<String> {
+        let ip = if cfg!(target_os = "linux") {
+            let hosts = self.exec(&["cat", "/etc/hosts"]).ok()?;
+            hosts.lines().find_map(|l| {
+                let mut w = l.split_whitespace();
+                let ip = w.next()?.parse::<std::net::IpAddr>().ok()?;
+                w.any(|n| n == self.hook_host).then_some(ip)
+            })?
+        } else {
+            // Docker Desktop's host.docker.internal reaches the host's loopback.
+            std::net::Ipv4Addr::LOCALHOST.into()
+        };
+        Some(format!("http://{}:{}", self.hook_host, hook_door(ip, d.port)))
     }
+
+    /// A command in the forge's container: its output, or what went wrong.
+    fn exec(&self, cmd: &[&str]) -> Result<String, String> {
+        let dir = std::env::var_os("ARUGULA_TESTNET_FORGES").ok_or("no stack dir")?;
+        let compose = PathBuf::from(dir).join("../compose.yaml");
+        let o = Command::new("docker")
+            .args(["compose", "-f"])
+            .arg(&compose)
+            .args(["--profile", self.kind, "exec", "-T", self.kind])
+            .args(cmd)
+            .output()
+            .map_err(|e| format!("docker: {e}"))?;
+        let out = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+        let err = String::from_utf8_lossy(&o.stderr).trim().to_owned();
+        if o.status.success() { Ok(out) } else { Err(format!("{}: {out}{err}", o.status)) }
+    }
+
+    /// What the forge's container gets from a POST to `url`: the status, or
+    /// curl's error.
+    fn probe(&self, url: &str) -> Result<String, String> {
+        self.exec(&["curl", "-sS", "-m", "5", "-o", "/dev/null", "-w", "%{http_code}", "-X", "POST", url])
+    }
+
+    /// The forge container's last lines of log.
+    fn logs(&self) -> String {
+        let Some(dir) = std::env::var_os("ARUGULA_TESTNET_FORGES") else { return "no stack dir".into() };
+        let compose = PathBuf::from(dir).join("../compose.yaml");
+        let o = Command::new("docker")
+            .args(["compose", "-f"])
+            .arg(&compose)
+            .args(["--profile", self.kind, "logs", "--no-color", "--tail", "30", self.kind])
+            .output();
+        match o {
+            Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)),
+            Err(e) => format!("docker: {e}"),
+        }
+    }
+
+    /// The hook base, or why a live test can't run here: skipped, loudly,
+    /// rather than opening the door on every interface.
+    fn hook_base_or_skip(&self, d: &Daemon) -> Option<String> {
+        let base = self.hook_base(d);
+        if base.is_none() {
+            eprintln!(
+                "!!! SKIPPED: no address for {} in the {} container's /etc/hosts, so no door for its webhook !!!",
+                self.hook_host, self.kind
+            );
+        }
+        base
+    }
+}
+
+/// A door to the daemon's hook routes on `ip`, for a forge's container: a
+/// test daemon listens on loopback, which Docker Desktop's
+/// host.docker.internal reaches but Linux's host-gateway (the bridge's
+/// address) never does, so on CI every delivery was refused (#2039). Each
+/// connection carries one `POST /api/forge/hooks/…` to the daemon and
+/// closes; anything else is refused, so nothing but a signed delivery gets
+/// in from the bridge.
+fn hook_door(ip: std::net::IpAddr, port: u16) -> u16 {
+    let l = std::net::TcpListener::bind((ip, 0)).unwrap();
+    let door = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            std::thread::spawn(move || {
+                let _ = through_door(s, port);
+            });
+        }
+    });
+    door
+}
+
+fn through_door(mut from: TcpStream, port: u16) -> std::io::Result<()> {
+    from.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 64 * 1024 || from.read(&mut b)? == 0 {
+            return Ok(());
+        }
+        head.push(b[0]);
+    }
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let field =
+        |name: &str| head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim().eq_ignore_ascii_case(name)));
+    let len = field("content-length").and_then(|(_, v)| v.trim().parse::<usize>().ok());
+    let (Some(len), true, None) = (len, head.starts_with("POST /api/forge/hooks/"), field("transfer-encoding")) else {
+        // A refusal says what came, for a delivery that never arrives.
+        let names: Vec<&str> = head.lines().skip(1).filter_map(|l| l.split_once(':').map(|(k, _)| k)).collect();
+        eprintln!("hook door: refused {:?} with {names:?}", head.lines().next().unwrap_or_default());
+        from.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        // What's left unread, read and dropped: closing on it would reset
+        // the connection before the 403 is read.
+        from.shutdown(std::net::Shutdown::Write)?;
+        let _ = std::io::copy(&mut from.take(1 << 20), &mut std::io::sink());
+        return Ok(());
+    };
+    if len > 25 << 20 {
+        return Ok(());
+    }
+    let mut body = vec![0; len];
+    from.read_exact(&mut body)?;
+    // One request, then closed: nothing else rides in behind it. Its Host
+    // is the daemon's own, as serve's or a direct URL's would be: the
+    // daemon refuses a host it doesn't know (421), and
+    // host.docker.internal is only the test's ARUGULA_FORGE_HOOK_BASE.
+    let mut out: String = head
+        .trim_end()
+        .lines()
+        .filter(|l| {
+            !l.split_once(':')
+                .is_some_and(|(k, _)| ["connection", "host"].contains(&k.trim().to_ascii_lowercase().as_str()))
+        })
+        .map(|l| format!("{l}\r\n"))
+        .collect();
+    out.push_str(&format!("Host: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
+    let mut to = TcpStream::connect(("127.0.0.1", port))?;
+    to.write_all(out.as_bytes())?;
+    to.write_all(&body)?;
+    let mut answer = Vec::new();
+    to.read_to_end(&mut answer)?;
+    let line = String::from_utf8_lossy(&answer).lines().next().unwrap_or_default().to_owned();
+    eprintln!("hook door: {} -> {line}", head.lines().next().unwrap_or_default());
+    from.write_all(&answer)
 }
 
 fn script(bin: &Path, name: &str, body: &str) {
@@ -201,9 +347,14 @@ fn open(d: &Daemon, config: Value) -> u64 {
 
 /// Waits up to `secs` for `f`.
 fn until(what: &str, secs: u64, f: impl Fn() -> bool) {
+    until_or(what, secs, f, String::new)
+}
+
+/// Waits up to `secs` for `f`; a timeout says what `why` finds then.
+fn until_or(what: &str, secs: u64, f: impl Fn() -> bool, why: impl Fn() -> String) {
     let deadline = Instant::now() + Duration::from_secs(secs);
     while !f() {
-        assert!(Instant::now() < deadline, "timed out after {secs}s waiting for {what}");
+        assert!(Instant::now() < deadline, "timed out after {secs}s waiting for {what}{}", why());
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -490,13 +641,17 @@ fn forgejo_live_updates_make_a_real_hook_the_forge_delivers_to() {
     // Polls a minute apart: anything sooner came through the hook.
     let mut d = fj.daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "60000,60000")]);
     d.stop();
-    let base = fj.hook_base(&d);
+    let Some(base) = fj.hook_base_or_skip(&d) else { return };
     d.set_env("ARUGULA_FORGE_HOOK_BASE", &base);
     d.start();
     let block = open(&d, json!({ "pr": pr.url }));
     read(&d, block);
+    let polls = |d: &Daemon| d.state(block)["polls"].as_u64().unwrap();
+    let before = polls(&d);
     d.call(block, "live", json!({ "on": true }));
     until("live", 20, || d.state(block)["live"] == "webhook" && d.state(block)["hook"] == true);
+    // The read after the write, done before the comment (#2039).
+    until("the read after turning it on", 20, || polls(&d) > before);
     let hooks = fj.api("GET", &format!("/repos/{}/hooks", pr.repo), AUTHOR, None);
     let hooks = hooks.as_array().unwrap();
     assert_eq!(hooks.len(), 1, "{hooks:?}");
@@ -513,9 +668,12 @@ fn forgejo_live_updates_make_a_real_hook_the_forge_delivers_to() {
         REVIEWER,
         Some(json!({ "body": "via the hook" })),
     );
-    until("the comment through the hook", 20, || {
-        d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook")
-    });
+    until_or(
+        "the comment through the hook",
+        20,
+        || d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook"),
+        || format!("; from Forgejo's container: {:?}; Forgejo's log: {:?}", fj.probe(url), fj.logs()),
+    );
     assert!(t.elapsed() < Duration::from_secs(20));
     assert!(d.state(block)["reads"].as_u64().unwrap() > reads);
     // Forgejo says the delivery went through.
@@ -560,6 +718,21 @@ fn forgejo_a_red_check_is_a_failure_with_its_link() {
 }
 
 // ---------------------------------------------------------------- GitLab
+
+/// A project's hooks, deleted when the test ends, passed or failed, so none
+/// is left pointing at a daemon that's gone. (Not the project: deleting one
+/// is Sidekiq work, which the other tests' deliveries wait behind.)
+struct GlHooks<'a>(&'a Real, u64);
+
+impl Drop for GlHooks<'_> {
+    fn drop(&mut self) {
+        let Self(gl, project) = *self;
+        let Ok((_, hooks)) = gl.request("GET", &format!("/projects/{project}/hooks"), AUTHOR, None) else { return };
+        for id in hooks.as_array().into_iter().flatten().filter_map(|h| h["id"].as_u64()) {
+            let _ = gl.request("DELETE", &format!("/projects/{project}/hooks/{id}"), AUTHOR, None);
+        }
+    }
+}
 
 /// A GitLab MR: its project and page, and the project's id.
 struct Mr {
@@ -614,6 +787,16 @@ impl Real {
             path: path.clone(),
             iid: mr["iid"].as_u64().unwrap(),
             url: mr["web_url"].as_str().unwrap().to_owned(),
+        }
+    }
+
+    /// GitLab's log of what a project's hook delivered, newest first: each
+    /// with its `trigger` (`note_hooks`, …) and the `response_status` it got.
+    fn gl_deliveries(&self, project: u64, hook: u64) -> Result<Vec<Value>, String> {
+        let (status, v) = self.try_api("GET", &format!("/projects/{project}/hooks/{hook}/events"), AUTHOR, None);
+        match v.as_array() {
+            Some(a) if status == 200 => Ok(a.clone()),
+            _ => Err(format!("{status} {v}")),
         }
     }
 
@@ -757,19 +940,30 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
     let gl = Real::load("gitlab");
     let dir = scratch("gl-live");
     let mr = gl.gl_mr(&gl.gl_project("live"), "feature", &[("feature.txt", "one\n")]);
-    let mut d = gl.gl_daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "60000,60000")]);
+    let _hooks = GlHooks(&gl, mr.project);
+    // Polls ten minutes apart: the note can only come through the hook.
+    let mut d = gl.gl_daemon(&dir, AUTHOR, &[("ARUGULA_FORGE_POLL_MS", "600000,600000")]);
     d.stop();
-    let base = gl.hook_base(&d);
+    let Some(base) = gl.hook_base_or_skip(&d) else { return };
     d.set_env("ARUGULA_FORGE_HOOK_BASE", &base);
     d.start();
     let block = open(&d, json!({ "pr": mr.url }));
     read(&d, block);
+    let polls = |d: &Daemon| d.state(block)["polls"].as_u64().unwrap();
+    let before = polls(&d);
     d.call(block, "live", json!({ "on": true }));
     until("live", 30, || d.state(block)["live"] == "webhook" && d.state(block)["hook"] == true);
+    // The block reads again after any write: done before the note, so the
+    // note can only come by the hook. (A slow one used to read the note,
+    // the only way the test passed while no delivery got in: #2039.)
+    until("the read after turning it on", 30, || polls(&d) > before);
     let hooks = gl.api("GET", &format!("/projects/{}/hooks", mr.project), AUTHOR, None);
     let hooks = hooks.as_array().unwrap();
     assert_eq!(hooks.len(), 1, "{hooks:?}");
-    assert!(hooks[0]["url"].as_str().unwrap().starts_with(&format!("{base}/api/forge/hooks/gitlab?k=")), "{hooks:?}");
+    let url = hooks[0]["url"].as_str().unwrap();
+    assert!(url.starts_with(&format!("{base}/api/forge/hooks/gitlab?k=")), "{hooks:?}");
+    let hook = hooks[0]["id"].as_u64().unwrap();
+    let reads = d.state(block)["reads"].as_u64().unwrap();
 
     gl.api(
         "POST",
@@ -777,12 +971,78 @@ fn gitlab_live_updates_make_a_real_hook_the_forge_delivers_to() {
         REVIEWER,
         Some(json!({ "body": "via the hook" })),
     );
-    until("the note through the hook", 30, || {
-        d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook")
-    });
+    // GitLab delivers from Sidekiq and never retries: wait on its own log
+    // of the delivery (with room for a queue the other GitLab tests'
+    // pipelines keep busy), then on the block.
+    let delivered = || {
+        gl.gl_deliveries(mr.project, hook).ok().and_then(|log| log.into_iter().find(|e| e["trigger"] == "note_hooks"))
+    };
+    let log = || format!("; GitLab's delivery log: {:?}", gl.gl_deliveries(mr.project, hook));
+    until_or("GitLab to deliver the note", 180, || delivered().is_some(), log);
+    let e = delivered().unwrap();
+    let status = e["response_status"].to_string().trim_matches('"').to_owned();
+    assert!(
+        status == "200",
+        "GitLab's delivery got {status}; from GitLab's container: {:?}; GitLab says: {:?}",
+        gl.probe(url),
+        gl.exec(&[
+            "gitlab-rails",
+            "runner",
+            "WebHookLog.order(:id).last(3).each { |l| puts [l.response_status, l.internal_error_message].inspect }",
+        ]),
+    );
+    until_or(
+        "the note through the hook",
+        10,
+        || d.state(block)["pr"]["events"].as_array().unwrap().iter().any(|e| e["body"] == "via the hook"),
+        log,
+    );
+    assert!(d.state(block)["reads"].as_u64().unwrap() > reads);
 
     d.call(block, "live", json!({ "on": false }));
     until("the hook removed", 30, || {
         gl.api("GET", &format!("/projects/{}/hooks", mr.project), AUTHOR, None).as_array().unwrap().is_empty()
     });
+}
+
+/// The hook door (#2039): one hook delivery through, closed after it, and
+/// nothing else.
+#[test]
+fn the_hook_door_lets_only_a_hook_delivery_through() {
+    let daemon = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let daemon_at = daemon.local_addr().unwrap();
+    let door = hook_door(std::net::Ipv4Addr::LOCALHOST.into(), daemon_at.port());
+    let send = |req: &str| {
+        let mut s = TcpStream::connect(("127.0.0.1", door)).unwrap();
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let got = std::thread::spawn(move || {
+        let (mut s, _) = daemon.accept().unwrap();
+        let mut got = String::new();
+        let mut b = [0u8; 4096];
+        while !got.ends_with("{\"a\":1}") {
+            let n = s.read(&mut b).unwrap();
+            got.push_str(&String::from_utf8_lossy(&b[..n]));
+        }
+        s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").unwrap();
+        got
+    });
+    let out = send(
+        "POST /api/forge/hooks/gitlab?k=x HTTP/1.1\r\nHost: h\r\nConnection: keep-alive\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+    );
+    assert!(out.starts_with("HTTP/1.1 200 OK") && out.ends_with("ok"), "{out}");
+    let got = got.join().unwrap();
+    assert!(got.starts_with("POST /api/forge/hooks/gitlab?k=x HTTP/1.1\r\n"), "{got}");
+    assert!(got.contains(&format!("\r\nHost: {}\r\n", daemon_at)) && !got.contains("Host: h\r\n"), "{got}");
+    assert!(got.contains("Connection: close\r\n\r\n{\"a\":1}") && !got.contains("keep-alive"), "{got}");
+    for req in [
+        "GET /api/panes HTTP/1.1\r\nHost: h\r\n\r\n",
+        "POST /api/blocks HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}",
+        "POST /api/forge/hooks/gitlab HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    ] {
+        assert!(send(req).starts_with("HTTP/1.1 403"), "{req}");
+    }
 }

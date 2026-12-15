@@ -8,6 +8,7 @@
 import { createContext, type ComponentChildren, type ComponentType } from "preact";
 import { useContext } from "preact/hooks";
 import type { PaneQuote } from "./chat-store";
+import type { ChiefLive } from "./chief-of-staff";
 import type { MachineAt } from "./machine-paths";
 import type { AgentPanelProps } from "./kit/panel";
 import type { Inbox, InboxItem } from "./proto";
@@ -193,12 +194,14 @@ export interface PlatformApi {
   };
   /** One project's Inbox (Arugula #1469), where the page reads it (the
    * platform's): a board's Needs you and its card take the agents' items on
-   * their issues from it (`subject.issue`). `me` is the reader's account,
+   * their issues from it (`subject.issue`). `use` is the project's Inbox
+   * as a hook, the one read every mount shares (Arugula #2110), null until
+   * read or for a null project. `me` is the reader's account,
    * `name` a teammate's name, `answer` an approval's or a to-do's choice
    * (`POST /api/inbox/{id}`), throwing the server's words. A page without
    * it draws board asks alone. */
   inbox?: {
-    read(project: string): Promise<Inbox>;
+    use(project: string | null): Inbox | null;
     me(): string | null;
     name(account: string): string;
     answer(id: string, choice: string, note?: string): Promise<void>;
@@ -217,12 +220,16 @@ export interface PlatformApi {
    * go together (Arugula #1863), as a tab and its panes do in Machines:
    * `here` says whether a machine still has a pane (null while the page
    * doesn't hear from it), and `end` ends a shell of the reader's own
-   * machine that `place` started. */
-  machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string, place?: string): Promise<number>; here?(machine: string, pane: number): boolean | null; end?(machine: string, pane: number, place: string): Promise<void> };
+   * machine that `place` started. `newAgent` starts a Claude Code agent
+   * block on one (its pane), as iPhone's New idea does on a machine
+   * (Arugula #1818). */
+  machinePanes?: { watch(fn: () => void): () => void; list(): MachinePanes[]; newShell(machine: string, place?: string): Promise<number>; newAgent?(machine: string, config: Record<string, unknown>): Promise<number>; here?(machine: string, pane: number): boolean | null; end?(machine: string, pane: number, place: string): Promise<void> };
   /** A pull request (`owner/repo#N`) opened as a forge block on one of the
    * reader's machines, to review it there (Arugula #1800): its machine and
-   * pane; throws why not. A page with no machines leaves it out. */
-  openForge?(pr: string): Promise<{ machine: string; pane: number }>;
+   * pane; throws why not. A page with no machines leaves it out. `review`
+   * leads with its Files, and `beside` (its row's agent block) opens it
+   * beside that agent where the reader's machine has it (Arugula #1789). */
+  openForge?(pr: string, opts?: { review?: boolean; beside?: { machine: string; pane: number } }): Promise<{ machine: string; pane: number }>;
   /** A live pane in a fixed slot: the shell draws its own PaneSlot; a page that can't draw one leaves it out and the drawer shows the session's state card. */
   LivePane?: ComponentType<{ machine: string; pane: string }>;
   /** A pane at the Overview's Work level (Arugula #1289): the view Panes mounts, filling its slot, typed into unless `watch` (a teammate's session) or the reader only views it. Where the page reaches machines itself (the app). */
@@ -252,6 +259,12 @@ export interface PlatformApi {
    * `usePanel`). Where the page reaches machines itself (the app); a page
    * without it has no panel. */
   AgentPanel?: ComponentType<AgentPanelProps>;
+  /** How a project's chief of staff stands (Arugula #1880), as the
+   * panel's head says it, for the staff room's head and its row in chat:
+   * `watch` reads the machines, calling `fn` as they change, until its
+   * answer is called; `of` is undefined until they're read. Where the page
+   * reaches machines itself (the app); a page without it shows no state. */
+  chiefLive?: { watch(fn: () => void): () => void; of(project: string, projectName?: (id: string) => string | undefined): ChiefLive | undefined };
   /** Needs you (Arugula #1654), its prompts answered on their machines,
    * where the page reaches machines itself (the app). */
   NeedsYou?: ComponentType<NeedsYouProps>;

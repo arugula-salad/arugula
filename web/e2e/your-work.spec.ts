@@ -1,5 +1,6 @@
 // Your work (Arugula #1396): on the daemon's own page, the owner's home with
-// no session open is their Claude Code and Codex conversations, by repo,
+// no session open, or only the idle shell its first start made (#2074), is
+// their Claude Code and Codex conversations, by repo,
 // newest first, three a repo until "N more", every origin a person had
 // (not `claude -p` runs); Continue here resumes one in a terminal tab. With
 // none, it says so, and New terminal makes one. Once a pane is open, it's
@@ -95,6 +96,47 @@ async function nothingOpen(page: Page) {
 
 const home = (page: Page) => page.locator("[data-your-work-home]");
 
+// First, so it sees the daemon as its first start left it: one session, one
+// idle shell, never touched.
+test("the real first start: Your work, not the daemon's idle shell; picking that session shows it", async ({ page }) => {
+  seed("first-repo", "What the first screen lists", 5);
+  await open(page);
+  const yw = home(page);
+  await expect(yw.locator(".page-head h1")).toHaveText("Your work");
+  await expect(yw.locator(".yw-repo-name")).toHaveText(["first-repo"]);
+  const first = await page.evaluate(() => window.__arugula.client.state!.sessions.map((s) => s.id));
+  expect(first).toHaveLength(1);
+  // Still the home after a reload: nothing has used the session.
+  await open(page);
+  await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  // No tab strip or pane toolbar for the shell behind it.
+  await expect(page.locator("[data-tab-id]")).toHaveCount(0);
+  // Picking it in the rail shows its shell, and it's no longer a first start.
+  const caret = page.locator("[data-open-sessions]");
+  if ((await caret.getAttribute("aria-label"))?.startsWith("Show")) await caret.click();
+  await page.locator(`.ws-session[data-session-id="${first[0]}"] .ws-session-main`).click();
+  await expect(home(page)).toHaveCount(0);
+  await expect.poll(() => panes(page)).toHaveLength(1);
+  await open(page);
+  await expect.poll(() => panes(page)).toHaveLength(1);
+  await expect(home(page)).toHaveCount(0);
+  // A line entered in its pane ends a first start too, from any client
+  // (marked again here as the daemon marked it; a terminal's own replies
+  // have no Enter).
+  const marked = () => page.evaluate((s) => !!window.__arugula.client.state!.options.sessions?.some(([id, o]) => id === s && "@first-start" in o), first[0]);
+  await page.evaluate((s) => window.__arugula.client.intent({ op: "set_option", scope: { kind: "session", id: s }, name: "@first-start", value: "1" }), first[0]);
+  await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  await page.evaluate(() => {
+    const c = window.__arugula.client;
+    c.input(c.state!.panes[0].id, new TextEncoder().encode("echo used\r"));
+  });
+  // The daemon saves it without a change on the wire (released clients'
+  // fixtures): the next page load has it.
+  await expect.poll(async () => (await open(page), await marked())).toBe(false);
+  await expect(home(page)).toHaveCount(0);
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+});
+
 test("no conversations: Your work says so, and New terminal opens one", async ({ page }) => {
   await nothingOpen(page);
   await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
@@ -177,4 +219,47 @@ test.describe("at 360px", () => {
       rmSync(join(claude, "sessions", `${process.pid}.json`), { force: true });
     }
   });
+});
+
+// Arugula #2135: folded to one line, "Conversations (N)", until opened again,
+// and a folder hidden from its ⋯ until "Hidden (N)" shows it. The machine
+// keeps both for its owner (a reload, another browser), so this runs last
+// and leaves it open with nothing hidden.
+test("Your work folds to one line and stays so; Hide this folder, then Hidden (1) brings it back", async ({ page }) => {
+  // The 360px test leaves its conversation behind.
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
+  seed("ledgerly", "Reconcile the March statements", 3);
+  seed("tiny-kv", "Implement leveled compaction", 1);
+  await nothingOpen(page);
+  const yw = home(page);
+  const folders = yw.locator("[data-repo] .yw-repo-name");
+  await expect(folders).toHaveText(["tiny-kv", "ledgerly"]);
+
+  // Hide this folder, from the folder's ⋯: its conversations go, Hidden (1) says where.
+  await yw.locator(`[data-repo="${join(work, "ledgerly")}"] [data-folder-more]`).click();
+  await page.getByRole("menuitem", { name: "Hide this folder" }).click();
+  await expect(folders).toHaveText(["tiny-kv"]);
+  await expect(yw.locator("[data-hidden-toggle]")).toHaveText("Hidden (1)");
+
+  // Folded: one line with what's listed, and still so after a reload.
+  await yw.locator("[data-yw-fold]").click();
+  await expect(yw.locator("[data-yw-unfold]")).toHaveText("Conversations (1)");
+  await expect(yw.locator("[data-conversation]")).toHaveCount(0);
+  await expect.poll(() => JSON.parse(readFileSync(join(state, "conversations-view.json"), "utf8"))).toEqual({ folded: true, hidden: [join(work, "ledgerly")] });
+  await open(page);
+  await expect(home(page).locator("[data-yw-unfold]")).toHaveText("Conversations (1)");
+  await expect(home(page).locator(".page-head")).toHaveCount(0);
+
+  // Opened again, and the hidden folder shown again.
+  await home(page).locator("[data-yw-unfold]").click();
+  await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  await home(page).locator("[data-hidden-toggle]").click();
+  const hidden = home(page).locator(`[data-hidden-folder="${join(work, "ledgerly")}"]`);
+  await expect(hidden.locator(".yw-repo-name")).toHaveText("ledgerly");
+  await hidden.getByRole("button", { name: "Show" }).click();
+  await expect(folders).toHaveText(["tiny-kv", "ledgerly"]);
+  await expect(home(page).locator("[data-hidden-toggle]")).toHaveCount(0);
+  await open(page);
+  await expect(home(page).locator("[data-repo] .yw-repo-name")).toHaveText(["tiny-kv", "ledgerly"]);
+  rmSync(join(claude, "projects"), { recursive: true, force: true });
 });

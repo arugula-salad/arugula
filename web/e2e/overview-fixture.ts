@@ -261,7 +261,7 @@ export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host
 
 /** `move`'s start with laptop picked (#1453, #1472): the grant card asks
  * for laptop's conversation powers over the reader's DMs and Allow gives
- * them; then start_agent, recipe chief-of-staff, in the project, goes to
+ * them; then start_agent, character cos, in the project, goes to
  * laptop, and the room ends led by its block there, the offer gone.
  * `said` is what start_agent answers. */
 export async function startsOnLaptop(page: Page, move: Locator, head: Locator, said: string) {
@@ -281,7 +281,7 @@ export async function startsOnLaptop(page: Page, move: Locator, head: Locator, s
   await expect(card).toBeVisible();
   expect(calls).toHaveLength(0);
   await card.locator("[data-ov-staff-allow]").click();
-  await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+  await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
   expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
   expect(given.length).toBeGreaterThan(0);
   expect(new Set(given.map((g) => (g as { daemon: string }).daemon))).toEqual(new Set(["m_laptop"]));

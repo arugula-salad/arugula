@@ -47,7 +47,9 @@ export function ProjectHome({ id, board, card, zoom }: { id: string; board?: str
   const { Overview } = usePlatformApi();
   useSubscribe((fn) => session.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
-  const workspaces = useHostedWorkspaces(id);
+  // Asked only where the reader has cloud workspaces: elsewhere the
+  // platform answers 404 on every project's page (Arugula #2208).
+  const workspaces = useHostedWorkspaces(id, session.hosted);
   const boards = useBoards(id);
   const p = session.project(id);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;

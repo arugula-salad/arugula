@@ -1,30 +1,33 @@
-// Dragging a place's pane (Arugula #1589), as Machines' panes drag
-// (src/shell/ui/drag.ts): a press on its title row becomes a drag after a
-// few pixels, else it's a click. While dragging, what's under the pointer
-// is the target:
+// Dragging a place's panes and tabs (Arugula #1589, #1897), as Machines'
+// drag (src/shell/ui/drag.ts), on what both share (./drag-drop.ts): a
+// press on a pane's title row, or on a tab, becomes a drag after a few
+// pixels, else it's a click. While dragging, what's under the pointer is
+// the target, as in Machines:
 //
 // - a pane (`data-place-pane`): the edge nearest the pointer within 30% of
-//   it, else its middle (a swap);
-// - a tab (`data-place-tab`): into that tab; the tab strip's end
-//   (`data-place-tabs`): a tab of its own.
+//   it, else its middle (a swap; a tab has no middle);
+// - a tab (`data-place-tab-index`): before or after it; the rest of the
+//   strip (`data-place-tabs`): its end. A pane dropped there is a tab of its
+//   own, a tab moves there.
 //
 // The page draws the target from `placeDrag.current` and turns the drop
 // into a layout change.
 
 import type { LayoutEdge } from "../../proto";
+import { edgeAt, indexAt, trackDrag } from "./drag-drop";
 
-export type PlaceTarget = { kind: "pane"; pane: string; edge: LayoutEdge } | { kind: "tab"; tab: string | null } | null;
+/** A pane, or a tab with its panes (it never drops onto its own). */
+export type PlaceDragged = { kind: "pane"; pane: string } | { kind: "tab"; tab: string; panes: string[] };
+
+export type PlaceTarget = { kind: "pane"; pane: string; edge: LayoutEdge } | { kind: "tabbar"; index: number } | null;
 
 export interface PlaceDrag {
-  pane: string;
+  what: PlaceDragged;
   label: string;
   x: number;
   y: number;
   target: PlaceTarget;
 }
-
-const THRESHOLD = 5;
-const EDGE_ZONE = 0.3;
 
 let current: PlaceDrag | null = null;
 const listeners = new Set<() => void>();
@@ -40,69 +43,43 @@ export const placeDrag = {
   },
 };
 
-export function placeTargetAt(x: number, y: number, dragged: string): PlaceTarget {
+export function placeTargetAt(x: number, y: number): PlaceTarget {
   const el = document.elementFromPoint(x, y);
   const pane = el?.closest<HTMLElement>("[data-place-pane]");
-  if (pane) {
-    const id = pane.dataset.placePane!;
-    if (id === dragged) return null;
-    const r = pane.getBoundingClientRect();
-    const fx = (x - r.left) / r.width;
-    const fy = (y - r.top) / r.height;
-    const edges: [LayoutEdge, number][] = [
-      ["left", fx],
-      ["right", 1 - fx],
-      ["top", fy],
-      ["bottom", 1 - fy],
-    ];
-    const [edge, dist] = edges.reduce((a, b) => (b[1] < a[1] ? b : a));
-    return { kind: "pane", pane: id, edge: dist < EDGE_ZONE ? edge : "center" };
-  }
-  const tab = el?.closest<HTMLElement>("[data-place-tab]");
-  if (tab) return { kind: "tab", tab: tab.dataset.placeTab! };
-  if (el?.closest("[data-place-tabs]")) return { kind: "tab", tab: null };
+  if (pane) return { kind: "pane", pane: pane.dataset.placePane!, edge: edgeAt(pane, x, y) };
+  const tab = el?.closest<HTMLElement>("[data-place-tab-index]");
+  if (tab) return { kind: "tabbar", index: indexAt(tab, Number(tab.dataset.placeTabIndex), x) };
+  if (el?.closest("[data-place-tabs]")) return { kind: "tabbar", index: Number.MAX_SAFE_INTEGER };
   return null;
 }
 
-/** Start a possible drag of `pane` from its title row: `onDrop` at the end
- * of a real drag, `onClick` if it never moved. A press on a button in the
- * row is the button's, unless the button is what drags (`handle`: a tab). */
-export function startPlaceDrag(e: PointerEvent, pane: string, label: string, on: { drop: (target: PlaceTarget) => void; click?: () => void; handle?: boolean }) {
+/** Whether `what` may drop on `t`, as in Machines: a pane on any other
+ * pane, a tab on another tab's pane's edge, either on the strip. */
+export function placeDropAllowed(what: PlaceDragged, t: Exclude<PlaceTarget, null>): boolean {
+  if (t.kind !== "pane") return true;
+  if (what.kind === "pane") return what.pane !== t.pane;
+  return t.edge !== "center" && !what.panes.includes(t.pane);
+}
+
+/** Start a possible drag of `what`: `drop` at the end of a real drag (with
+ * a target it may drop on), `click` if it never moved. A press on a button
+ * in a pane's title row is the button's, unless the button is what drags
+ * (`handle`: a tab). */
+export function startPlaceDrag(e: PointerEvent, what: PlaceDragged, label: string, on: { drop: (target: Exclude<PlaceTarget, null>) => void; click?: () => void; handle?: boolean }) {
   if (e.button !== 0 || (!on.handle && (e.target as HTMLElement).closest("button, a, input, select, textarea"))) return;
-  const sx = e.clientX;
-  const sy = e.clientY;
-  let dragging = false;
-  const move = (ev: PointerEvent) => {
-    if (!dragging && Math.hypot(ev.clientX - sx, ev.clientY - sy) < THRESHOLD) return;
-    if (!dragging) {
-      dragging = true;
-      document.body.classList.add("dragging");
-    }
-    current = { pane, label, x: ev.clientX, y: ev.clientY, target: placeTargetAt(ev.clientX, ev.clientY, pane) };
-    changed();
-  };
-  const finish = () => {
-    window.removeEventListener("pointermove", move, true);
-    window.removeEventListener("pointerup", up, true);
-    window.removeEventListener("pointercancel", finish, true);
-    window.removeEventListener("keydown", esc, true);
-    document.body.classList.remove("dragging");
-    current = null;
-    changed();
-  };
-  const up = (ev: PointerEvent) => {
-    const was = dragging;
-    finish();
-    if (was) on.drop(placeTargetAt(ev.clientX, ev.clientY, pane));
-    else on.click?.();
-  };
-  const esc = (ev: KeyboardEvent) => {
-    if (ev.key !== "Escape") return;
-    ev.preventDefault();
-    finish();
-  };
-  window.addEventListener("pointermove", move, true);
-  window.addEventListener("pointerup", up, true);
-  window.addEventListener("pointercancel", finish, true);
-  window.addEventListener("keydown", esc, true);
+  trackDrag(e, {
+    move: (x, y) => {
+      current = { what, label, x, y, target: placeTargetAt(x, y) };
+      changed();
+    },
+    drop: (x, y) => {
+      const t = placeTargetAt(x, y);
+      if (t && placeDropAllowed(what, t)) on.drop(t);
+    },
+    click: on.click,
+    end: () => {
+      current = null;
+      changed();
+    },
+  });
 }

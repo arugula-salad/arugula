@@ -75,6 +75,19 @@ pub trait ControlTools: Send + Sync + 'static {
     ) -> BoxFuture<'a, Out>;
     /// The person's staff room in `project`, with its lead (Arugula #1340).
     fn staff_room<'a>(&'a self, app: &'a App, project: &'a str) -> BoxFuture<'a, Out>;
+    /// Make `session` the lead of `room`, its character's room (Arugula
+    /// #1907), as [`ControlTools::lead_staff`] the staff room.
+    fn lead_home<'a>(
+        &'a self,
+        app: &'a App,
+        room: &'a str,
+        session: &'a str,
+        conversation: Option<&'a str>,
+    ) -> BoxFuture<'a, Out>;
+    /// The person's character of `template` for `project` (Arugula #1907):
+    /// its row, made the first time, with its room there and the room's lead
+    /// (`AgentCharacter`).
+    fn character<'a>(&'a self, app: &'a App, template: &'a str, project: &'a str) -> BoxFuture<'a, Out>;
     /// Tell the staff room's lead `session` that it's moved (Arugula #1340):
     /// `notice` in `room`, by `by`, the session taking over, as this
     /// machine's agent; or, for a hosted session (`ses_…`), stop it with
@@ -87,10 +100,11 @@ pub trait ControlTools: Send + Sync + 'static {
         notice: &'a str,
         by: &'a str,
     ) -> BoxFuture<'a, Out>;
-    /// Post `text` in `room` as this machine's agent `session` (Arugula
-    /// #1771: a chief of staff's log line in its staff room), so it doesn't
-    /// come back to that session.
-    fn post_as<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out>;
+    /// Post `text` in `room` as this machine's agent `session`, as a log
+    /// line (Arugula #1771: a chief of staff's in its staff room; drawn as
+    /// a system line and never unread, #2091), so it doesn't come back to
+    /// that session.
+    fn post_line<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out>;
 }
 
 static CONTROL_TOOLS: OnceLock<Box<dyn ControlTools>> = OnceLock::new();
@@ -158,7 +172,8 @@ pub async fn wait_event(
 }
 
 /// The recipe `start_agent` starts a chief of staff with (Arugula #1338),
-/// as `session_start` takes it for a hosted one.
+/// as `session_start` takes it for a hosted one: its character template's
+/// `recipe` (`arugula_proto::characters`, #1902).
 pub const CHIEF_OF_STAFF: &str = "chief-of-staff";
 
 /// [`ControlTools::chief_of_staff_prompt`].
@@ -179,9 +194,10 @@ pub const BOARD_LEAD: &str = "board-lead";
 pub const ISSUE_AGENT: &str = "issue-agent";
 
 /// Whether `name` is one of Arugula's own recipes, which a block reads as
-/// its first prompt, not one it wears (`.claude/agents/NAME.md`).
+/// its first prompt, not one it wears (`.claude/agents/NAME.md`): a rung's,
+/// or a character template's (#1902).
 pub fn own_recipe(name: &str) -> bool {
-    [CHIEF_OF_STAFF, BOARD_LEAD, ISSUE_AGENT].contains(&name.trim())
+    [BOARD_LEAD, ISSUE_AGENT].contains(&name.trim()) || arugula_proto::characters::by_recipe(name).is_some()
 }
 
 /// [`ControlTools::board_lead_prompt`], for the lead of `board` when it's
@@ -228,6 +244,22 @@ pub async fn staff_room(app: &App, project: &str) -> Out {
     }
 }
 
+/// [`ControlTools::lead_home`].
+pub async fn lead_home(app: &App, room: &str, session: &str, conversation: Option<&str>) -> Out {
+    match CONTROL_TOOLS.get() {
+        Some(c) => c.lead_home(app, room, session, conversation).await,
+        None => Err(format!("{NO_CONTROL_TOOLS}: it can't lead a room")),
+    }
+}
+
+/// [`ControlTools::character`].
+pub async fn character(app: &App, template: &str, project: &str) -> Out {
+    match CONTROL_TOOLS.get() {
+        Some(c) => c.character(app, template, project).await,
+        None => Err(format!("{NO_CONTROL_TOOLS}: it can't find a character")),
+    }
+}
+
 /// [`ControlTools::stand_down`].
 pub async fn stand_down(app: &App, room: &str, session: &str, notice: &str, by: &str) -> Out {
     match CONTROL_TOOLS.get() {
@@ -236,10 +268,10 @@ pub async fn stand_down(app: &App, room: &str, session: &str, notice: &str, by: 
     }
 }
 
-/// [`ControlTools::post_as`].
-pub async fn post_as(app: &App, room: &str, session: &str, text: &str) -> Out {
+/// [`ControlTools::post_line`].
+pub async fn post_line(app: &App, room: &str, session: &str, text: &str) -> Out {
     match CONTROL_TOOLS.get() {
-        Some(c) => c.post_as(app, room, session, text).await,
+        Some(c) => c.post_line(app, room, session, text).await,
         None => Err(format!("{NO_CONTROL_TOOLS}: it can't post in a room")),
     }
 }

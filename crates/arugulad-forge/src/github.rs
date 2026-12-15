@@ -17,6 +17,7 @@ use std::{
 };
 
 use arugula_forge_github::{EtagCache, Purpose, Token, TokenSource};
+use arugula_proto::forge::{MergeGate, ReviewThreads};
 use futures_util::future::BoxFuture;
 use tracing::info;
 
@@ -210,6 +211,18 @@ impl Adapter for Github {
         Box::pin(Github::pr_files(self, repo, number))
     }
 
+    fn compare<'a>(&'a self, repo: &'a str, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<PrFiles, Error>> {
+        Box::pin(Github::compare_files(self, repo, from, to))
+    }
+
+    fn review_comments<'a>(&'a self, repo: &'a str, number: u64) -> BoxFuture<'a, Result<ReviewThreads, Error>> {
+        Box::pin(Github::review_comments(self, repo, number))
+    }
+
+    fn reply<'a>(&'a self, repo: &'a str, number: u64, to: u64, body: &'a str) -> BoxFuture<'a, Result<Sent, Error>> {
+        Box::pin(Github::reply(self, repo, number, to, body))
+    }
+
     fn merge_styles<'a>(&'a self, repo: &'a str) -> BoxFuture<'a, Result<Option<Vec<String>>, Error>> {
         Box::pin(Github::merge_styles(self, repo))
     }
@@ -218,6 +231,15 @@ impl Adapter for Github {
         Box::pin(async move {
             Ok(Github::merge_queue(self, repo, number).await?.and_then(|(on, queued)| on.then_some(queued)))
         })
+    }
+
+    fn merge_gate<'a>(
+        &'a self,
+        repo: &'a str,
+        number: u64,
+        me: Option<&'a Me>,
+    ) -> BoxFuture<'a, Result<Option<MergeGate>, Error>> {
+        Box::pin(Github::merge_gate(self, repo, number, me))
     }
 
     fn read_only(&self) -> Option<String> {

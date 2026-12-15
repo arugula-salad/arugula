@@ -10,10 +10,10 @@ use ts_rs::{Config, TS, TypeVisitor};
 use crate::{
     ClientMsg, ServerMsg,
     api::{
-        ActRequest, ActResponse, ContinueConversationRequest, ContinueConversationResponse, GuestInvite,
-        GuestInviteRequest, InviteRequest, Invited, NotifyPref, NotifyRequest, OpenConversationRequest,
-        OpenConversationResponse, OpenRequest, OpenResponse, RunRequest, RunResponse, SessionLink, Share, ShareRequest,
-        TeamPins, TeamPinsRequest,
+        ActRequest, ActResponse, ContinueConversationRequest, ContinueConversationResponse, ConversationsView,
+        ConversationsViewRequest, GuestInvite, GuestInviteRequest, InviteRequest, Invited, NotifyPref, NotifyRequest,
+        OpenConversationRequest, OpenConversationResponse, OpenRequest, OpenResponse, RunRequest, RunResponse,
+        SessionLink, Share, ShareRequest, TeamPins, TeamPinsRequest,
     },
     flags::{FlagInfo, FlagSetRequest},
     forge::ForgeState,
@@ -92,6 +92,9 @@ fn generate() -> String {
     // page when an account is signed in.
     c.visit::<crate::feedback::FeedbackSendRequest>();
     c.visit::<crate::feedback::FeedbackSent>();
+    // A call's summary run again by hand (Arugula #2173).
+    c.visit::<crate::calls::CallSummariseRequest>();
+    c.visit::<crate::calls::CallSummarised>();
     {
         use arugula_control_wire::feedback::*;
         c.visit::<FeedbackSubmit>();
@@ -114,6 +117,8 @@ fn generate() -> String {
     c.visit::<OpenConversationResponse>();
     c.visit::<ContinueConversationRequest>();
     c.visit::<ContinueConversationResponse>();
+    c.visit::<ConversationsViewRequest>();
+    c.visit::<ConversationsView>();
     c.visit::<NotifyRequest>();
     c.visit::<NotifyPref>();
     c.visit::<ShareRequest>();
@@ -123,6 +128,7 @@ fn generate() -> String {
     c.visit::<GuestInvite>();
     c.visit::<ForgeState>();
     c.visit::<crate::forge::PrFiles>();
+    c.visit::<crate::forge::ReviewThreads>();
     // Typed blocks (Arugula #1798): each one's config, state and calls.
     c.visit::<crate::block_wire::Broken>();
     macro_rules! wire_types {
@@ -141,6 +147,13 @@ fn generate() -> String {
         use arugula_control_wire::chat::*;
         c.visit::<ChatRooms>();
         c.visit::<ChatRoomDetail>();
+        // A room's call (Arugula #1921): ChatRoomCall comes with ChatRoom.
+        c.visit::<ChatCallTicket>();
+        // The characters the call bar may add (Arugula #2002).
+        c.visit::<CallCharacters>();
+        c.visit::<CallCharacterAdd>();
+        // The staff room's call with its chief of staff on (Arugula #2180).
+        c.visit::<ChatStaffCall>();
         c.visit::<ChatThreadAgents>();
         // What a PR or a thread shows of agents' watches on it (Arugula #1036).
         c.visit::<arugula_control_wire::watch::WatchesOn>();
@@ -181,6 +194,21 @@ fn generate() -> String {
         c.visit::<ChatSavedDone>();
         c.visit::<ChatTyping>();
     }
+    // A guided session on a room's call (Arugula #2240).
+    {
+        use arugula_control_wire::guided::*;
+        c.visit::<GuidedSession>();
+        c.visit::<GuidedQuery>();
+        c.visit::<GuidedStart>();
+        c.visit::<GuidedMove>();
+        c.visit::<GuidedMoved>();
+        // Its recording's machine, and its clips (Arugula #2244).
+        c.visit::<GuidedRecorders>();
+        c.visit::<GuidedRecordStart>();
+    }
+    // A project's member characters (Arugula #1908).
+    c.visit::<arugula_control_wire::sessions::ProjectCharacters>();
+    c.visit::<arugula_control_wire::sessions::CharacterVoice>();
     // The platform page's projects (M150).
     c.visit::<arugula_control_wire::projects::Projects>();
     {
@@ -327,6 +355,7 @@ fn generate() -> String {
     out.push_str(&ops_table());
     out.push_str(&flags_table());
     out.push_str(&kinds_table());
+    out.push_str(&characters_table());
     out.push_str(&wire_table(&cfg));
     out
 }
@@ -412,6 +441,45 @@ fn kinds_table() -> String {
     out.push_str(
         "} as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;\n",
     );
+    out
+}
+
+/// What each character template is (`arugula_proto::characters`, #1902),
+/// by its word: its title, its handle and what it does, who may own one,
+/// whether it speaks for its owner, the daemon features it needs and its
+/// voice; then the voices an owner picks from (#2008). Its recipe stays the
+/// daemon's.
+fn characters_table() -> String {
+    let s = |v: &str| serde_json::to_string(v).expect("a string serializes");
+    let list = |v: &[String]| format!("[{}]", v.iter().map(|f| s(f)).collect::<Vec<_>>().join(", "));
+    let mut out = String::from(
+        "\n/** What each character template is (`arugula_proto::characters`): its title, its\n * `@handle`, what it does, who may own one, what a machine needs to run it, its voice, and the grants it needs (Arugula #2189). */\nexport const CHARACTERS = {\n",
+    );
+    for t in crate::characters::templates() {
+        let owner: Vec<String> = t.owner.iter().map(|o| wire(o).trim_matches('"').to_owned()).collect();
+        out.push_str(&format!(
+            "  {}: {{ title: {}, handle: {}, about: {}, owner: {}, speaks_for_owner: {}, features: {}, voice: {}, grants: {{ project: {}, dms: {} }} }},\n",
+            s(&t.word),
+            s(&t.title),
+            s(&t.handle),
+            s(&t.about),
+            list(&owner),
+            t.speaks_for_owner,
+            list(&t.features),
+            s(&t.voice),
+            list(&t.grants.project),
+            list(&t.grants.dms),
+        ));
+    }
+    out.push_str(
+        "} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly (\"person\" | \"team\")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string; grants: { project: readonly string[]; dms: readonly string[] } }>;\n",
+    );
+    out.push_str("\n/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */\nexport const VOICES = [\n");
+    for (v, _) in crate::characters::KOKORO_VOICES {
+        let id = format!("{}:{v}", crate::characters::KOKORO);
+        out.push_str(&format!("  {{ id: {}, label: {} }},\n", s(&id), s(&crate::characters::voice_label(&id))));
+    }
+    out.push_str("] as const satisfies readonly { id: string; label: string }[];\n");
     out
 }
 

@@ -4,7 +4,9 @@
 // answer, escalated; a to-do's how) and answers in place: a question's
 // options, a permission's Allow/Deny, a folder's trust, an approval's
 // Start/Not now, a to-do's Done/Can't with a note, or (a question with no
-// options) a typed answer, sent as an option with no id. Answered, it is a dim
+// options) a typed answer, sent as an option with no id; a question whose
+// asker takes words too (`answer.typed`) offers "Something else…" beside its
+// options, which opens that box (Arugula #2048). Answered, it is a dim
 // receipt. A to-do's note is checked as it's typed: one that looks like a
 // secret says so, and isn't sent until it's gone. A teammate's row is
 // neutral: no tick, and its mark is dim, not amber (Arugula #1469). It holds
@@ -69,8 +71,10 @@ export interface Need {
   /** A board ask's why: Markdown, drawn as chat draws a message. */
   why?: string;
   /** `even`: no option is the default (a board's ask, whose answer starts
-   * work, #1593): each is a plain button, the recommended one labelled so. */
-  answer?: { via: "card" | "todo"; options?: NeedOption[]; even?: boolean };
+   * work, #1593): each is a plain button, the recommended one labelled so.
+   * `typed`: its asker takes your own words too, so "Something else…" opens
+   * a box beside the options (Arugula #2048). */
+  answer?: { via: "card" | "todo"; options?: NeedOption[]; even?: boolean; typed?: boolean };
   escalated?: boolean;
   /** A to-do's how: one string with newlines, copied as is. */
   how?: string;
@@ -170,6 +174,8 @@ export function NeedRow({
 }) {
   const [note, setNote] = useState("");
   const [copied, setCopied] = useState(false);
+  // "Something else…" pressed: the typed box shows beside the options.
+  const [other, setOther] = useState(false);
   const mine = need.for === "you";
   const todo = need.kind === "todo";
   const meta: ComponentChildren[] = [];
@@ -183,6 +189,18 @@ export function NeedRow({
   // The note's check, as it's typed: what it looks like, if a secret.
   const secret = todo ? looksSecret(note) : null;
   const options = need.answer?.options?.length ? need.answer.options : (DEFAULTS[need.kind] ?? []);
+  // Your own words, sent as an option with no id: the answer of a question
+  // with no options, or under its options once Something else… is pressed.
+  const typed = (
+    <>
+      <TextField label="Your answer" value={note} onInput={setNote} autoFocus={other} onEnter={() => note.trim() && onAnswer?.({ id: "", label: note.trim() })} data-need-typed />
+      <div class="k-row-actions">
+        <Button kind="primary" disabled={!note.trim()} onClick={() => onAnswer?.({ id: "", label: note.trim() })} data-need-send>
+          Send
+        </Button>
+      </div>
+    </>
+  );
   const copy = () => {
     void navigator.clipboard?.writeText(need.how ?? "");
     setCopied(true);
@@ -241,16 +259,7 @@ export function NeedRow({
           onEnter={() => !secret && onAnswer?.(options[0]!, note)}
         />
       ) : null}
-      {!ask && mine && !todo && !options.length && onAnswer ? (
-        <>
-          <TextField label="Your answer" value={note} onInput={setNote} onEnter={() => note.trim() && onAnswer?.({ id: "", label: note.trim() })} />
-          <div class="k-row-actions">
-            <Button kind="primary" disabled={!note.trim()} onClick={() => onAnswer?.({ id: "", label: note.trim() })}>
-              Send
-            </Button>
-          </div>
-        </>
-      ) : null}
+      {!ask && mine && !todo && !options.length && onAnswer ? typed : null}
       {!ask && ((mine && !held && options.length) || extra) ? (
         <div class="k-row-actions">
           {mine && !held
@@ -268,9 +277,15 @@ export function NeedRow({
                 </Button>
               ))
             : null}
+          {mine && !held && need.answer?.typed && !other && onAnswer ? (
+            <Button onClick={() => setOther(true)} data-need-other>
+              Something else…
+            </Button>
+          ) : null}
           {extra}
         </div>
       ) : null}
+      {!ask && mine && !todo && !held && options.length > 0 && other && onAnswer ? typed : null}
     </Row>
   );
 }

@@ -30,6 +30,8 @@ ureq = { version = "3", features = ["json"] }
 # Signing in binds the browser's yes to this app: a verifier only it holds.
 getrandom = "0.4"
 sha2 = "0.10"
+# A screen recording's name says when it started, in local time (screen.rs).
+jiff = "0.2"
 # What control pushes this device (notices.rs): RFC 8291, opened here with
 # the subscription's key, as a browser would.
 aes-gcm = "0.10"

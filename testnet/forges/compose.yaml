@@ -55,6 +55,11 @@ services:
         gitlab_rails['gitlab_shell_ssh_port'] = 22
         puma['worker_processes'] = 0
         sidekiq['concurrency'] = 5
+        # Each process keeps application settings in memory for 60s by
+        # default, so Sidekiq could deliver hooks with the settings from
+        # before up.sh allowlisted host.docker.internal (#2086). 0 has
+        # every process read the settings fresh.
+        gitlab_rails['application_settings_cache_seconds'] = 0
         prometheus_monitoring['enable'] = false
         gitlab_kas['enable'] = false
         registry['enable'] = false

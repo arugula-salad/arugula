@@ -103,7 +103,7 @@ function Sec({ id, summary, children }: { id: Id; summary?: string; children: Co
  * `grants`, the page's part of Agents; `children`, its sections about the
  * machine (its Name), listed before Advanced. */
 export function MachineSections({ client, away, grants, children }: { client: Client | null; away?: Away; grants?: ComponentChildren; children?: ComponentChildren }) {
-  useSubscribe((fn) => client?.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => client?.subscribe(fn) ?? (() => {}), [client]);
   const why: Away | undefined =
     away ??
     (!client?.connected || !client.state

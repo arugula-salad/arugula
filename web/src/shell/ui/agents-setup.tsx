@@ -10,12 +10,14 @@
 //
 // And the hooks alone (`turnOnHooks`, `POST /api/setup/hooks`): the hint
 // `claude-hooks` (../hints/hooks) on a terminal where Claude Code waits at
-// a permission prompt. The bell's empty drawer offers Getting started's
-// one click (`setUpClaude`).
+// a permission prompt, and `restartClaude` (Arugula #2164) on a terminal
+// whose Claude Code started before them (`claude-hooks-restart`). The
+// bell's empty drawer offers Getting started's one click (`setUpClaude`).
 
-import { opPath } from "../ops";
+import { OPS, opPath } from "../ops";
 import { useEffect, useState } from "preact/hooks";
 import type { Client } from "../client";
+import type { PaneId } from "../../shared/proto";
 import { openGettingStarted, withCode, type HooksPartial } from "./welcome";
 
 const SAID_KEY = "arugula.agents-nudge";
@@ -65,7 +67,7 @@ export function AgentsNudge({ client }: { client: Client }) {
   const [partial, setPartial] = useState<string | null>(null);
   useEffect(() => {
     if (!mine) return;
-    void agentsSetup().then((s) => {
+    void agentsSetup(client).then((s) => {
         const hooks = partialKey(s);
         if (!hooks || said().includes(hooks)) return;
         // Once: shown on this page until acted on, not on the next.
@@ -98,24 +100,37 @@ export function AgentsNudge({ client }: { client: Client }) {
   );
 }
 
-/** What the daemon says of its agents' setup (`/api/setup?part=agents`):
- * asked once per page, by the nudge and the hooks offer alike. */
-let setupHere: Promise<AgentsSetup | null> | null = null;
+/** What each client's daemon says of its agents' setup (`/api/setup?part=agents`):
+ * asked once per page, by the nudge and the hooks offer alike, through the
+ * client, so a daemon reached through control is asked too (Arugula #2164). */
+const setupOf = new WeakMap<Client, Promise<AgentsSetup | null>>();
 
-function agentsSetup(): Promise<AgentsSetup | null> {
-  setupHere ??= fetch(`${opPath("setup.get")}?part=agents`)
-    .then((r) => (r.ok ? (r.json() as Promise<AgentsSetup>) : null))
-    .catch(() => null);
-  return setupHere;
+function agentsSetup(client: Client): Promise<AgentsSetup | null> {
+  let s = setupOf.get(client);
+  if (!s) {
+    s = client
+      .request("GET", `${opPath("setup.get")}?part=agents`)
+      .then((r) => (r.ok ? r.json<AgentsSetup>() : null))
+      .catch(() => null);
+    setupOf.set(client, s);
+  }
+  return s;
 }
 
-/** Whether Claude Code's settings have Arugula's hooks, as the daemon last
- * said (or since a click here added them). */
-let hooksHere: Promise<boolean> | null = null;
-
-export function hooksInstalled(): Promise<boolean> {
-  hooksHere ??= agentsSetup().then((s) => s?.claude.hooks !== false);
-  return hooksHere;
+/** Whether Claude Code's settings on the client's machine have Arugula's
+ * hooks, and whether something stops Claude Code running them: from
+ * Getting started's answer the first time, then from `?part=hooks` (a file
+ * read), asked again when the page has reason to think they changed. Null
+ * when the daemon didn't say. */
+export async function hooksSaid(client: Client, again = false): Promise<{ on: boolean; blocked: boolean } | null> {
+  const s = again
+    ? await client
+        .request("GET", `${opPath("setup.get")}?part=hooks`)
+        .then((r) => (r.ok ? r.json<AgentsSetup>() : null))
+        .catch(() => null)
+    : await agentsSetup(client);
+  if (!s?.claude || s.claude.hooks === undefined) return null;
+  return { on: s.claude.hooks, blocked: !!s.claude.hooks_blocked };
 }
 
 /** Getting started's one click for Claude Code (`POST
@@ -125,17 +140,29 @@ export async function setUpClaude(): Promise<{ ok: boolean; said: string }> {
   const o = await fetch(opPath("setup.agent", { kind: "claude" }), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
     .then((r) => r.json() as Promise<{ ok: boolean; error?: string; done?: string[] }>)
     .catch((e: unknown) => ({ ok: false, error: String(e), done: [] }));
-  if (o.ok) hooksHere = Promise.resolve(true);
   const hooks = o.done?.find((d) => d.includes("hooks")) ?? o.done?.[0];
   return { ok: o.ok, said: o.ok ? (hooks ?? "Set up.") : (o.error ?? "Setting it up didn't work.") };
 }
 
 /** The hooks offer's one click (`POST /api/setup/hooks`: `arugula hooks
- * install`, nothing else), said in a toast that names the file it changed. */
-export async function turnOnHooks(client: Client) {
-  const o = await fetch(opPath("setup.hooks"), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })
-    .then((r) => r.json() as Promise<{ ok: boolean; error?: string; fix?: string; done?: string[] }>)
-    .catch((e: unknown) => ({ ok: false, error: String(e), fix: undefined, done: [] }));
-  if (o.ok) hooksHere = Promise.resolve(true);
+ * install`, nothing else), said in a toast that names the file it changed.
+ * Whether it worked. */
+export async function turnOnHooks(client: Client): Promise<boolean> {
+  type Said = { ok: boolean; error?: string; fix?: string; done?: string[] };
+  const o = await client
+    .request(OPS["setup.hooks"].method, opPath("setup.hooks"), {})
+    .then((r) => r.json<Said>())
+    .catch((e: unknown): Said => ({ ok: false, error: String(e) }));
   client.toast(o.ok ? (o.done ?? []).join(" ") || "Claude Code has Arugula's hooks." : `Couldn't turn them on: ${o.error ?? "it didn't say why"}${o.fix ? `. Run ${o.fix}` : ""}`);
+  return o.ok;
+}
+
+/** Arugula #2164: the Claude Code in `pane`, started again there on its
+ * conversation (`POST /api/panes/N/restart-agent`), so it loads the hooks.
+ * Only on a click; a refusal is said in a toast. */
+export async function restartClaude(client: Client, pane: PaneId) {
+  const r = await client.request(OPS["pane.restart_agent"].method, opPath("pane.restart_agent", { id: pane }), {}).catch(() => null);
+  if (r?.ok) return;
+  const why = await r?.json<{ error?: string }>().then((v) => v.error).catch(() => undefined);
+  client.toast(`Couldn't restart Claude Code: ${why ?? "it didn't say why"}`);
 }

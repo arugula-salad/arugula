@@ -127,7 +127,7 @@ impl Handle for PaneFollowUp {
         }
         match app.mux.api(|r| Api::FollowUp(id, req.text, by, None, r)).await {
             Some(Ok(now)) => {
-                let held = !now && crate::agent_mentions::unhooked(app, id).await;
+                let held = !now && crate::agent_mentions::deaf(app, id).await;
                 Ok(FollowedUp { delivered: now, held })
             }
             Some(Err(e)) => Err(bad(e).into()),

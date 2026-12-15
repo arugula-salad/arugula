@@ -126,6 +126,8 @@ impl Request for crate::api::Empty {
 
 impl Request for crate::flags::FlagSetRequest {}
 
+impl Request for crate::api::ClaudeLoginCode {}
+
 impl Request for crate::telemetry::TelemetrySetRequest {}
 
 impl Request for crate::sharing::SharingSetRequest {}
@@ -133,6 +135,8 @@ impl Request for crate::sharing::SharingSetRequest {}
 impl Request for crate::telemetry::TelemetryNoteRequest {}
 
 impl Request for crate::feedback::FeedbackSendRequest {}
+
+impl Request for crate::calls::CallSummariseRequest {}
 
 impl Request for crate::api::WaitRequest {}
 
@@ -186,6 +190,8 @@ impl Request for crate::api::PaneConversationQuery {}
 impl Request for crate::api::OpenConversationRequest {}
 
 impl Request for crate::api::ContinueConversationRequest {}
+
+impl Request for crate::api::ConversationsViewRequest {}
 
 impl Request for crate::api::DocOpenRequest {}
 
@@ -283,12 +289,16 @@ macro_rules! every_op {
         $m!($crate::op::ops::ClosePane);
         $m!($crate::op::ops::ShellEnvGet);
         $m!($crate::op::ops::ShellEnvRefresh);
+        $m!($crate::op::ops::ClaudeLoginStart);
+        $m!($crate::op::ops::ClaudeLoginFinish);
+        $m!($crate::op::ops::ClaudeLoginCancel);
         $m!($crate::op::ops::FlagsList);
         $m!($crate::op::ops::FlagSet);
         $m!($crate::op::ops::TelemetryGet);
         $m!($crate::op::ops::TelemetrySet);
         $m!($crate::op::ops::TelemetryNote);
         $m!($crate::op::ops::FeedbackSend);
+        $m!($crate::op::ops::CallSummarise);
         $m!($crate::op::ops::SharingGet);
         $m!($crate::op::ops::SharingSet);
         $m!($crate::op::ops::RemoteSessionsList);
@@ -345,9 +355,11 @@ macro_rules! every_op {
         $m!($crate::op::ops::ConversationsList);
         $m!($crate::op::ops::ConversationOpen);
         $m!($crate::op::ops::ConversationContinue);
+        $m!($crate::op::ops::ConversationsViewSet);
         $m!($crate::op::ops::PaneSessionSignal);
         $m!($crate::op::ops::ConversationSessionSignal);
         $m!($crate::op::ops::PaneConversationOf);
+        $m!($crate::op::ops::PaneRestartAgent);
         $m!($crate::op::ops::MachinesList);
         $m!($crate::op::ops::MachineReset);
         $m!($crate::op::ops::PushKeyGet);
@@ -411,19 +423,20 @@ pub mod ops {
         api::{
             AccessView, AclSetRequest, AcpAgent, AcpAgents, Adapters, AgentCan, AgentsInventory, AskAnswer, AskRequest,
             AttentionRequest, ContinueConversationRequest, ContinueConversationResponse, ConversationList,
-            ConversationsQuery, DetectionAnswer, DocAsset, DocContent, DocLinkUrl, DocMoveRequest, DocMoved,
-            DocOpenRequest, DocOpened, DocPreview, DocRow, DocShareRequest, DocTeams, DriverEntry, Empty, FollowUpAck,
-            FollowUpRequest, FollowedUp, FollowerLinkRequest, GuestInvite, GuestInviteRequest, IdeDiffs,
-            IdeDiffsRequest, IdeInfo, IdeMentionRequest, IdeMentioned, InboxAnswer, InstallAdapterRequest,
-            InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest, MentionsRequest,
-            MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest, NvimHelpRequest,
-            NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved, NvimTheme,
-            NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneConversation, PaneConversationQuery,
-            PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process, PromptRequest,
-            PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink, Share,
-            ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
+            ConversationsQuery, ConversationsView, ConversationsViewRequest, DetectionAnswer, DocAsset, DocContent,
+            DocLinkUrl, DocMoveRequest, DocMoved, DocOpenRequest, DocOpened, DocPreview, DocRow, DocShareRequest,
+            DocTeams, DriverEntry, Empty, FollowUpAck, FollowUpRequest, FollowedUp, FollowerLinkRequest, GuestInvite,
+            GuestInviteRequest, IdeDiffs, IdeDiffsRequest, IdeInfo, IdeMentionRequest, IdeMentioned, InboxAnswer,
+            InstallAdapterRequest, InviteRequest, Invited, KeysRequest, LinkRequest, LinksQuery, McpTokenRequest,
+            MentionsRequest, MouseRequest, NotifyPref, NotifyRequest, NvimBlockOpened, NvimBlockRequest,
+            NvimHelpRequest, NvimOpenRequest, NvimOpened, NvimPluginCopies, NvimPluginInstalled, NvimPluginRemoved,
+            NvimTheme, NvimThemed, OpenConversationRequest, OpenConversationResponse, PaneConversation,
+            PaneConversationQuery, PaneDiff, PaneSummary, PermitAnswer, PermitRequest, Ports, PortsQuery, Process,
+            PromptRequest, PromptResult, PushKey, PushSubscriptions, Rules, RunResponse, SendRequest, SessionLink,
+            Share, ShareRequest, ShellEnv, SigninLink, StudioApps, StudioLoggedIn, StudioLoginRequest, StudioStatus,
             Subscription, TeamPins, TeamPinsRequest, TokenInfo, WaitRequest, WaitResult, WithdrawRequest,
         },
+        calls::{CallSummariseRequest, CallSummarised},
         feedback::{FeedbackSendRequest, FeedbackSent},
         flags::{FlagInfo, FlagSetRequest},
         hosts::SandboxList,
@@ -485,6 +498,53 @@ pub mod ops {
         type Path = ();
         type Req = Empty;
         type Res = ShellEnv;
+    }
+
+    /// `POST /api/hosted/claude-login` (Arugula #2203): on a cloud
+    /// workspace's box, start Sign in with Claude: its `claude setup-token`,
+    /// answering the claude.ai link to open. The owner's: on a box, the
+    /// project's owners, who set its keys.
+    pub struct ClaudeLoginStart;
+
+    impl Op for ClaudeLoginStart {
+        const NAME: &'static str = "claude_login.start";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/hosted/claude-login";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = Empty;
+        type Res = crate::api::ClaudeLoginLink;
+    }
+
+    /// `POST /api/hosted/claude-login/code` (Arugula #2203): the code
+    /// claude.ai showed, answering the Claude plan's token, which the page
+    /// sets as the project's Anthropic key. Never kept on the box.
+    pub struct ClaudeLoginFinish;
+
+    impl Op for ClaudeLoginFinish {
+        const NAME: &'static str = "claude_login.finish";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/hosted/claude-login/code";
+        const ACCESS: Access = Access::Owner;
+        // Its answer is a credential.
+        const CREDENTIAL: bool = true;
+        type Path = ();
+        type Req = crate::api::ClaudeLoginCode;
+        type Res = crate::api::ClaudeLoginToken;
+    }
+
+    /// `DELETE /api/hosted/claude-login` (Arugula #2203): end the sign-in
+    /// under way.
+    pub struct ClaudeLoginCancel;
+
+    impl Op for ClaudeLoginCancel {
+        const NAME: &'static str = "claude_login.cancel";
+        const METHOD: Method = Method::Delete;
+        const PATH: &'static str = "/api/hosted/claude-login";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = Empty;
+        type Res = Empty;
     }
 
     /// `GET /api/flags` (#464): every flag with its state, for the owner's
@@ -575,6 +635,23 @@ pub mod ops {
         type Path = ();
         type Req = FeedbackSendRequest;
         type Res = FeedbackSent;
+    }
+
+    /// `POST /api/calls/summary` (Arugula #2173): summarise a room's call
+    /// again, from its transcript posts up to `to`, on the machine that
+    /// transcribed it (`arugula calls summarise`): for a call whose summary
+    /// never ran. Control gives the ticket, only to a machine of the
+    /// account that transcribed the call, and once per call.
+    pub struct CallSummarise;
+
+    impl Op for CallSummarise {
+        const NAME: &'static str = "calls.summarise";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/calls/summary";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = CallSummariseRequest;
+        type Res = CallSummarised;
     }
 
     /// `GET /api/sharing` (native #205): the machine's sharing settings
@@ -1430,6 +1507,23 @@ pub mod ops {
         type Res = PaneConversation;
     }
 
+    /// `POST /api/panes/N/restart-agent` (Arugula #2164): the Claude Code
+    /// a terminal pane runs, stopped gently and started again in the same
+    /// pane with `claude --resume` on its conversation, so it loads
+    /// Arugula's hooks installed since it started. Only on a click.
+    pub struct PaneRestartAgent;
+
+    impl Op for PaneRestartAgent {
+        const NAME: &'static str = "pane.restart_agent";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/panes/{id}/restart-agent";
+        const ACCESS: Access = Access::Owner;
+        const DRIVES: bool = true;
+        type Path = PaneId;
+        type Req = Empty;
+        type Res = Empty;
+    }
+
     /// `POST /api/conversations/open` (M33): a conversation as an agent
     /// block, stopped, showing its transcript; the block that already has
     /// it, if one does. `then` continues or forks it.
@@ -1459,6 +1553,22 @@ pub mod ops {
         type Path = ();
         type Req = ContinueConversationRequest;
         type Res = ContinueConversationResponse;
+    }
+
+    /// `POST /api/conversations/view` (Arugula #2135): Your work folded to
+    /// one line or opened, a folder hidden from it or shown again. Kept on
+    /// this machine for its owner, so every browser, phone and app that
+    /// reaches it sees the same; `conversations.list` answers it too.
+    pub struct ConversationsViewSet;
+
+    impl Op for ConversationsViewSet {
+        const NAME: &'static str = "conversations.view";
+        const METHOD: Method = Method::Post;
+        const PATH: &'static str = "/api/conversations/view";
+        const ACCESS: Access = Access::Owner;
+        type Path = ();
+        type Req = ConversationsViewRequest;
+        type Res = ConversationsView;
     }
 
     /// `GET /api/machines`: the machines panes run on (`arugula machines`).
@@ -2183,6 +2293,7 @@ mod tests {
             ("detection", ops::PaneDetection::path(&7)),
             ("diff", ops::PaneDiffOf::path(&7)),
             ("conversation", ops::PaneConversationOf::path(&7)),
+            ("restart-agent", ops::PaneRestartAgent::path(&7)),
             ("drivers", ops::PaneDrivers::path(&7)),
             ("nvim", ops::PaneNvimOpen::path(&7)),
             ("nvim-block", ops::NvimBlockOpen::path(&7)),

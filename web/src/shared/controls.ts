@@ -103,6 +103,15 @@ export const CONTROLS = {
   "chat.agents-next": { label: "The next agents' room", where: "chat", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
   "chat.agents-prev": { label: "The agents' room before", where: "chat", verb: "prev", keys: both("key:k") },
   "chat.staff": { label: "Your chief of staff", where: "chat", verb: "staff", chip: "chief of staff", keys: both("key:s") },
+  // A thread's voice call (Arugula #1921).
+  "chat.call": { label: "Start or join the room's call", where: "chat", verb: "call", chip: "call", keys: both("key:p") },
+  "chat.call-mute": { label: "Mute or unmute yourself in the call", where: "chat", verb: "mute", chip: "mute", keys: both("key:u") },
+  "chat.call-leave": { label: "Leave the call", where: "chat", verb: "leave", keys: none },
+  // A guided session on the call (Arugula #2241): its step, for everyone on it.
+  "chat.guided-next": { label: "The guided session's next step", where: "chat", verb: "step-next", keys: both("key:.") },
+  "chat.guided-back": { label: "The guided session's step before", where: "chat", verb: "step-back", keys: both("key:,") },
+  // Held, what you say is a note on its step (Arugula #2257): a new one.
+  "chat.guided-note": { label: "Hold to note on the guided session's step", where: "chat", verb: "new", keys: both("key:n") },
 
   // A pull request or issue block in the machine's workspace (Arugula #1629),
   // while focus is in it: answer a review asked of you, comment, merge.
@@ -110,6 +119,8 @@ export const CONTROLS = {
   "forge.changes": { label: "Request changes", where: "workspace", verb: "decline", keys: both("key:x") },
   "forge.comment": { label: "Comment", where: "workspace", verb: "comment", keys: both("key:c") },
   "forge.merge": { label: "Merge…", where: "workspace", verb: "merge", keys: both("Shift+key:m"), hint: range("M") },
+  "forge.next-file": { label: "The next file you haven't viewed", where: "workspace", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
+  "forge.prev-file": { label: "The file before you haven't viewed", where: "workspace", verb: "prev", keys: both("key:k") },
 
   // The agent panel
   "panel-focus": { label: "Focus the agent panel", where: "panel", verb: "panel", core: true, chip: "panel", keys: both("key:l") },

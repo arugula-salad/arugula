@@ -50,8 +50,9 @@ function workFound(w: BoardWorkItem): F | null {
 export function usePlaceSources(project: string, own: Own = {}, here?: string, place?: string): Source<LayoutNewPane>[] {
   const api = usePlatformApi();
   useSubscribe((fn) => chat.subscribe(fn));
-  useSubscribe((fn) => api.subscribe(fn));
-  useSubscribe((fn) => api.machinePanes?.watch(fn) ?? (() => {}));
+  // The machine page swaps its api with the machine (Arugula #2017).
+  useSubscribe((fn) => api.subscribe(fn), [api.subscribe]);
+  useSubscribe((fn) => api.machinePanes?.watch(fn) ?? (() => {}), [api.machinePanes]);
   const [docs, setDocs] = useState<F[] | null>(null);
   const [work, setWork] = useState<F[] | null>(null);
   const [boardList, setBoardList] = useState<F[] | null>(null);

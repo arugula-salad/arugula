@@ -12,8 +12,9 @@
 // room (#1341), and asleep or led by no one, run elsewhere (#1453, #1472,
 // #1500).
 // And on a phone, one column with Needs you on top.
-import { devices, expect, test } from "@playwright/test";
-import { B, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
+import { devices, expect, test, type Page } from "@playwright/test";
+import { TEAM_PROJECT_GRANTS } from "../src/platform/settings/grants";
+import { B, board, chatOn, cli, hookInput, LATER, overview, OV_FIRST, ovView, P, proposing, RUN, spyOpened, opened, staffRoomOn, startsOnLaptop, START, suiteHost } from "./overview-fixture";
 
 // A page a route fulfils has no address of its own, so Chrome counts it as
 // public and won't let it reach the daemon on loopback without this.
@@ -23,7 +24,7 @@ test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("two thirds and one third: the title line, Boards as a ledger with the still ones in view, Running; Needs you over the panel on the right", async ({ page }, info) => {
-    await overview(page);
+    const { term } = await overview(page);
     const main = page.locator("[data-ov-main]");
     await expect(main.locator("h1")).toHaveText("Arugula");
     await expect(main.locator("[data-ov-stats]")).toHaveText(/^\d+ working · 0 failing · 0 done today$/);
@@ -47,6 +48,9 @@ test.describe("on a computer", () => {
     const here = [...said.matchAll(/(\d+) (?:agent|server|shell|app)s?/g)].reduce((n, m) => n + Number(m[1]), 0);
     const elsewhere = Number(/(\d+) elsewhere/.exec(said)?.[1] ?? 0);
     await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere));
+    // A pane that starts after the page has its fleet counts there too: the top bar hears the fleet that boot hands it late (Arugula #2017).
+    await page.evaluate((pane) => (window as unknown as { __app: { client: { intent(i: unknown): void } } }).__app.client.intent({ op: "split", pane, edge: "right" }), term);
+    await expect(page.locator("[data-open-running]")).toHaveAttribute("data-open-running", String(here + elsewhere + 1));
     // The ledger's last column holds a day with its year (the fixture's boards are from 1970), unclipped (Arugula #1735).
     const last = launch.locator("[data-ov-board-last]");
     await expect(last).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
@@ -105,6 +109,20 @@ test.describe("on a computer", () => {
     expect(mine(/^GET \/api\/projects\/[^/]+\/boards\/views$/)).toHaveLength(1);
     expect(mine(/^GET \/api\/boards\//)).toHaveLength(0);
     expect(await opened(page)).toEqual([]);
+  });
+
+  test("a board closed this week waits for the open ones' views, so the list draws in one step (Arugula #2043)", async ({ page }) => {
+    let release!: () => void;
+    const hold = new Promise<void>((done) => (release = done));
+    const closed = { ...board("brd_e2e2shipped", "Shipped"), closed_at: Date.now() - 86_400_000 };
+    await overview(page, null, false, undefined, hold, [closed]);
+    // The list has answered, the views haven't: no row at all, not the closed one alone.
+    await expect(page.locator("[data-ov-boards]")).toHaveAttribute("aria-busy", "true");
+    await expect.poll(() => page.evaluate(() => performance.getEntriesByType("resource").some((e) => /\/boards$/.test(e.name)))).toBe(true);
+    await expect(page.locator("[data-ov-board]")).toHaveCount(0);
+    release();
+    await expect(page.locator("[data-ov-board]")).toHaveCount(3);
+    await expect(page.locator("[data-ov-board][data-closed]")).toHaveCount(1);
   });
 
   test("until the boards' views land the title line says it's reading them, never 0 working (Arugula #1380)", async ({ page }) => {
@@ -255,34 +273,93 @@ test.describe("on a computer", () => {
     await expect(head).toContainText("no one leads it");
   });
 
-  test("with no staff room in a personal project, the chief of staff's tab says what to do instead of Start; a team's project keeps Start (Arugula #1727)", async ({ page }) => {
+  test("with no staff room in a personal project, the chief of staff's tab is Start, for all of the person's personal projects; a team's project keeps its own (Arugula #1909)", async ({ page }) => {
     await overview(page);
     const panel = page.locator("[data-kit=panel]");
     const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
     await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
     await chatOn(page);
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveText(
-      "A chief of staff needs a team project, and this one is personal. Make a team with Make a team… in your account menu (one person is fine), move this project into it with Move… in its settings, then start the chief of staff again.",
-    );
-    await expect(start.locator("[data-ov-staff-go]")).toHaveCount(0);
-    // Make a team for this project… asks for its name, moving this one in (Arugula #1709).
-    await start.locator("[data-ov-staff-new-team]").click();
-    const make = page.locator("[data-new-team]");
-    await expect(make.locator("[data-new-team-move]")).toBeChecked();
-    await expect(make).toContainText("Move Arugula into it");
-    await make.getByRole("button", { name: "Cancel" }).click();
-    await expect(make).toHaveCount(0);
-    // Moved into a team: Start is back.
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("It's your way into Arugula: the agent you talk to the whole time, about anything in your personal projects");
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    // Its home is the one of all the reader's personal projects: its room
+    // is in place of Start.
+    await page.evaluate(() => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+      const c = (window as unknown as { __chat: { rooms: unknown[]; emit(): void } }).__chat;
+      c.rooms = [...c.rooms, room];
+      c.emit();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+    await expect(start).toHaveCount(0);
+    await page.evaluate(() => {
+      const c = (window as unknown as { __chat: { rooms: { id: string }[]; emit(): void } }).__chat;
+      c.rooms = c.rooms.filter((r) => r.id !== "dm_home");
+      c.emit();
+    });
+    // Moved into a team: still Start, for that project.
     const team = { ...mine, owner: { kind: "team", id: "t", name: "Crew" } };
     await page.evaluate((team) => {
       const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
       w.__projects([team]);
       w.__chat.emit();
     }, team);
-    await expect(start.locator("[data-ov-staff-personal]")).toHaveCount(0);
-    await expect(start.locator("[data-ov-staff-new-team]")).toHaveCount(0);
+    await expect(start.locator("[data-ov-staff-about]")).toContainText("It's your way into Arugula: the agent you talk to the whole time, about anything in this project");
     await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+  });
+
+  test("Start in a personal project its machine has no grants over asks once for all it needs there, gives just those, and starts it (Arugula #1944, #2189)", async ({ page }) => {
+    await startsWithProjectGrants(page, { kind: "personal", account: "a1" });
+  });
+
+  test("Start in a team project its machine has no grants over asks the same, for that project only (Arugula #1944, #1978)", async ({ page }) => {
+    test.skip(!TEAM_PROJECT_GRANTS, "a team project's Start asks for the DM grants alone until that's decided");
+    await startsWithProjectGrants(page, { kind: "team", id: "t", name: "Crew" });
+  });
+
+  test("with chat off, a personal project's chief of staff's tab is still Start, then the home's room control lists; a team's project says chat is off (Arugula #1935)", async ({ page }) => {
+    await overview(page);
+    const panel = page.locator("[data-kit=panel]");
+    const mine = { id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } };
+    await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
+    await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
+    const start = panel.locator("[data-ov-staff-start]");
+    await expect(start.locator("[data-ov-staff-go]")).toBeVisible();
+    await expect(panel.locator("[data-panel-chat-off]")).toHaveCount(0);
+    // Control says chat is off, and lists the reader's home all the same.
+    await page.evaluate(async () => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 1, mentions: 0, wants: 1, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true };
+      const said = [{ seq: 1, at: Date.now() - 60_000, author: "acct_me", name: "Me's agent on geek", text: "Your personal projects are quiet.", quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: { machine: "m_geek", machine_name: "geek" }, reactions: [], files: [], pinned: false, also: false }];
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        // Only a page that asks for it (`?home=1`): the rest still hear 403 `chat_off`.
+        if (url.pathname === "/api/chat" && url.searchParams.get("home") === "1") return json({ rooms: [room], threads_unread: 0, threads_mentions: 0, threads_by_room: [], chat_off: true });
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: said, more: false });
+        return before(input, init);
+      };
+      await (window as unknown as { __chat: { check(): Promise<void> } }).__chat.check();
+    });
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toContainText("Your personal projects are quiet.");
+    await expect(start).toHaveCount(0);
+    // Chat stays off for the rest.
+    expect(await page.evaluate(() => (window as unknown as { __chat: { on: boolean | null } }).__chat.on)).toBe(false);
+    // A team's project: the home isn't its room, and its chat is off.
+    await page.evaluate((team) => {
+      const w = window as unknown as { __projects(p: unknown[]): void; __chat: { emit(): void } };
+      w.__projects([team]);
+      w.__chat.emit();
+    }, { ...mine, owner: { kind: "team", id: "t", name: "Crew" } });
+    await expect(panel.locator("[data-panel-chat-off]")).toBeVisible();
+    await expect(start).toHaveCount(0);
   });
 
   test("with no staff room, the chief of staff's tab is Start: what it does and this computer to run it on; Start calls start_agent there, and the tab becomes its room with its head (Arugula #1341)", async ({ page }) => {
@@ -298,12 +375,12 @@ test.describe("on a computer", () => {
     await expect(panel.locator('[data-tab-x="chief"]')).toHaveCount(0);
     await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "none");
     const start = panel.locator("[data-ov-staff-start]");
-    await expect(start.getByRole("heading")).toHaveText("Start your chief of staff");
+    await expect(start.getByRole("heading")).toHaveText("Meet your chief of staff");
     // The suite's daemon is the only machine, this page's own, and new enough.
     const host = await suiteHost(page);
     await expect(start.locator("[data-ov-staff-machine-one]")).toHaveText(`On ${host} (this computer)`);
 
-    // Start asks the machine, over this page's connection to it, as its owner: start_agent, recipe chief-of-staff, in the project.
+    // Start asks the machine, over this page's connection to it, as its owner: start_agent, character cos, in the project.
     const calls: unknown[] = [];
     page.on("request", (r) => void (new URL(r.url()).pathname === "/api/mcp/call" && calls.push(r.postDataJSON())));
     // This daemon has joined no Arugula cloud, so it can't choose the project: it says so, and nothing starts.
@@ -312,7 +389,7 @@ test.describe("on a computer", () => {
     await start.locator("[data-ov-staff-go]").click();
     await expect(start.locator("[data-ov-staff-failed]")).toBeVisible();
     await expect(start.locator("[data-ov-staff-failed]")).not.toBeEmpty();
-    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+    expect(calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
     expect(await paneCount()).toBe(before);
     await expect(start.locator("[data-ov-staff-go]")).toBeEnabled();
 
@@ -360,8 +437,15 @@ test.describe("on a computer", () => {
     await expect(machine).toHaveValue(host);
     await expect(move.locator("[data-ov-staff-cannot]")).toHaveCount(0);
     await expect(move.locator("[data-ov-staff-go]")).toHaveText("Run it on another machine");
-    // Restart is for one that runs: not while it's asleep, so no ⋯.
-    await expect(panel.locator("[data-panel-head-more]")).toHaveCount(0);
+    // Restart is for one that runs: not while it's asleep. Its ⋯ is there
+    // only with Voice, when control lists its character (Arugula #2008).
+    const more = panel.locator("[data-panel-head-more]");
+    if (await more.count()) {
+      await more.click();
+      await expect(page.getByRole("menuitem", { name: "Voice" })).toBeVisible();
+      await expect(page.getByRole("menuitem", { name: /^Restart/ })).toHaveCount(0);
+      await page.keyboard.press("Escape");
+    }
     await machine.selectOption("laptop");
     await startsOnLaptop(page, move, head, "It leads your person's staff room in Arugula. Session Chief of staff · Arugula on pi led it before: it's told to stand down");
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
@@ -458,13 +542,116 @@ test.describe("on a computer", () => {
     await restart.locator("[data-ov-staff-restart-go]").click();
     await restart.locator("[data-ov-staff-allow]").click();
     await expect.poll(() => calls.map((c) => c.tool)).toEqual(["start_agent"]);
-    expect(calls[0].arguments).toEqual({ agent: "claude", recipe: "chief-of-staff", project: P, prompt: "" });
+    expect(calls[0].arguments).toEqual({ agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" });
     expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
     await expect.poll(lead).toEqual({ machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
     await expect(head).toHaveAttribute("data-panel-state", "idle");
     await expect(restart).toHaveCount(0);
     await panel.locator("[data-panel-head-more]").click();
     await expect(page.getByRole("menuitem", { name: /^Restart/ })).toBeEnabled();
+  });
+
+  test("a chief of staff running without the grants it needs asks for all of them on one card; Permissions in its ⋯ switches one off, which stays off, and on again (Arugula #2189, #2168)", async ({ page }, info) => {
+    // Control's grants for the reader, as Allow and the switches change them.
+    const grants: { id: string; subject: unknown; power: string; scope: { kind: string; id?: string }; live: boolean; revoked_at?: number }[] = [];
+    const given: unknown[] = [];
+    const revoked: string[] = [];
+    await page.route("**/api/grants", (r) => {
+      if (r.request().method() !== "POST") return r.fulfill({ json: { grants } });
+      const g = r.request().postDataJSON() as { daemon: string; power: string; scope: { kind: string; id?: string } };
+      given.push(g);
+      grants.push({ id: `g${grants.length}`, subject: { kind: "daemon", id: g.daemon, name: "laptop" }, power: g.power, scope: g.scope.kind === "account" ? { kind: "account", id: "acct_a" } : g.scope, live: true });
+      return r.fulfill({ json: {} });
+    });
+    await page.route("**/api/grants/*/revoke", (r) => {
+      const id = decodeURIComponent(new URL(r.request().url()).pathname.split("/")[3]!);
+      revoked.push(id);
+      const g = grants.find((x) => x.id === id)!;
+      g.live = false;
+      g.revoked_at = 1;
+      return r.fulfill({ json: {} });
+    });
+    // Started by an agent (start_agent, character cos): it leads, with no grant given.
+    const { head } = await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "Chief of staff · Arugula" });
+    const panel = page.locator("[data-kit=panel]");
+    await expect(head).toHaveAttribute("data-panel-state", "idle");
+    // Start's one card, over its room: everything its template needs, on by default.
+    const needs = panel.locator('[data-ov-staff-needs="laptop"]');
+    await expect(needs).toContainText("Let laptop's chief of staff work in");
+    await expect(needs.locator("[data-ov-staff-gives] li")).toHaveCount(8);
+    await page.screenshot({ path: info.outputPath("panel-chief-needs.png") });
+    await needs.locator("[data-ov-staff-allow]").click();
+    await expect(needs).toHaveCount(0);
+    // Reads and writes boards, posts, files issues and writes Docs: as the reader, for laptop only.
+    const scope = (g: unknown) => (g as { scope: { kind: string } }).scope.kind;
+    expect(new Set(given.map((g) => (g as { daemon: string }).daemon))).toEqual(new Set(["m_laptop"]));
+    expect(given.filter((g) => scope(g) === "account").map((g) => (g as { power: string }).power)).toEqual(["threads.read", "threads.post"]);
+    expect(given.filter((g) => scope(g) === "project").map((g) => (g as { power: string }).power)).toEqual(["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"]);
+    // Permissions, in its ⋯: a switch for each, all on.
+    await panel.locator("[data-panel-head-more]").click();
+    await page.getByRole("menuitem", { name: /^Permissions/ }).click();
+    const perms = panel.locator('[data-ov-staff-grants="laptop"]');
+    const boards = perms.locator('[data-ov-staff-perm="project/boards.write"] [role=switch]');
+    await expect(perms.locator("[role=switch]")).toHaveCount(8);
+    await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(8);
+    await expect(boards).toContainText("Work on boards in");
+    await page.screenshot({ path: info.outputPath("panel-chief-permissions.png") });
+    // It says plainly they're the machine's grants, for all its agents.
+    await expect(perms.locator("[data-ov-staff-perms-scope]")).toContainText("Each applies to all of laptop's agents in");
+    // Off asks first, naming who else loses it; Keep it revokes nothing.
+    const confirm = perms.locator('[data-ov-staff-perm-confirm="project/boards.write"]');
+    await boards.click();
+    await expect(confirm).toContainText("for all of laptop's agents? Its chief of staff, board leads and issue agents there all lose it.");
+    await confirm.locator("[data-ov-staff-perm-keep]").click();
+    await expect(confirm).toHaveCount(0);
+    await expect(boards).toHaveAttribute("aria-checked", "true");
+    expect(revoked).toEqual([]);
+    // Switch off: that one grant is revoked, and the tab doesn't ask for it again.
+    await boards.click();
+    await page.screenshot({ path: info.outputPath("panel-chief-switch-off.png") });
+    await confirm.locator("[data-ov-staff-perm-off]").click();
+    await expect(boards).toHaveAttribute("aria-checked", "false");
+    expect(revoked).toEqual([grants.find((g) => g.power === "boards.write")!.id]);
+    await expect(perms.locator('[role=switch][aria-checked="true"]')).toHaveCount(7);
+    await expect(needs).toHaveCount(0);
+    // On again: given again.
+    const before = given.length;
+    await boards.click();
+    await expect(boards).toHaveAttribute("aria-checked", "true");
+    expect(given.slice(before)).toEqual([{ daemon: "m_laptop", power: "boards.write", scope: { kind: "project", id: P } }]);
+  });
+
+  test("Voice in the chief of staff's ⋯ shows its template's voice, picks another through control, and goes back to the default (Arugula #2008)", async ({ page }, info) => {
+    const row = { id: "chr_mine", template: "cos", zone: "team:t", project: P, session: "Chief of staff · Arugula", owner: "account:a", owner_name: "Ana", mine: true };
+    await page.route(`**/api/projects/${P}/characters`, (r) => r.fulfill({ json: { characters: [row] } }));
+    const puts: unknown[] = [];
+    let refuse = false;
+    await page.route("**/api/characters/chr_mine/voice", (r) => {
+      puts.push(r.request().postDataJSON());
+      if (refuse) return r.fulfill({ status: 422, json: { error: "\"kokoro:x\" isn't one of kokoro's English voices" } });
+      return r.fulfill({ json: r.request().postDataJSON() });
+    });
+    await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "old chief" });
+    const panel = page.locator("[data-kit=panel]");
+    const voice = async () => {
+      await panel.locator("[data-panel-head-more]").click();
+      await page.getByRole("menuitem", { name: "Voice" }).click();
+    };
+    await voice();
+    const sub = page.getByRole("group", { name: "Voice" });
+    await expect(sub.getByRole("menuitemradio", { checked: true })).toHaveText(/Default: Heart · American, female/);
+    await page.screenshot({ path: info.outputPath("panel-chief-voice.png") });
+    await sub.getByRole("menuitemradio", { name: /George · British, male/ }).click();
+    await expect.poll(() => puts).toEqual([{ voice: "kokoro:bm_george" }]);
+    await voice();
+    await expect(sub.getByRole("menuitemradio", { checked: true })).toHaveText(/George · British, male/);
+    await sub.getByRole("menuitemradio", { name: /^Default/ }).click();
+    await expect.poll(() => puts).toEqual([{ voice: "kokoro:bm_george" }, { voice: null }]);
+    // One control refuses says why, over the room.
+    refuse = true;
+    await voice();
+    await sub.getByRole("menuitemradio", { name: /Lily/ }).click();
+    await expect(panel.locator("[data-ov-staff-voice-failed]")).toContainText("Its voice didn't change");
   });
 
   test("a chief of staff in a terminal: its tab reads Chat / Terminal, opens on Chat, and v shows its terminal live (#1793)", async ({ page }, info) => {
@@ -529,6 +716,68 @@ test.describe("on a computer", () => {
     await expect(done.locator("[data-proposal-approve]")).toHaveCount(0);
   });
 
+  test("a start's long prompt is chat's Markdown in a capped box that scrolls, after its Why, with Show all (Arugula #1885)", async ({ page }) => {
+    await overview(page);
+    const steps = Array.from({ length: 14 }, (_, i) => `${i + 1}. Step ${i + 1}: read \`crates/mux/src/pane.rs\` and say what the **${i + 1}th** check covers, then move on.`).join("\n");
+    const prompt = [
+      "**Goal:** fix the installer so `arugulad install` works on a fresh box.",
+      "",
+      "- Read [the issue](https://example.com/issues/12) first",
+      "- Keep the change small",
+      "",
+      steps,
+      "",
+      "```sh",
+      "just e2e-spec e2e/install.spec.ts",
+      "```",
+      "",
+      'Raw HTML stays text: <img src=x onerror="window.__pwned=1">',
+    ].join("\n");
+    expect(prompt.length).toBeGreaterThan(1500);
+    await proposing(page, { ...START, prompt } as unknown as typeof START);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    const why = card.locator("[data-proposal-why]");
+    const box = card.locator("[data-proposal-prompt] .proposal-prompt-box");
+    await expect(why).toHaveText("Why: Nobody works on it and the release waits on it.");
+    // Why first, outside the prompt's box.
+    await expect(box.locator("[data-proposal-why]")).toHaveCount(0);
+    expect((await why.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
+    // Chat's renderer, with its sanitising: no raw HTML.
+    await expect(box.locator(".md strong").first()).toHaveText("Goal:");
+    await expect(box.locator(".md ol > li")).toHaveCount(14);
+    await expect(box.locator('.md a[href="https://example.com/issues/12"]')).toHaveText("the issue");
+    await expect(box.locator(".md pre")).toContainText("just e2e-spec e2e/install.spec.ts");
+    await expect(box.locator("img")).toHaveCount(0);
+    await expect(box).toContainText('<img src=x onerror="window.__pwned=1">');
+    expect(await page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined();
+    // Capped at about 12 lines, and it scrolls.
+    const sizes = () => box.evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight, line: parseFloat(getComputedStyle(el).fontSize) * 1.5, overflow: getComputedStyle(el).overflowY }));
+    const capped = await sizes();
+    expect(capped.overflow).toBe("auto");
+    expect(capped.client).toBeLessThan(capped.line * 13 + 14);
+    expect(capped.client).toBeGreaterThan(capped.line * 10);
+    expect(capped.scroll).toBeGreaterThan(capped.client);
+    // Show all lifts the cap; Show less puts it back.
+    const all = card.locator("[data-proposal-prompt-all]");
+    await expect(all).toHaveText("Show all");
+    await all.click();
+    await expect(all).toHaveText("Show less");
+    await expect(all).toHaveAttribute("aria-expanded", "true");
+    const open = await sizes();
+    expect(open.client).toBe(open.scroll);
+    await all.click();
+    await expect(all).toHaveText("Show all");
+    await expect(card.locator("[data-proposal-approve]")).toBeVisible();
+  });
+
+  test("a start's short prompt has no Show all (Arugula #1885)", async ({ page }) => {
+    await overview(page);
+    await proposing(page, { ...START, prompt: "Fix it with `just fix`." } as unknown as typeof START);
+    const card = page.locator('[data-ov-staff="dm_cos"] [data-proposal="prp_start"]');
+    await expect(card.locator("[data-proposal-prompt] .md code")).toHaveText("just fix");
+    await expect(card.locator("[data-proposal-prompt-all]")).toHaveCount(0);
+  });
+
   test("a card on a machine with remote input off says so before Approve, and what turns it on; Approve stays (Arugula #1860)", async ({ page }) => {
     await overview(page);
     const offStart = { ...START, remote_input_off: "geek" };
@@ -583,3 +832,71 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: info.outputPath("overview-phone.png") });
   });
 });
+
+/** #1944: Start in project P, `owner`'s, where the suite's machine holds its
+ * DM grants but none over P: one card listing exactly P's two conversation
+ * grants; Allow gives just those, then start_agent, and the tab is the room. */
+async function startsWithProjectGrants(page: Page, owner: unknown) {
+  await page.route("**/api/hosts", async (r) => {
+    const list = (await (await r.fetch()).json()) as { this: string; hosts: unknown[] };
+    await r.fulfill({ json: { ...list, hosts: [...list.hosts, { name: list.this, id: "m_suite", urls: [], transport: "tailnet", added_ms: 0, last_seen_ms: null }] } });
+  });
+  await overview(page);
+  const host = await suiteHost(page);
+  const panel = page.locator("[data-kit=panel]");
+  const mine = { id: P, name: "Factorio mods", owner };
+  await page.evaluate((mine) => (window as unknown as { __projects(p: unknown[]): void }).__projects([mine]), mine);
+  // Its DM grants were given before (another personal project's Start); none over this project.
+  const dm = (power: string) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_suite", name: host }, power, scope: { kind: "account", id: "a1" }, live: true });
+  const other = (power: string) => ({ ...dm(power), id: `g_o_${power}`, scope: { kind: "project", id: "prj_other" } });
+  const given: unknown[] = [];
+  await page.route("**/api/grants", (r) => {
+    if (r.request().method() !== "POST") return r.fulfill({ json: { grants: [dm("threads.read"), dm("threads.post"), other("threads.read"), other("threads.post")] } });
+    given.push(r.request().postDataJSON());
+    return r.fulfill({ json: {} });
+  });
+  const calls: unknown[] = [];
+  await page.route("**/api/mcp/call", (r) => {
+    calls.push(r.request().postDataJSON());
+    return r.fulfill({ json: { content: [{ type: "text", text: "Started an agent in %9" }], structuredContent: { block: 9, chief_of_staff: { project: P, session: "Chief of staff · Personal", lead: true, said: "It leads your person's staff room" } } } });
+  });
+  await page.evaluate(
+    ({ P, host }) => {
+      const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_suite", machine_name: host, session: "Chief of staff · Personal" } };
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === `/api/chat/projects/${P}/staff` && init?.method === "POST") return json(room);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ room, messages: [], more: false });
+        return before(input, init);
+      };
+    },
+    { P, host },
+  );
+  await chatOn(page);
+  const start = panel.locator("[data-ov-staff-start]");
+  await start.locator("[data-ov-staff-go]").click();
+  // One card, in words: no command, no trip to Settings first.
+  const card = start.locator(`[data-ov-staff-grant="${host}"]`);
+  await expect(card).toContainText(`Let ${host}'s chief of staff work in Factorio mods?`);
+  await expect(card).not.toContainText("arugula grants");
+  // It lists exactly what Allow gives: everything it needs over this project
+  // (Arugula #2189), not the DMs' it has.
+  await expect(card.locator("[data-ov-staff-gives] li")).toHaveText([
+    "Read threads in Factorio mods (threads.read)",
+    "Post to threads in Factorio mods (threads.post)",
+    "File and change issues in Factorio mods (issues.write)",
+    "Write Docs in Factorio mods (docs.write)",
+    "Read boards in Factorio mods (boards.read)",
+    "Work on boards in Factorio mods (boards.write)",
+  ]);
+  expect(calls).toHaveLength(0);
+  await card.locator("[data-ov-staff-allow]").click();
+  await expect.poll(() => calls).toEqual([{ tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" }]);
+  // Exactly its template's powers over this project, for this machine: nothing over other projects.
+  expect(given).toEqual(["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"].map((power) => ({ daemon: "m_suite", power, scope: { kind: "project", id: P } })));
+  await expect(panel.locator("[data-ov-staff-start]")).toHaveCount(0);
+  await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+  await expect(panel.locator("[data-panel-head]")).toHaveAttribute("data-panel-state", "idle");
+}

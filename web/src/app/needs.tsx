@@ -35,6 +35,8 @@ import { platformFetch } from "../shared/maintenance";
 import { needAge } from "../shared/needs-you";
 import type { Ask } from "../shared/ask";
 import { clock, todoReceipt } from "../shared/chat/ask-card";
+import { GuidedCardBody } from "../shared/chat/guided-card";
+import type { GuidedFile } from "../shared/proto";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fleet-model";
 import { pointOf } from "../shell/ui/point-choices";
@@ -43,7 +45,9 @@ import { permissionTarget } from "../shell/ui/answer-card";
 import { answerItem, forTeammate, markItem, memberName, reloadInbox } from "../platform/inbox";
 import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
-import { seenTab } from "../shared/place-layout";
+import { atTab, seenTab } from "../shared/place-layout";
+import { usePlatformApi, type PlatformApi } from "../shared/platform-api";
+import { openReview, REVIEW_KINDS } from "../shared/review-open";
 
 /** Kinds that are alerts, not asks (#1393): the Inbox lists them, uncounted; Needs you doesn't. */
 export const ALERTS = new Set(["checks_failed", "run_failed", "agent_failed"]);
@@ -132,6 +136,8 @@ export function paneOfItem(fleet: Fleet | null, i: InboxItem): FleetPane | undef
 /** How a row answers: its options, and what each does. */
 interface Answering {
   options: NeedOption[];
+  /** Its asker takes your own words too: "Something else…", sent as an option with no id (Arugula #2048). */
+  typed?: boolean;
   send(o: NeedOption, note?: string): Promise<void>;
 }
 
@@ -152,7 +158,12 @@ function paneAnswer(fleet: Fleet, p: FleetPane, ask: Ask): Answering | null {
     };
   const q = ask.kind === "questions" && ask.questions?.length === 1 ? ask.questions[0] : null;
   if (!q || q.multiSelect) return null;
-  return { options: q.options.map((o) => ({ id: o.label, label: o.label })), send: (o) => run("answer", { content: { question_0: o.id } }) };
+  // Your own words are its Other box's, as the pane's form sends them.
+  return {
+    options: q.options.map((o) => ({ id: o.label, label: o.label })),
+    typed: true,
+    send: (o) => run("answer", { content: o.id ? { question_0: o.id } : { question_0_custom: o.label } }),
+  };
 }
 
 /** An agent block's approval, which its reason carries (no hook draws it
@@ -226,7 +237,11 @@ export function askerOf(fleet: Fleet, i: InboxItem): { pane?: FleetPane; target?
 function answering(fleet: Fleet | null, i: InboxItem): Answering | null {
   const board = i.subject.board;
   if (i.answer?.via === "board_answer" && board)
-    return { options: i.answer.options.map((o) => ({ id: o, label: o })), send: (o) => boards.answer(board, i.id, o.id ? { option: o.id } : { text: o.label }).then(() => {}) };
+    return {
+      options: i.answer.options.map((o) => ({ id: o, label: o })),
+      typed: true,
+      send: (o) => boards.answer(board, i.id, o.id ? { option: o.id } : { text: o.label }).then(() => {}),
+    };
   if (i.answer && (i.answer.via === "card" || i.answer.via === "todo") && i.answer.options.length)
     return { options: i.answer.options.map((o) => ({ id: o, label: o })), send: (o, note) => answerItem(i.id, o.id, i.kind === "todo" ? note : undefined) };
   const p = paneOfItem(fleet, i);
@@ -266,7 +281,7 @@ function needOf(i: InboxItem, me: string | null | undefined, fleet: Fleet | null
     for: forTeammate(i, me) ? memberName(i.for!) : decides(i) ? "you" : "",
     subject: { kind: i.subject.type, id: placeOf(i, fleet), url: i.subject.url },
     lines: lines.filter((l) => l !== how),
-    answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options } : undefined,
+    answer: a ? { via: i.kind === "todo" ? "todo" : "card", options: a.options, typed: a.typed } : undefined,
     escalated: i.escalated,
     how,
     age: needAge(i.since),
@@ -286,15 +301,22 @@ const markOf = (i: InboxItem): State | JSX.Element | undefined => {
 /** Opens what an item is about, where it lives: a path here (through the
  * back stack, so `esc` comes back), else its page on GitHub. What only
  * names you is seen once opened. */
-export function openItem(i: InboxItem) {
+export function openItem(i: InboxItem, api?: Pick<PlatformApi, "openForge" | "goToPane">) {
   looked(i);
   const url = whereOf(i);
   // A teammate's card has no address (Arugula #1469): nothing opens.
   if (!url) return;
   if (!decides(i) && !i.seen_at) void markItem(i.id, { seen: true }).catch(() => {});
+  const github = () => window.open(url, "_blank", "noopener,noreferrer");
+  // A PR that wants your review opens to review it here (Arugula #1789);
+  // with no machine of yours to open it on, its page on GitHub.
+  if (reviews(i) && api?.openForge) return void openReview(api, url).catch(github);
   if (url.startsWith("/")) go(url);
-  else window.open(url, "_blank", "noopener,noreferrer");
+  else github();
 }
+
+/** Whether an item is a PR to review in Arugula (Arugula #1789): one whose review is asked, or whose changes were. */
+export const reviews = (i: InboxItem) => i.subject.type === "pr" && REVIEW_KINDS.has(i.kind) && /^https:\/\//.test(i.subject.url);
 
 /** A tab an agent put in front of you (`for_you`), opened from its row:
  * seen, so its item goes everywhere (Arugula #1680). */
@@ -304,7 +326,8 @@ function looked(i: InboxItem) {
 }
 
 /** Where Open goes, its source (Arugula #1654): a board's ask, its row on
- * its board, where its Needs you shows it open (#1580); a pane's prompt or a
+ * its board, where its Needs you shows it open (#1580); what an agent put
+ * in a tab for you, its place's page at that tab (#1882); a pane's prompt or a
  * to-do, its agent on its machine; an approval, the staff room at its card;
  * anything else (a PR, an issue, a deploy, a Doc), its address. A teammate's
  * card has no address (Arugula #1469), and goes nowhere. */
@@ -312,6 +335,7 @@ export function whereOf(i: InboxItem): string {
   const { board, project, id, machine, pane, room, seq, url } = i.subject;
   if (!url) return "";
   if (i.kind === "board_ask" && board && project) return `${pathOf({ page: "board", project, board }, names)}#row=${encodeURIComponent(id)}`;
+  if (i.kind === "for_you" && i.subject.tab && url.startsWith("/")) return atTab(url, i.subject.tab);
   const n = Number(String(pane ?? "").replace(/^%/, ""));
   if ((i.subject.type === "pane" || i.kind === "todo") && machine && pane && Number.isInteger(n)) return pathOf({ page: "find", what: "machines", at: { at: "machine", machine, pane: n } }, names);
   if ((i.kind === "approval" || i.kind === "todo") && project && room && seq !== undefined) return pathOf({ page: "chat", project, room, msg: seq }, names);
@@ -335,6 +359,7 @@ const RECEIPT_MS = 3000;
  * (where going there is the point: the Inbox). Give `order` the rows as
  * they're drawn, every render. */
 export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined }) {
+  const api = usePlatformApi();
   // Answered rows stay where they were, as receipts, for a few seconds, then leave (Arugula #1827).
   const [receipts, setReceipts] = useState<ReadonlyMap<string, { item: InboxItem; receipt: Receipt }>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
@@ -401,6 +426,15 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     }
   }
 
+  /** A guided session's card (Arugula #2243), filed or put off from its
+   * row's body: what's refused stays on the card, in its words. */
+  async function fileGuided(i: InboxItem, choice: "Approve" | "Deny", file?: GuidedFile) {
+    await answerItem(i.id, choice, undefined, file);
+    reloadInbox();
+    answered(i, await receiptOf(i, choice === "Approve" ? "Filed" : "Put off"));
+    setOpen(null);
+  }
+
   /** A pane's form, or its several questions, answered or skipped in its row, on its machine (Arugula #1654). */
   async function answerForm(i: InboxItem, p: FleetPane, form: Ask, action: "answer" | "deny", content?: Record<string, unknown>) {
     if (busy || !fleet) return;
@@ -439,7 +473,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   const goTo = (i: InboxItem) => {
     const t = now.current.tabOf?.(i);
     if (t) (looked(i), t.go());
-    else openItem(i);
+    else openItem(i, api);
   };
   const find = (id: string | null) => now.current.rows.find((i) => i.id === id);
   const at = () => now.current.rows.findIndex((i) => i.id === now.current.selected);
@@ -514,7 +548,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     // A pane's ask of yours that this page only watches says why, and offers nothing that would be refused (Arugula #1860).
     const asker = !done && fleet && decides(i) && !forTeammate(i, me) ? paneOfItem(fleet, i) : undefined;
     const held = asker ? heldWhy(fleet!, asker) : null;
-    const a = done || held || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
+    // A guided session's card answers from its own body: its rows, then File (Arugula #2243).
+    const guided = !done && i.guided ? i.guided : null;
+    const a = done || held || guided || (i.kind === "board_ask" && forTeammate(i, me) && !r?.ask?.can_answer) ? null : answering(fleet, i);
     // A form, or several questions, that no option answers: the pane's own form, in the row, where it's yours to steer.
     const p = !done && !a && !held && fleet ? paneOfItem(fleet, i) : undefined;
     const form = p && yours(fleet!, p) && (p.info.ask as Ask | null | undefined)?.kind !== "permission" ? ((p.info.ask as Ask | null | undefined) ?? null) : null;
@@ -526,7 +562,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const drawn = ask ? { ...base, subject: ask.subject ?? base.subject, lines: ask.lines, why: ask.why, answer: a ? ask.answer : undefined } : base;
     // What waits in a tab here says which one (Lift 9).
     const tab = tabOf?.(i);
-    const need = tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    // A guided session's card says its summary and rows in its body, and
+    // answers there: no lines above it, and no kind's default answers.
+    const need = guided ? { ...drawn, kind: "findings", lines: [] } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
     return (
       <NeedRow
@@ -549,17 +587,32 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         actions={form && p ? { answer: (content) => void answerForm(i, p, form, "answer", content), decline: () => void answerForm(i, p, form, "deny") } : undefined}
         keyed={keyed}
         data-inbox-item={i.id}
+        children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
-          extra
+          guided
+            ? undefined
+            : extra
             ? extra(i, !!a)
-            : tab || opens(i)
+            : !tab && reviews(i) && api.openForge
               ? (
-                <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
-                  Open
-                </Button>
+                // Arugula #1789: a PR to review, reviewed here; GitHub's page beside it.
+                <>
+                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)} data-need-review={i.id}>
+                    Review
+                  </Button>
+                  <a class="k-button is-plain" href={i.subject.url} target="_blank" rel="noopener" data-need-github={i.id}>
+                    On GitHub
+                  </a>
+                </>
               )
-              : undefined
+              : tab || opens(i)
+                ? (
+                  <Button keys={keyed ? "↵" : undefined} onClick={() => goTo(i)}>
+                    Open
+                  </Button>
+                )
+                : undefined
         }
       />
     );
@@ -579,5 +632,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     dismiss,
     /** The rows the keys move through, in the order they're drawn. */
     order: (rows: InboxItem[]) => void (now.current.rows = rows),
+    /** Open an item where it lives: a PR to review, here (Arugula #1789). */
+    open: (i: InboxItem) => openItem(i, api),
   };
 }

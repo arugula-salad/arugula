@@ -4,7 +4,8 @@
 // to-do through the Inbox), then shows a receipt for a few seconds and leaves (#1827); a teammate's asks fold
 // into "N asks for Jo"; To do follows the asks, its how in a well and a note;
 // alerts aren't here; the keys j k e y x D n ↵ move, expand, answer and
-// open; moving to a pane's ask peeks its session in the panel.
+// open; moving to a pane's ask peeks its session in the panel. A question
+// with options takes your own words too, through "Something else…" (#2048).
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,6 +155,29 @@ test.describe("on a computer", () => {
     }
   });
 
+  test("an invite to a team is in Needs you, counted, and Decline drops it (Arugula #1830)", async ({ page }) => {
+    const answered: string[] = [];
+    let invited = [{ id: "inv_pluto", team: "tm_9", name: "Pluto", role: "editor", by_name: "Jo", expires: Date.now() + 6 * 86_400_000 }];
+    await page.route("**/api/teams", (r) => r.fulfill({ json: { teams: [], asked: [], invited } }));
+    await page.route("**/api/me/team-invites/**", (r) => {
+      answered.push(new URL(r.request().url()).pathname);
+      invited = [];
+      return r.fulfill({ json: {} });
+    });
+    await overview(page);
+    await say(page, []);
+    const r = needs(page).locator('[data-need-team-invite="inv_pluto"]');
+    await expect(r).toContainText("Join Pluto");
+    await expect(needs(page).locator("[data-needs-count]")).toHaveText("1");
+    await expect(needs(page).locator("[data-needs-none]")).toHaveCount(0);
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r).toContainText("Jo invited you to Pluto as an editor.");
+    await r.getByRole("button", { name: /^Decline/ }).click();
+    await expect.poll(() => answered).toEqual(["/api/me/team-invites/inv_pluto/decline"]);
+    await expect(r).toHaveCount(0);
+    await expect(needs(page).locator("[data-needs-none]")).toBeVisible();
+  });
+
   test("a pane's several questions are answered in its row with its own form, on its machine (Arugula #1654)", async ({ page }) => {
     const { term } = await overview(page);
     // Claude Code's AskUserQuestion (three questions, one of several answers) through its hook, which prints what it was told.
@@ -187,6 +211,48 @@ test.describe("on a computer", () => {
     await expect(r).toContainText(/answered by you/);
   });
 
+  test("a pane's one question takes your own words: Something else… sends them as its Other, the agent is told them, and the row clears (Arugula #2048)", async ({ page }) => {
+    const { term } = await overview(page);
+    // Claude Code's AskUserQuestion with one question through its hook, which prints what it was told.
+    const dir = mkdtempSync(join(tmpdir(), "arugula-e2e-2048-"));
+    try {
+      const hook = JSON.parse(readFileSync(join(fixtures, "s13-hook-ask.json"), "utf8"));
+      writeFileSync(join(dir, "ask.json"), JSON.stringify({ ...hook, tool_input: { questions: hook.tool_input.questions.slice(0, 1) } }));
+      await page.evaluate(
+        ({ term, line }) => fetch(`/api/panes/${term}/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: line, enter: true }) }),
+        { term, line: `out=$(${cli} ask < ${dir}/ask.json); echo "asked-$((6*7))"; echo "$out" | grep -o '"Which [a-z ]*?":"[^"]*"'` },
+      );
+      await expect
+        .poll(() => page.evaluate((t) => !!(window as unknown as { __app: { fleet: { panes: { id: number; info: { ask?: unknown } }[] } } }).__app.fleet.panes.find((p) => p.id === t)?.info.ask, term), { timeout: 15_000 })
+        .toBe(true);
+      const host = await page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; host: string }[] } } }).__app.fleet.panes.find((p) => p.id === t)!.host, term);
+      const it = { ...paneItem(host, term), title: "Which colour do you prefer?" };
+      await say(page, [it]);
+      const r = row(page, it.id);
+      await r.locator("button[aria-expanded]").first().click();
+      // Its options, and Something else… after them; no box until it's pressed.
+      await expect(r.locator("[data-answer] .k-need-option")).toHaveText(["Red", "Blue"]);
+      await expect(r.locator("[data-need-typed]")).toHaveCount(0);
+      await r.getByRole("button", { name: "Something else…" }).click();
+      const box = r.locator("[data-need-typed]");
+      await expect(box).toBeFocused();
+      await expect(r.locator("[data-need-send]")).toBeDisabled();
+      // Typed in the row, `a` is a word, not an answer.
+      await box.pressSequentially("a teal");
+      await expect(box).toHaveValue("a teal");
+      await box.press("Enter");
+      // Answered on its machine: the hook was told the words as the answer.
+      const said = () => page.evaluate(async (p) => (await fetch(`/api/panes/${p}/capture?format=text`)).text(), term);
+      await expect.poll(said, { timeout: 15_000 }).toContain("asked-42");
+      expect(await said()).toContain('"Which colour do you prefer?":"a teal"');
+      await expect.poll(() => page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; info: { ask?: unknown } }[] } } }).__app.fleet.panes.find((p) => p.id === t)?.info.ask ?? null, term)).toBeNull();
+      await say(page, []);
+      await expect(r).toContainText("a teal by you");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("an approval answers through the Inbox with its option; a teammate's asks fold under one line and are neutral; alerts aren't here", async ({ page }) => {
     await overview(page);
     await say(page, [APPROVAL, item("prp_jo1", "approval", "Close the stale sessions?", { for: "acct_b" }), item("prp_jo2", "approval", "Start a lead on Later?", { for: "acct_b" }), ALERT]);
@@ -213,6 +279,19 @@ test.describe("on a computer", () => {
     await expect(r).toContainText(/Start by you/);
   });
 
+  test("one inbox event, with the Overview and Needs you both shown, reads the project's Inbox once (Arugula #2110)", async ({ page }) => {
+    await overview(page);
+    await expect(needs(page)).toBeVisible();
+    // The reads from here on, once the page's first ones are in.
+    await expect(needs(page).locator("[data-needs-count]")).toHaveCount(1);
+    await page.evaluate(() => void ((window as unknown as { __inboxReads: string[] }).__inboxReads = []));
+    await say(page, [APPROVAL]);
+    await expect(row(page, APPROVAL.id)).toBeVisible();
+    // A second read would follow the first at once (#2110's was marked stale): give it time to come.
+    await page.waitForTimeout(1_000);
+    expect(await page.evaluate(() => (window as unknown as { __inboxReads: string[] }).__inboxReads)).toEqual([P]);
+  });
+
   test("an answered ask shows its ✓ for a few seconds, then leaves on its own, with no reload; one answered elsewhere leaves too (Arugula #1827)", async ({ page }) => {
     await overview(page);
     const other = item("prp_other", "approval", "Close the stale sessions?", { answer: { via: "card", options: ["Close", "Not now"] } });
@@ -230,16 +309,26 @@ test.describe("on a computer", () => {
     await expect(row(page, other.id)).toHaveCount(0, { timeout: 5_000 });
   });
 
-  test("one count for asks, to-dos and the reviews asked of you; a review is a row with Open to its PR (Arugula #1654)", async ({ page }) => {
+  test("one count for asks, to-dos and the reviews asked of you; reviews are their own group, between the asks and To do, each with Review and On GitHub (Arugula #1654, #1789)", async ({ page }) => {
     await overview(page);
-    const REVIEW = item("fi_7:review_requested", "review_request", "acme/app#7 Fix the installer", { group: "named", subject: { type: "pr", id: "fi_7", url: "https://github.com/acme/app/pull/7", project: P, pr_state: "open" } });
+    const REVIEW = item("fi_7:review_requested", "review_request", "acme/app#7 Fix the installer", { group: "named", subject: { type: "pr", id: "fi_7", url: "https://github.com/acme/app/pull/7", project: P, pr_state: "open", checks: "passed" } });
     await say(page, [APPROVAL, TODO, REVIEW]);
     await expect(needs(page).locator("[data-needs-count]")).toHaveText("3");
     await expect(page.locator("[data-needs-todo]")).toContainText("To do");
+    // Its own group, once, between the asks and To do.
+    const heads = needs(page).locator("[data-needs-reviews] h3, [data-needs-todo] h3");
+    await expect(heads).toHaveText(["Needs your review", "To do"]);
+    await expect(needs(page).locator(`[data-need-item="${REVIEW.id}"]`)).toHaveCount(1);
+    const groups = await needs(page).locator("[data-need-item]").evaluateAll((els) => els.map((e) => e.getAttribute("data-need-item")));
+    expect(groups).toEqual([APPROVAL.id, REVIEW.id, TODO.id]);
     const r = row(page, REVIEW.id);
     await expect(r).toHaveAttribute("data-need", "review");
+    await expect(r.locator('[data-inbox-pr="open"]')).toBeVisible();
     await r.locator("button[aria-expanded]").first().click();
-    await expect(r.getByRole("button", { name: /^Open/ })).toBeVisible();
+    await expect(r.locator(`[data-need-github="${REVIEW.id}"]`)).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
+    // Review opens it here, as a PR block on your machine (R1), not on GitHub.
+    await r.locator(`[data-need-review="${REVIEW.id}"]`).click();
+    await expect(page).toHaveURL(/machines\?pane=\d+/);
   });
 
   test("every row has Open to its source, answered here or not: an approval's staff room at its card, a prompt's agent on its machine (Arugula #1654)", async ({ page }) => {
@@ -504,6 +593,24 @@ test.describe("on a computer", () => {
     await line.focus();
     await page.keyboard.press("a");
     await expect.poll(() => answers).toEqual([{ option: "A Lanes | Steps switch", text: null }]);
+  });
+
+  test("a board's ask takes your own words too: Something else… opens a box, Send answers with the text and the row clears (Arugula #2048)", async ({ page }) => {
+    await overview(page);
+    const answers: unknown[] = [];
+    await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
+    await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: asking() }));
+    await page.route(`**/api/boards/${B}/asks/${BOARD_ASK.id}/answer`, (r) => (answers.push(r.request().postDataJSON()), r.fulfill({ json: asking() })));
+    await say(page, [BOARD_ASK]);
+    const r = row(page, BOARD_ASK.id);
+    await r.locator("button[aria-expanded]").first().click();
+    await expect(r.locator("[data-answer]")).toHaveCount(2);
+    await r.getByRole("button", { name: "Something else…" }).click();
+    await expect(r.getByRole("button", { name: "Something else…" })).toHaveCount(0);
+    await r.locator("[data-need-typed]").fill("Lanes, with Steps behind a key");
+    await r.locator("[data-need-send]").click();
+    await expect.poll(() => answers).toEqual([{ option: null, text: "Lanes, with Steps behind a key" }]);
+    await expect(r).toContainText("Lanes, with Steps behind a key by you");
   });
 
   test("a long why reads as Markdown in a narrow pane: no sideways scroll, its links short and clickable, folded with more (#1622)", async ({ page }) => {

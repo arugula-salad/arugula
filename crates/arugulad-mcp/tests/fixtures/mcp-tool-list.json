@@ -47,6 +47,8 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
+      "guided_session",
       "feedback"
     ],
     "block, labs true": [
@@ -97,6 +99,8 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
+      "guided_session",
       "feedback"
     ],
     "full, labs false": [
@@ -146,6 +150,8 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
+      "guided_session",
       "feedback"
     ],
     "full, labs true": [
@@ -196,6 +202,8 @@
       "watch",
       "ask_approval",
       "todo",
+      "leave_call",
+      "guided_session",
       "feedback"
     ],
     "read, labs false": [
@@ -369,7 +377,7 @@
         "readOnlyHint": false,
         "title": "Ask your person to approve"
       },
-      "description": "Ask your person to approve something only they may do: start an agent on one of the project's issues here, in auto mode (action start: issue #N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, which takes over the old lead's schedules; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them (run_board: writes the board's grant and makes its lead on its machine), and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
+      "description": "Ask your person to approve something only they may do: start an agent on a project issue or Plane item here, in auto mode (action start: issue #N or IDENT-N, prompt, agent claude (default), codex, or an ACP agent's name from this machine's Settings), run a prompt-only task here with no issue, in a worktree of its own (action task: prompt, agent claude or codex, optional board or doc it is for; research, a second model's take; no other agents), close any blocks or terminal panes here, one running claude too (action close: blocks, by pane), or lead a board (action run_board, the Lead this board card: one approval makes a session the board's lead and gives it the grant to start issue agents, in auto mode, whether or not the board has a lead: board, session that leads (me: you; another running session's name; new: a new session, taking over the old lead's schedules for it; default: the board's lead stays, else a new one), machine for its lead (default this one), machines its issue agents may also use, cap at once (default 3), lapse_days (default: until the board closes), prompt and repo (owner/name) for a new lead), or dismiss your person's Needs you items that no longer matter (action dismiss_asks: asks, each {ask: ask_… or a card's prp_…, why}, at most 30; board_read with asks: true lists them; Approve takes each back as them, with its why, never as their answer). Say why. It puts a card with Approve and Deny in their staff room, under Needs you and on their phone; Approve does it as them, and Deny drops it. You never do it yourself, and nothing said in chat approves it. Call it from your agent block. Returns the card's id (prp_…) and the link to answer it: when they say approve in chat, give them the link. A newer card for the same ask: supersedes the old one's id, so two never stand. action withdraw (ask: the id) takes a card back that is no longer wanted; Their answer wakes you here with what they chose, no watch needed: end your turn or go on with other work.",
       "inputSchema": {
         "$defs": {
           "DismissAskArg": {
@@ -471,7 +479,7 @@
           },
           "issue": {
             "default": null,
-            "description": "start: the issue, as #N or N, in the project.",
+            "description": "start: the issue, as #N or N, in the project; or a Plane item of\nthe project, as IDENT-N (ALL-2212, any case) or its fi_… id; or a\nnative issue's iss_… id.",
             "type": [
               "string",
               "null"
@@ -489,7 +497,7 @@
           },
           "machine": {
             "default": null,
-            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one.",
+            "description": "run_board: the machine its lead runs on, by name or id. Default:\nthis one for session me or new; the board's lead's for the lead\n(session left out, or its name); else this one.",
             "type": [
               "string",
               "null"
@@ -514,6 +522,14 @@
           "prompt": {
             "default": null,
             "description": "start, task, run_board: what the new agent (or the lead) is told, at\nmost 4000 characters. Without it: to work on the issue (run the\nboard). task needs it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo": {
+            "default": null,
+            "description": "run_board: the repo a new lead works in, owner/name: one of the\nproject's linked repos. Default: the one the board's rows are in,\nelse the project's only one. Give it when the board has no rows in\na repo yet and the project links several: the card is refused\nwithout it.",
             "type": [
               "string",
               "null"
@@ -741,7 +757,7 @@
         "readOnlyHint": false,
         "title": "Write to a board"
       },
-      "description": "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue by Closes Arugula #N, or (#N) in its title; other mentions only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). link_doc puts a Doc on a board, or on one row as its spike or research; unlink_doc takes it off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item of a batch doesn't stop the rest.\n- add {board, items, group?, verbose?}: Add issues or PRs to a board as rows, up to 50 in one call: #N, owner/repo#N, IDENT-N or an iss_/fi_ id. Each is a row, or is attached to the row of the issue it names (a PR), or is there already; one that fails doesn't stop the rest. Optionally into a group.\n- attach {board, item, to, role?, take?, verbose?}: Attach work (a PR, an agent block or a run) or proof (a run or a link) to the row of an item, by the item (#N), not a row id.\n- detach {board, item, what, verbose?}: Take off an attachment you made, from the row of an item.\n- link_doc {board, doc, row?, verbose?}: Link a Doc to a board: a project Doc (pdc_…) or one kept on this machine (its id from doc list). It goes in the board's Docs strip, or with row on one row (its spike or research). A Doc never moves a lane, is no work and is no proof. One linked already is not linked again; a board lists at most 20.\n- unlink_doc {board, id, verbose?}: Take a Doc you linked off a board, from its strip or a row: its bdc_… id (board_read has them).\n- ask {board, item, question, who, options?, recommend?, verbose?, why?}: Ask a person of the project a question on the row of an item (an issue or a PR; one open ask per row), with up to four options or none for free text. Their answer is the row's asked in board_read; you can't answer it.\n- withdraw_ask {board, item, note?, verbose?}: Take back this machine's open ask on a row (answered in chat), with a note: it leaves Needs you; no answer.\n- note {board, item, text, rev?, verbose?}: Set the one-line note of the row of an item. With rev, a row that changed since is not written and the answer is its current note.\n- hold {board, item, reason, verbose?}: Mark a row's issue (native or Plane) not finished, with what's left (one line, 200 characters).\n- release_row {board, item, verbose?}: Let go of a row your session holds. Not release.\n- release {board, item, verbose?}: Clear a row's not-finished mark.\n- group {board, item, group?, verbose?}: Put the row of an item in a group (a phase, a wave), or out of its group (group: null).\n- drop {board, item, verbose?}: Remove the row of an item that you added.\n- add_group {board, title, verbose?}: Add a group to a board, last: a named section (a phase, a wave, an area) that rows go in.\n- rename_group {board, group, title, verbose?}: Rename a group.\n- move_group {board, group, before?, verbose?}: Move a group among a board's groups.\n- delete_group {board, group, verbose?}: Delete a group that is empty or holds only rows you added, with its rows.\n- create_board {title, goal?, groups?, project?, verbose?}: Make a board in a project, with a goal (an epic); returns it.\n- edit_board {board, goal?, title?, verbose?}: Set a board's title and/or goal.\n- close_board {board, done_note, verbose?}: Close a board with a note saying what a person can now do.\n- reopen_board {board, verbose?}: Open a closed board again, keeping its note.\n- lead_board {board, release?, verbose?}: Take the lead of a board with this session (it needs a name), or with release: true let it go. A post on a board's thread also reaches the session that leads it.",
+      "description": "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue by Closes Arugula #N, or (#N) in its title; other mentions only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). link_doc puts a Doc on a board, or on one row as its spike or research; unlink_doc takes it off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item doesn't stop the rest.\n- add {board, items, group?, verbose?}: Add issues or PRs to a board as rows, up to 50 in one call: #N, owner/repo#N, IDENT-N or an iss_/fi_ id. Each is a row, or is attached to the row of the issue it names (a PR), or is there already; one that fails doesn't stop the rest. Optionally into a group.\n- attach {board, item, to, role?, take?, verbose?}: Attach work (a PR, an agent block or a run) or proof (a run or a link) to the row of an item, by the item (#N), not a row id.\n- detach {board, item, what, verbose?}: Take off an attachment you made, from the row of an item.\n- link_doc {board, doc, row?, verbose?}: Link a Doc to a board: a project Doc (pdc_…) or one kept on this machine (its id from doc list). It goes in the board's Docs strip, or with row on one row (its spike or research). A Doc never moves a lane, is no work and is no proof. One linked already is not linked again; a board lists at most 20.\n- unlink_doc {board, id, verbose?}: Take a Doc you linked off a board, from its strip or a row: its bdc_… id (board_read has them).\n- ask {board, item, question, who, approval?, options?, recommend?, verbose?, why?}: Ask a person of the project a question on the row of an item (an issue or a PR; one open ask per row), with up to four options or none for free text. Their answer is the row's asked in board_read; you can't answer it.\n- withdraw_ask {board, item, note?, verbose?}: Take back this machine's open ask on a row (answered in chat), with a note: it leaves Needs you; no answer.\n- note {board, item, text, rev?, verbose?}: Set the one-line note of the row of an item. With rev, a row that changed since is not written and the answer is its current note.\n- hold {board, item, reason, verbose?}: Mark a row's issue (native or Plane) not finished, with what's left (one line, 200 characters).\n- release_row {board, item, verbose?}: Let go of a row your session holds. Not release.\n- release {board, item, verbose?}: Clear a row's not-finished mark.\n- group {board, item, group?, verbose?}: Put the row of an item in a group (a phase, a wave), or out of its group (group: null).\n- drop {board, item, verbose?}: Remove the row of an item that you added.\n- add_group {board, title, verbose?}: Add a group to a board, last: a named section (a phase, a wave, an area) that rows go in.\n- rename_group {board, group, title, verbose?}: Rename a group.\n- move_group {board, group, before?, verbose?}: Move a group among a board's groups.\n- delete_group {board, group, verbose?}: Delete a group that is empty or holds only rows you added, with its rows.\n- create_board {title, goal?, groups?, project?, verbose?}: Make a board in a project, with a goal (an epic); returns it.\n- edit_board {board, goal?, title?, verbose?}: Set a board's title and/or goal.\n- close_board {board, done_note, picked?, verbose?}: Close a board with a note on what a person can now do.\n- reopen_board {board, verbose?}: Open a closed board again, keeping its note.\n- lead_board {board, release?, verbose?}: Take the lead of a board with this session (it needs a name), or with release: true let it go. A post on a board's thread also reaches the session that leads it.",
       "inputSchema": {
         "$defs": {
           "AttachRoleArg": {
@@ -836,6 +852,11 @@
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "approval": {
+            "default": false,
+            "description": "ask: true when it asks for an approval only the person may give, such as\na prod write, a deploy or spending: if its issue closes unanswered,\nnothing is approved and no pick is kept for it.",
+            "type": "boolean"
+          },
           "before": {
             "default": null,
             "description": "move_group: Put it just before this group (default: last).",
@@ -932,11 +953,19 @@
           },
           "options": {
             "default": [],
-            "description": "ask: Up to four answers, each at most 80 characters, as buttons. None: they\ntype an answer.",
+            "description": "ask: Up to four answers, each at most 80 characters, as buttons; they may\nstill answer in their own words instead. None: they type an answer.",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "picked": {
+            "default": null,
+            "description": "close_board: For its open asks: the option you went with, or your own words.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "project": {
             "default": null,
@@ -1556,7 +1585,7 @@
         "readOnlyHint": false,
         "title": "Close a pane"
       },
-      "description": "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget). An agent may also close a PR, issue, diff, Doc or file block that an agent it may close opened.",
+      "description": "Close a pane or block, ending what runs in it. A block that owns a git worktree (start_agent with worktree, or an agent on an issue) has it removed, with its local branch, only if nothing is uncommitted or unpushed and the branch is merged into its base (or its squash-merged PR's head is exactly HEAD, which gh says); otherwise worktree says kept and why. Never forced. With to: an agent a board's start opened on another of your machines (start_agent with board and to), freeing its slot under the board's grant. A board's lead also closes the agents its board's starts opened on its own machine, in their own tabs, and a chief of staff the agents its own approved cards started (logged in its staff room, within its daily budget) and its own block. An agent may also close a PR, issue, diff, Doc or file block that an agent it may close opened.",
       "inputSchema": {
         "$defs": {
           "PaneArg": {
@@ -2043,7 +2072,7 @@
         "readOnlyHint": false,
         "title": "Build a document for the user"
       },
-      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, sections?}: Make a Doc and its outline (sections: heading, intent). Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc from list in a block you can fill. Lists its sections, with their markdown.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one.\n- add_section {block, heading, after?, before?, intent?}: Add a pending section at the end, or before or after one (id or heading; not both).\n- rename {doc, title}: Retitle a Doc.\n- fences: Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (an agent on its own machine sends base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; returns {status: \"waiting\"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once.\n- move {doc, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
+      "description": "Build a Doc, a report, plan or write-up longer than a screen, in a block beside your pane that the user watches fill in. Make the outline with new, then fill each section in order, saying one sentence about it in the pane. Never write its files by hand.\n- new {title, beside?, layout?, private?, project?, sections?}: Make a Doc and its outline. Layout: tabs, or prototype (whole screen). When the current project (your block's, else your session's, else your clone's repo's, else the default) is a team's, a new Doc goes in it on Arugula; else it stays here. private: true keeps it here, for your person only.\n- list: The kept Docs, newest first: id, title, made, updated, author, open (its block), shared.\n- open {doc, beside?}: Open a Doc in a block you can fill, with its sections' markdown and comments.\n- read {doc, project?}: Its markdown, opening no block.\n- fill {block, markdown, section}: Write one section in Markdown (no HTML). ![alt](assets/<name>) shows a picture from asset. At most 64 KB a section, 40 sections, 1 MiB; filling again replaces. Callouts, ```stats, ```chart, ```svg and ```prototype (interactive; arugula.copy, arugula.store) draw as more than code: read doc fences before writing one.\n- add_section {block, heading, after?, before?, intent?}: Add a pending section at the end, or before or after one (id or heading; not both).\n- rename {doc, title}: Retitle a Doc.\n- fences: Format of callouts and the ```stats, ```chart, ```svg, ```prototype fences: read first.\n- asset {block, name, data?, path?}: Put a picture in a Doc: PNG, JPEG, GIF or WebP, up to 2 MB. path is absolute (or send base64 data). The name ends in the file's real extension; no SVG (use a ```svg fence). Put it before the fill naming it.\n- share {block}: Ask the user to share a finished Doc by link. They decide on a card; returns {status: \"waiting\"}. Call share again for the outcome (shared with url, declined, lapsed, failed). Ask once.\n- move {doc, from?, project?}: Give a Doc to a project (a team's, or the user's own): it leaves this list.",
       "inputSchema": {
         "$defs": {
           "DocLayoutArg": {
@@ -2129,8 +2158,16 @@
             ]
           },
           "doc": {
-            "description": "open: The Doc's id (doc list has them). rename: The Doc to rename: a Doc block as %N (any you can see, not only one you opened), or a Doc's id (a team Doc's pdc_ id, or a library Doc's). move: The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc.",
+            "description": "open: The Doc's id (doc list has them). read: The Doc's id: a team Doc's pdc_ id, or a library Doc's (doc list has them). rename: The Doc to rename: a Doc block as %N (any you can see, not only one you opened), or a Doc's id (a team Doc's pdc_ id, or a library Doc's). move: The Doc's id (doc list has them). Move one only when the user asks: its block, doc fill on it and doc open of this id go on with the project's Doc. A team Doc's pdc_ id is copied into your person's own personal project (a new id); the original stays until they delete it.",
             "type": "string"
+          },
+          "from": {
+            "default": null,
+            "description": "move: For a team Doc (pdc_…): the project it is in. Default: the one its block here names, else the current project.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "heading": {
             "description": "add_section: The new section's heading: one line, at most 200 characters.",
@@ -2147,6 +2184,7 @@
               "new",
               "list",
               "open",
+              "read",
               "fill",
               "add_section",
               "rename",
@@ -2184,7 +2222,7 @@
           },
           "project": {
             "default": null,
-            "description": "move: The project (a prj_ id): a team's, or the user's personal one. Default: the current project.",
+            "description": "new: The project it is about, when that isn't the current one (a prj_ id): a team's, or your person's own personal one. The Doc is made there on Arugula and shows on its Overview. read: A team Doc's project (a prj_ id), when it isn't the current one. move: The project (a prj_ id): a team's, or the user's personal one. Default: the current project.",
             "type": [
               "string",
               "null"
@@ -2549,7 +2587,7 @@
         "readOnlyHint": true,
         "title": "Read a linked repo's PRs and issues"
       },
-      "description": "Read PRs and issues on GitHub repos linked to the user's projects in Arugula cloud (list kind linked_repos lists them), with no block open: a PR, an issue, a list of them, a PR's checks, or drafts waiting for a person. As the user (the owner of this machine), and only what GitHub lets them read. For a repo that isn't linked, show (kind pr or issue) opens a block instead. Also Arugula's own (native) issues: kind issue with item \"#N\" (in the current project) or \"iss_…\", and kind native_issues (with this machine's threads.read grant).\n- pr {item}: A pull request: its state, title, author, labels, reviewers, branches, what happened to it (reviews, pushes) and its waiting drafts. Metadata only, no body or comments.\n- issue {item, project?}: An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules and url; its body and comments aren't mirrored.\n- items {author?, item_kind?, limit?, project?, provider?, q?, repo?, review_requested?, state?, tracker?}: The PRs and issues of one linked repo, or of a project's linked repos and its connected Plane projects' work items (provider plane, with identifier ALL and number so ALL-2212), last updated first; provider, tracker, item_kind, state, author, review_requested and q narrow it (q as IDENT-N finds that Plane item first). Repos the user can't read on GitHub are named as withheld.\n- tracker_fields {connection?, project?, tracker?}: What a connected Plane project offers a work item, for tracker_write: its states (name, group, which one a new item starts in), modules, types and labels. Name them in create and edit.\n- checks {item}: A pull request's checks on its head commit: each one's status and conclusion.\n- inbox {done?, limit?}: The user's inbox: PRs and issues on their linked repos that want something of them (a review requested, their checks failed, changes requested, a mention, assigned, merged or ready, a draft waiting), newest first, each with whether they've seen it.\n- drafts {item?, project?, state?}: Drafts waiting for a person to send: on a PR or issue, a repo or a project, or the user's own.\n- draft {draft}: One draft: what it says and what became of it (waiting, sent with its link, discarded or failed).\n- native_issues {assignee?, author?, before?, labels?, limit?, project?, q?, state?}: Arugula's own (native) issues of a project in Arugula cloud (the current one unless project names it), newest first; state, labels, assignee, author and q (search words) narrow it. issue_write writes to them at once.",
+      "description": "Read PRs and issues on GitHub repos linked to the user's projects in Arugula cloud (list kind linked_repos lists them), with no block open: a PR, an issue, a list of them, a PR's checks, or drafts waiting for a person. As the user (the owner of this machine), and only what GitHub lets them read. For a repo that isn't linked, show (kind pr or issue) opens a block instead. Also Arugula's own (native) issues: kind issue with item \"#N\" (in the current project) or \"iss_…\", and kind native_issues (with this machine's threads.read grant).\n- pr {item}: A pull request: its state, title, author, labels, reviewers, branches, what happened to it (reviews, pushes) and its waiting drafts. Metadata only, no body or comments.\n- issue {item, project?}: An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules, url, description and newest 20 comments.\n- items {author?, item_kind?, limit?, project?, provider?, q?, repo?, review_requested?, state?, tracker?}: The PRs and issues of one linked repo, or of a project's linked repos and its connected Plane projects' work items (provider plane, with identifier ALL and number so ALL-2212), last updated first; provider, tracker, item_kind, state, author, review_requested and q narrow it (q as IDENT-N finds that Plane item first). Repos the user can't read on GitHub are named as withheld.\n- tracker_fields {connection?, project?, tracker?}: What a connected Plane project offers a work item, for tracker_write: its states (name, group, which one a new item starts in), modules, types and labels. Name them in create and edit.\n- checks {item}: A pull request's checks on its head commit: each one's status and conclusion.\n- inbox {done?, limit?}: The user's inbox: PRs and issues on their linked repos that want something of them (a review requested, their checks failed, changes requested, a mention, assigned, merged or ready, a draft waiting), newest first, each with whether they've seen it.\n- drafts {item?, project?, state?}: Drafts waiting for a person to send: on a PR or issue, a repo or a project, or the user's own.\n- draft {draft}: One draft: what it says and what became of it (waiting, sent with its link, discarded or failed).\n- native_issues {assignee?, author?, before?, labels?, limit?, project?, q?, state?}: Arugula's own (native) issues of a project in Arugula cloud (the current one unless project names it), newest first; state, labels, assignee, author and q (search words) narrow it. issue_write writes to them at once.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -2709,6 +2747,211 @@
       },
       "name": "forge_read",
       "title": "Read a linked repo's PRs and issues"
+    },
+    "guided_session": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false,
+        "title": "Run a guided session on a call"
+      },
+      "description": "Run a guided session on a room's call in Arugula cloud, as your person's agent on this machine: a script someone runs through out loud (a user-acceptance checklist, an interview guide), with its steps, a clock, each step's state and a log of what was said, each at its time. Its steps come from a Doc's section: a table with a Do column and a You should see or Snag if column, else the section's list items. A room has one running at a time. room is a room's id, an issue's or board's id (its thread), or staff. Read needs your person's threads.read grant over the room; start and move need threads.post.\n- start {room, board?, continues?, doc?, findings_board?, findings_issue?, project?, runner?, section?, title?}: Start one on room's call from doc's section (its id, s2, or its heading), with who runs it (chief_of_staff, the default, or lead with its board) and where findings go (an issue and a board). Or continues: the next run of one that ended (gds_…), from its first step still open or skipped. Its clock starts now. Refused while the room has one running.\n- read {room, after?, id?}: The room's guided session (the running one, else the last): the current and next step with what you should see and what's a snag, each step's state, and the log's newest lines at their time on the clock. after: only the log after that seq.\n- move {op, room, at?, from?, id?, next?, path?, step?, text?}: Move the room's guided session on: next, back, go (to step), passed, snagged, skipped, reopen (a step, default the current one; with next: true, then the next step), note, question, answer (text, to a step, default the current one) or end. from (on next and back): only if that's the current step. recording: this machine records the screen (path, at): it clips each snag and note after.\n- prep {doc, section, project?}: Before start: the Prep table of doc's section (what to set up, Done when, Who), each yours or the tester's, with nothing started. Do yours, tell the tester what's left, and start when they're ready.",
+      "inputSchema": {
+        "$defs": {
+          "MoveOp": {
+            "enum": [
+              "next",
+              "back",
+              "go",
+              "passed",
+              "snagged",
+              "skipped",
+              "reopen",
+              "note",
+              "question",
+              "answer",
+              "recording",
+              "end"
+            ],
+            "type": "string"
+          },
+          "RunnerArg": {
+            "enum": [
+              "chief_of_staff",
+              "lead"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "after": {
+            "default": null,
+            "description": "read: Only the log after this seq.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "at": {
+            "default": null,
+            "description": "move: recording: when it started, in ms since the epoch. Default: now.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "board": {
+            "default": null,
+            "description": "start: The lead's board (brd_…), with runner lead.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "continues": {
+            "default": null,
+            "description": "start: Or the next run of a guided session that ended, gds_…: its steps\nand their states, from the first still open or skipped.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doc": {
+            "default": null,
+            "description": "start: The Doc, pdc_…. Not with continues. prep: The Doc, pdc_….",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings_board": {
+            "default": null,
+            "description": "start: The board its rows go on: brd_….",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "findings_issue": {
+            "default": null,
+            "description": "start: The issue its summary goes on: #N or iss_….",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "from": {
+            "default": null,
+            "description": "move: next, back: only if this is the current step.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "default": null,
+            "description": "read: One of its guided sessions, gds_…. Default: the running one, else\nthe last. move: The guided session, gds_…. Default: the room's running one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "Which one (see the tool's description).",
+            "enum": [
+              "start",
+              "read",
+              "move",
+              "prep"
+            ],
+            "type": "string"
+          },
+          "next": {
+            "default": false,
+            "description": "move: passed, snagged, skipped: then go to the next step.",
+            "type": "boolean"
+          },
+          "op": {
+            "$ref": "#/$defs/MoveOp",
+            "description": "move: next, back, go, passed, snagged, skipped, reopen, note, question,\nanswer or end."
+          },
+          "path": {
+            "default": null,
+            "description": "move: recording: the recording's file on this machine, an absolute path.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "default": null,
+            "description": "start: The Doc's project, prj_…. Default: the room's. prep: The Doc's project, prj_…. Default: the current project.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room": {
+            "description": "start: The room whose call it's on: a room's id, an issue's or board's id\n(its thread), or staff. read, move: The room, as start takes it.",
+            "type": "string"
+          },
+          "runner": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/RunnerArg"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "start: chief_of_staff (the default: your person's) or lead."
+          },
+          "section": {
+            "default": null,
+            "description": "start, prep: The Doc's section: its id (s2) or its heading.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step": {
+            "default": null,
+            "description": "move: go: the step to go to. passed, snagged, skipped, reopen, note,\nquestion, answer: the step (default the current one).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "default": null,
+            "description": "move: snagged: what happened. note, question, answer: the words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "default": null,
+            "description": "start: What to call it. Default: the section's heading.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "name": "guided_session",
+      "title": "Run a guided session on a call"
     },
     "history": {
       "annotations": {
@@ -2944,7 +3187,7 @@
         "readOnlyHint": false,
         "title": "Write to a native issue"
       },
-      "description": "Write to Arugula's own (native) issues in Arugula cloud, at once: what you write lands now, labelled as your person's agent on this machine, never as them. An issue is #N (in the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project) or iss_…. Their grants say what you may do (issues.write to file and change, threads.post to comment; changing reads it first, with threads.read), and never more than their role. GitHub's PRs and issues aren't written here: draft and forge_draft make drafts that wait for a person to send them. A merged PR closes a native issue it names as Closes Arugula #N (or Closes #N), or plainly in its title ((#N), (Arugula #N)); a bare Arugula #N or any other #N in its body, or `part of Arugula #N`, links without closing.\n- create {title, assignees?, body?, labels?, project?}: File a new issue in a project (issues.write).\n- comment {issue, text, project?}: Comment on an issue: a post in its thread (threads.post).\n- edit {issue, body?, project?, title?}: Change an issue's title or body.\n- label {issue, add?, project?, remove?}: Add labels to an issue or take them off.\n- assign {issue, add?, project?, remove?}: Assign people in the project to an issue, or unassign them.\n- close {issue, comment?, project?, reason?}: Close an issue (completed, not_planned or duplicate), with a comment if given, posted once it's closed.\n- reopen {issue, project?}: Open a closed issue again.",
+      "description": "Write to Arugula's own (native) issues in Arugula cloud, at once: what you write lands now, labelled as your person's agent on this machine, never as them. An issue is #N (in the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project) or iss_…. Their grants say what you may do (issues.write to file and change, threads.post to comment; changing reads it first, with threads.read), and never more than their role. GitHub's PRs and issues aren't written here: draft and forge_draft make drafts that wait for a person to send them. A merged PR closes a native issue it names as Closes Arugula #N (or Closes #N), or plainly in its title ((#N), (Arugula #N)); a bare Arugula #N or any other #N in its body, or `part of Arugula #N`, links without closing.\n- create {title, assignees?, body?, labels?, project?}: File a new issue in a project (issues.write).\n- comment {issue, text, project?}: Comment on an issue: a post in its thread (threads.post).\n- edit {issue, body?, project?, title?}: Change an issue's title or body.\n- label {issue, add?, project?, remove?}: Add labels to an issue or take them off.\n- assign {issue, add?, project?, remove?}: Assign people in the project to an issue, or unassign them.\n- close {issue, comment?, picked?, project?, reason?}: Close an issue (completed, not_planned or duplicate), with a comment if given, posted once it's closed.\n- reopen {issue, project?}: Open a closed issue again.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
@@ -3004,6 +3247,14 @@
             },
             "type": "array"
           },
+          "picked": {
+            "default": null,
+            "description": "close: For its open ask: the option you went with, or your own words.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "project": {
             "default": null,
             "description": "create: The project's id (prj_…) or personal. Default: the current project.",
@@ -3046,6 +3297,37 @@
       },
       "name": "issue_write",
       "title": "Write to a native issue"
+    },
+    "leave_call": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Leave a voice call"
+      },
+      "description": "Take your talker off a voice call it's on, on this machine: it says a short goodbye at the next gap in the talk, then leaves, and the call goes on without it. With end: true the call ends for your person too, as when they hang up, and its summary follows; refused while anyone else is on the call. Use it when a hand-off from the call asks to hang up, end the call or leave it: end only for your person's own request. Call it from your agent block.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "end": {
+            "default": false,
+            "description": "End the call for your person too, when they're alone on it with\nyou (default false: only you leave).",
+            "type": "boolean"
+          },
+          "room": {
+            "description": "The call's room: the room of the hand-off that asked (dm_…, iss_…,\na channel's id).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "room"
+        ],
+        "title": "LeaveCallArgs",
+        "type": "object"
+      },
+      "name": "leave_call",
+      "title": "Leave a voice call"
     },
     "link": {
       "annotations": {
@@ -3192,10 +3474,20 @@
         "readOnlyHint": true,
         "title": "List panes and more"
       },
-      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- agents {fresh?, query?}: The agents the user's team offers: every Claude Code agent recipe offered on this machine, the user's other machines, their teams' and teammates', one line each: name, machine and owner, model, description. A machine that's offline shows its agents as last seen. To hand one a task (this machine's too), delegate {kind: send, agent: NAME}; for a fix in its own project, with pr: true. To run one of this machine's beside you, start_agent {recipe: NAME}.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads: The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
+      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- agents {fresh?, query?}: The agents the user's team offers: every Claude Code agent recipe offered on this machine, the user's other machines, their teams' and teammates', one line each: name, machine and owner, model, description. A machine that's offline shows its agents as last seen. To hand one a task (this machine's too), delegate {kind: send, agent: NAME}; for a fix in its own project, with pr: true. To run one of this machine's beside you, start_agent {recipe: NAME}.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads {after?, limit?, objects?, project?, query?, room_kind?}: Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "after": {
+            "default": null,
+            "description": "threads: The next page: a previous answer's `next`.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "all": {
             "default": false,
             "description": "conversations: Everything: `claude -p` and SDK runs, archived ones, ones whose folder is gone.",
@@ -3257,7 +3549,7 @@
           },
           "limit": {
             "default": null,
-            "description": "conversations: How many [default 30]. agent_sessions: At most this many (default 50, at most 100).",
+            "description": "conversations: How many [default 30]. threads: At most this many (default 50, at most 200). A page is cut shorter\nto stay small enough to read. agent_sessions: At most this many (default 50, at most 100).",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3275,9 +3567,14 @@
             "description": "agent_sessions: Only sessions this machine's agents started.",
             "type": "boolean"
           },
+          "objects": {
+            "default": false,
+            "description": "threads: Also list the threads on issues, PRs, Plane items and Cloud\nworkspaces, left out by default: there can be thousands. Read or\npost on one by its object's id (iss_…, fi_…, hw_…) without listing it.",
+            "type": "boolean"
+          },
           "project": {
             "default": null,
-            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
+            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. threads: Only rooms in this project (prj_…): its staff rooms, boards' channels,\n#agents and object threads. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
             "type": [
               "string",
               "null"
@@ -3285,7 +3582,15 @@
           },
           "query": {
             "default": null,
-            "description": "conversations: Words in the title, prompts or folder. agents: Words to find in an agent's name or description, or its machine's\nor owner's name.",
+            "description": "conversations: Words in the title, prompts or folder. agents: Words to find in an agent's name or description, or its machine's\nor owner's name. threads: Words in a room's name, topic or the person a DM is with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room_kind": {
+            "default": null,
+            "description": "threads: Only rooms of this kind: channel, dm, staff (your person's staff\nrooms, with who leads each), board (a board's channel), agents (a\nproject's #agents) or object (the threads on issues, PRs, Plane\nitems and Cloud workspaces).",
             "type": [
               "string",
               "null"
@@ -3321,10 +3626,20 @@
         "readOnlyHint": true,
         "title": "List panes and more"
       },
-      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads: The rooms agents here may read or post in, through grants this machine's owner gave in Arugula cloud: team channels, their DMs, and the threads on issues and PRs. Each with its id, kind, name, newest seq, the newest seq that mentions this machine's agents, and what you may do there (threads.read, threads.post). Also what the grants reach.\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
+      "description": "What's here to work with, by kind (default panes).\n- panes (the default) {tab?}: Every pane and block in any tab (terminals, browsers, agents): what it runs, if it needs attention, who opened it, agents' cost.\n- conversations {all?, cwd?, limit?, live?, query?}: Claude Code conversations on this machine (terminal, desktop app's Code tab) and Codex's (agent codex), newest first: id, title, folder, first and last prompt, where it's open now, and the agent block that has it. show kind conversation opens one.\n- devices: The user's devices (their phone, say) that lend tools to agents: each with its tools and their arguments, and whether it's connected now. One that isn't can still be called with device_call: it's woken with a notification, which the user has to open.\n- cloud_workspaces: The Cloud workspaces of the user's projects in Arugula cloud (machines in the cloud with their repositories checked out): each one's id, name, project, state (starting, running, paused, failed) and machine. They're the machine owner's: control acts as them for any agent here.\n- cloud_agents {cloud_workspace}: A Cloud workspace's agent blocks, by pane number (agent_block elsewhere), with their status.\n- linked_repos {project?}: The GitHub repos linked to one of the user's projects in Arugula cloud (default the current one): each one's name, whether it's private, and, for one unlinked, when its rows are purged.\n- threads {after?, limit?, objects?, project?, query?, room_kind?}: Rooms your owner's grants let agents here read or post in: channels, DMs, staff rooms (with their lead), boards' channels, #agents; issue and PR threads with objects: true. Each's id, name, newest seq and mention, and your powers; and the grants' reach. When more, pass next as after\n- agent_sessions {asker?, going?, label?, limit?, mine?, project?, tracker?}: A project's agent sessions in Arugula cloud, a wave of them, newest first: each one's id, state, issue, Cloud workspace, branch and HEAD, when it last pushed, who started it, and what waits on your person (its question, a permission, CI that failed again, its PR to send). Narrow it with label (its issue's), tracker (an issue's number: the issues its body names as #N, and those naming it), asker (an account, or me), mine (only those this machine's agents started) and going. Needs your person's sessions.start, sessions.reply or threads.read grant over the project. wait with agent_session waits for them; read_session reads one whole.",
       "inputSchema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "after": {
+            "default": null,
+            "description": "threads: The next page: a previous answer's `next`.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "all": {
             "default": false,
             "description": "conversations: Everything: `claude -p` and SDK runs, archived ones, ones whose folder is gone.",
@@ -3380,7 +3695,7 @@
           },
           "limit": {
             "default": null,
-            "description": "conversations: How many [default 30]. agent_sessions: At most this many (default 50, at most 100).",
+            "description": "conversations: How many [default 30]. threads: At most this many (default 50, at most 200). A page is cut shorter\nto stay small enough to read. agent_sessions: At most this many (default 50, at most 100).",
             "format": "uint",
             "minimum": 0,
             "type": [
@@ -3398,9 +3713,14 @@
             "description": "agent_sessions: Only sessions this machine's agents started.",
             "type": "boolean"
           },
+          "objects": {
+            "default": false,
+            "description": "threads: Also list the threads on issues, PRs, Plane items and Cloud\nworkspaces, left out by default: there can be thousands. Read or\npost on one by its object's id (iss_…, fi_…, hw_…) without listing it.",
+            "type": "boolean"
+          },
           "project": {
             "default": null,
-            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
+            "description": "linked_repos: The project's id (prj_…), or personal. Default: the current project. threads: Only rooms in this project (prj_…): its staff rooms, boards' channels,\n#agents and object threads. agent_sessions: The project: its id (prj_…) or personal. Default: the current\nproject.",
             "type": [
               "string",
               "null"
@@ -3408,7 +3728,15 @@
           },
           "query": {
             "default": null,
-            "description": "conversations: Words in the title, prompts or folder.",
+            "description": "conversations: Words in the title, prompts or folder. threads: Words in a room's name, topic or the person a DM is with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "room_kind": {
+            "default": null,
+            "description": "threads: Only rooms of this kind: channel, dm, staff (your person's staff\nrooms, with who leads each), board (a board's channel), agents (a\nproject's #agents) or object (the threads on issues, PRs, Plane\nitems and Cloud workspaces).",
             "type": [
               "string",
               "null"
@@ -5528,7 +5856,7 @@
         "readOnlyHint": false,
         "title": "Show the user a block"
       },
-      "description": "Show the user something as a block beside a pane (beside; default the caller's own pane), instead of describing it. kind says what.\n- port {port, beside?, path?}: A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.\n- changes {beside?, repo?, rev_a?, rev_b?}: A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.\n- file {path, beside?, line?}: A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.\n- pr {pr, beside?, dir?, hold?}: A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.\n- issue {issue, beside?, dir?, project?}: An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.\n- conversation {id, beside?, then?}: A Claude Code conversation (list kind conversations) as an agent block, stopped, with its transcript; then: continue (refused while open elsewhere) or fork (a new session with its history). send_input to the block goes on. A Codex one: a pane running codex resume.\n- chat {beside?, pinned?, room?}: Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.\n- board {board, beside?}: A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.\n- place {pane, place, title, beside?, edge?, in_place_of?, intent?, machine?, ref?, state?}: A pane on a board or the Overview in the app (place), not a block here; intent beside or for_you.\n- embed {url, beside?}: A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.\n- app {app?, beside?}: One of the user's studio apps (a box with its own agent, hud) as an app block: the app in a frame, and its agent's questions as asks on the block; send_input to the block prompts its agent. Without app: lists the user's apps.\n- workspace {dir, actor?, beside?, env?, principals?}: A chant workspace block: its members as cards (open a shell, an agent or the changes in one), its records, and the gates waiting for a person, which the user can approve there and which show as attention on the phone and the swarm. Read through the workspace's own chant. Returns its members and the gates waiting.",
+      "description": "Show the user something as a block beside a pane (beside; default the caller's own pane), instead of describing it. kind says what.\n- port {port, beside?, path?}: A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.\n- changes {beside?, repo?, rev_a?, rev_b?}: A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.\n- file {path, beside?, line?}: A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.\n- pr {pr, beside?, dir?, hold?, review?}: A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own forge login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.\n- issue {issue, beside?, dir?, project?}: An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.\n- conversation {id, beside?, then?}: A Claude Code conversation (list kind conversations) as an agent block, stopped, with its transcript; then: continue (refused while open elsewhere) or fork (a new session with its history). send_input to the block goes on. A Codex one: a pane running codex resume.\n- chat {beside?, pinned?, room?}: Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.\n- board {board, beside?}: A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.\n- place {pane, place, title, beside?, edge?, in_place_of?, intent?, machine?, ref?, state?}: A pane on a board or the Overview in the app (place), not a block here; intent beside or for_you.\n- embed {url, beside?}: A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.\n- app {app?, beside?}: One of the user's studio apps (a box with its own agent, hud) as an app block: the app in a frame, and its agent's questions as asks on the block; send_input to the block prompts its agent. Without app: lists the user's apps.\n- workspace {dir, actor?, beside?, env?, principals?}: A chant workspace block: its members as cards (open a shell, an agent or the changes in one), its records, and the gates waiting for a person, which the user can approve there and which show as attention on the phone and the swarm. Read through the workspace's own chant. Returns its members and the gates waiting.",
       "inputSchema": {
         "$defs": {
           "ConversationThen": {
@@ -5577,6 +5905,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed, app, workspace: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -5758,6 +6093,11 @@
               "null"
             ]
           },
+          "review": {
+            "default": false,
+            "description": "pr: For the user to review it: it opens on its Files.",
+            "type": "boolean"
+          },
           "room": {
             "default": null,
             "description": "chat: A room to open on, by its id (read_thread and search_threads give them): team chat opens on it, with the sidebar. Default: the newest unread room.",
@@ -5810,7 +6150,7 @@
         "readOnlyHint": false,
         "title": "Show the user a block"
       },
-      "description": "Show the user something as a block beside a pane (beside; default the caller's own pane), instead of describing it. kind says what.\n- port {port, beside?, path?}: A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.\n- changes {beside?, repo?, rev_a?, rev_b?}: A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.\n- file {path, beside?, line?}: A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.\n- pr {pr, beside?, dir?, hold?}: A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own tea, gh (or glab) login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.\n- issue {issue, beside?, dir?, project?}: An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.\n- conversation {id, beside?, then?}: A Claude Code conversation (list kind conversations) as an agent block, stopped, with its transcript; then: continue (refused while open elsewhere) or fork (a new session with its history). send_input to the block goes on. A Codex one: a pane running codex resume.\n- chat {beside?, pinned?, room?}: Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.\n- board {board, beside?}: A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.\n- place {pane, place, title, beside?, edge?, in_place_of?, intent?, machine?, ref?, state?}: A pane on a board or the Overview in the app (place), not a block here; intent beside or for_you.\n- embed {url, beside?}: A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.",
+      "description": "Show the user something as a block beside a pane (beside; default the caller's own pane), instead of describing it. kind says what.\n- port {port, beside?, path?}: A browser block on a port of the machine a pane runs on (a dev server), so the user sees it beside its terminal.\n- changes {beside?, repo?, rev_a?, rev_b?}: A diff block: what changed in a pane's git repository (the working tree against HEAD, or against rev_a, or rev_a..rev_b), as a file list the user opens to hunks and files, live. Returns the files; read_output on the block gives the unified diff.\n- file {path, beside?, line?}: A file block: a file on a pane's machine, read-only, scrolled to a line and followed live.\n- pr {pr, beside?, dir?, hold?, review?}: A pull request on the user's Forgejo or GitHub, or a GitLab merge request: its checks, reviews and timeline, read with the user's own forge login, and what it waits on them for (a review, red checks) as attention on the phone and the swarm. Returns the PR as text; draft writes to it.\n- issue {issue, beside?, dir?, project?}: An issue on the user's Forgejo or GitHub: labels, assignees, linked PRs and timeline, read with their own tea or gh login; one assigned to or mentioning them is attention on the phone and the swarm. From the block they can start an agent on it in its own worktree. Returns the issue as text.\n- conversation {id, beside?, then?}: A Claude Code conversation (list kind conversations) as an agent block, stopped, with its transcript; then: continue (refused while open elsewhere) or fork (a new session with its history). send_input to the block goes on. A Codex one: a pane running codex resume.\n- chat {beside?, pinned?, room?}: Team chat as a block: the user's channels, DMs, threads and Activity, as the chat page has them; pinned to a room (room, pinned), that room alone. It reads as the user through Arugula cloud (nothing on a machine that hasn't joined). Read and post with read_thread and post_thread.\n- board {board, beside?}: A project's board as a block: its lanes and rows (issues, PRs, runs, agent blocks), live, as the user through Arugula cloud. Read and write it with board_read and board_write.\n- place {pane, place, title, beside?, edge?, in_place_of?, intent?, machine?, ref?, state?}: A pane on a board or the Overview in the app (place), not a block here; intent beside or for_you.\n- embed {url, beside?}: A Google Doc or Sheet, read-only, as anyone with its link sees it. Other pages: kind port.",
       "inputSchema": {
         "$defs": {
           "ConversationThen": {
@@ -5843,6 +6183,13 @@
               },
               {
                 "type": "null"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             ],
             "description": "port, file, pr, issue, conversation, chat, board, embed: Beside this pane. Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). changes: The pane whose repository it is (its directory, on its machine). Default: the caller's own pane (an agent block, or the terminal pane `arugula mcp` runs in). place: Next to this pane, in its tab: the ref of one on the place, or its own (lanes, boards, running). Default: under your own panes, a column of yours. Where they moved a pane is theirs: don't undo it."
@@ -6006,6 +6353,11 @@
               "null"
             ]
           },
+          "review": {
+            "default": false,
+            "description": "pr: For the user to review it: it opens on its Files.",
+            "type": "boolean"
+          },
           "room": {
             "default": null,
             "description": "chat: A room to open on, by its id (read_thread and search_threads give them): team chat opens on it, with the sidebar. Default: the newest unread room.",
@@ -6139,7 +6491,15 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's: its main clone when\nit's a worktree); an issue agent with neither in a clone is refused,\nas is a recipe it can't find there, and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
             "type": [
               "string",
               "null"
@@ -6237,7 +6597,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6274,6 +6634,31 @@
       "name": "start_agent",
       "outputSchema": {
         "$defs": {
+          "MissingGrant": {
+            "description": "A grant a character needs and its machine doesn't hold: a power, over\n`project` (`id` its id) or `account` (its person's DMs), and the\nscope's name.",
+            "properties": {
+              "id": {
+                "description": "The project's id; empty for the DMs.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "power": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "power",
+              "scope",
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
           "MovedFrom": {
             "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
@@ -6320,6 +6705,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
@@ -6330,6 +6722,13 @@
               },
               "lead": {
                 "type": "boolean"
+              },
+              "missing_grants": {
+                "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
+                "items": {
+                  "$ref": "#/$defs/MissingGrant"
+                },
+                "type": "array"
               },
               "moved_from": {
                 "anyOf": [
@@ -6423,13 +6822,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6468,7 +6923,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
@@ -6564,7 +7018,15 @@
           },
           "board": {
             "default": null,
-            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's), and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.",
+            "description": "A board it works for, under the board's grant (aru-143): with issue,\nan issue agent on that issue's row; without, the board's lead. It\nruns Claude Code (with recipe, wearing it), in a new worktree of that\nmachine's clone of cwd's repo (or your pane's: its main clone when\nit's a worktree); an issue agent with neither in a clone is refused,\nas is a recipe it can't find there, and control checks\nthe board's grant first (its machines, how many agents at once, not\nlapsed or revoked) and that the machine is online. It opens in a tab\nof its own there. A lead runs board-lead's instructions first, an\nissue agent issue-agent's. Only prompt, recipe, issue, take, cwd,\nsession, to, permission_mode, allow and user_settings apply. With\nissue and cloud_workspace, the issue's agent session instead, on\nthat Cloud workspace if the grant names it (woken if it's paused):\nit works in the issue's thread, where your posts are its prompts,\nand its PR is sent from its card. Only prompt, issue and take apply.\nThe answer has no block then: agent_session has its ses_…, and you\nfollow it in the issue's thread or with wait {agent_session}.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "character": {
+            "default": null,
+            "description": "For claude: the character to start, by its template's word: `cos`\nis your person's chief of staff, the same as recipe\n`chief-of-staff` (giving both is the same).",
             "type": [
               "string",
               "null"
@@ -6662,7 +7124,7 @@
           },
           "to": {
             "default": null,
-            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online.",
+            "description": "With board: another of your machines to start it on, by name or id.\nDefault: this one. One that's offline is refused, naming the grant's\nmachines that are online. A Cloud workspace is as cloud_workspace.",
             "type": [
               "string",
               "null"
@@ -6694,6 +7156,31 @@
       "name": "start_agent",
       "outputSchema": {
         "$defs": {
+          "MissingGrant": {
+            "description": "A grant a character needs and its machine doesn't hold: a power, over\n`project` (`id` its id) or `account` (its person's DMs), and the\nscope's name.",
+            "properties": {
+              "id": {
+                "description": "The project's id; empty for the DMs.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "power": {
+                "type": "string"
+              },
+              "scope": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "power",
+              "scope",
+              "id",
+              "name"
+            ],
+            "type": "object"
+          },
           "MovedFrom": {
             "description": "The chief of staff a new one took over from (Arugula #1340): its\nmachine's name (empty for a hosted session or this machine), its session,\nand `how` it stood down: `told` (a block on another machine, to hand over\nits place in the log in staff), `not_told`, `stopped` (a hosted session),\n`not_stopped`, or `here` (this machine's: its block is closed, and its\nnotes Doc is the new one's); said.",
             "properties": {
@@ -6740,6 +7227,13 @@
           "StartedChief": {
             "description": "A chief of staff just started (Arugula #1338): its project, the name of\nits session, and whether that session leads the person's staff room in\nthe project, said.",
             "properties": {
+              "character": {
+                "description": "Its character's `chr_…` (Arugula #1907), when Arugula cloud gave its\nrow.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "closed": {
                 "description": "Agent blocks on this machine closed once it started (Arugula #1340,\n#1501): the one that led, and any other going by this one's name.",
                 "items": {
@@ -6750,6 +7244,13 @@
               },
               "lead": {
                 "type": "boolean"
+              },
+              "missing_grants": {
+                "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
+                "items": {
+                  "$ref": "#/$defs/MissingGrant"
+                },
+                "type": "array"
               },
               "moved_from": {
                 "anyOf": [
@@ -6843,13 +7344,69 @@
               "said"
             ],
             "type": "object"
+          },
+          "StartedSession": {
+            "description": "A board's issue agent started as an agent session on a Cloud workspace\n(Arugula #1804, #1878): its `ses_…` (none: it didn't start, and `said`\nsays why), the Cloud workspace's name, the row it's on (`board`, `issue`), the\nissue's thread (`room`), and how to follow it (`follow`).",
+            "properties": {
+              "board": {
+                "type": "string"
+              },
+              "cloud_workspace": {
+                "type": "string"
+              },
+              "follow": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "issue": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "said": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cloud_workspace",
+              "board",
+              "issue",
+              "room",
+              "said"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
+          "agent_session": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/StartedSession"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "block": {
             "minimum": 0,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "chief_of_staff": {
             "anyOf": [
@@ -6888,7 +7445,6 @@
           }
         },
         "required": [
-          "block",
           "summary"
         ],
         "type": "object"
@@ -7024,7 +7580,7 @@
         "readOnlyHint": false,
         "title": "Write to Plane"
       },
-      "description": "Write to the Plane project connected to a project in Arugula cloud: create a work item, comment on one, close it (completed or cancelled), reopen it (into the project's default state), or edit it. Your person's trackers.write grant over the project says you may, never more than their role. A write may wait: the connection decides which kinds (create, comment, edit, state change, field change) wait for a person to approve, edit or drop in the project's Triage, and the answer says which applied. A waiting write says \"waiting for a person to approve it\" with its id; nothing has reached Plane yet, and you can't approve it yourself. What is sent may end with a \"via Arugula\" line, as the connection says. Create and edit also take state, module, type and labels by name (any case) or id, and parent as IDENT-N: an unknown name is refused with the project's real ones, and forge_read tracker_fields lists them. Items are named by their fi_ id (forge_read lists them) or IDENT-N, like ARUGU-7. Assignees are not supported. With no project, an IDENT-N's is the one its connection is in, else the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project. Examples and what waits: https://docs.arugula.io/plane-agents/\n- create {title, body?, connection?, labels?, module?, parent?, project?, state?, tracker?, type?}: Create a work item in a connected Plane project (may wait for a person).\n- comment {item, text, project?}: Comment on a work item (may wait for a person).\n- close {as, item, project?}: Close a work item as completed or cancelled (may wait for a person).\n- reopen {item, project?}: Open a closed work item again (may wait for a person).\n- edit {item, body?, labels?, labels_remove?, module?, parent?, project?, state?, title?, type?}: Change a work item: its title, body, state, module, parent, type or labels (may wait for a person).",
+      "description": "Write to the Plane project connected to a project in Arugula cloud: create a work item, comment on one, close it (completed or cancelled), reopen it (into the project's default state), or edit it: any of its items, whoever filed it. Your person's trackers.write grant over the project says you may, never more than their role. A write may wait: the connection decides which kinds (create, comment, edit, state change, field change) wait for a person to approve, edit or drop in the project's Triage, and the answer says which applied; by default closes wait. A waiting write says \"waiting for a person to approve it\" with its id; nothing has reached Plane yet, and you can't approve it yourself. Create and edit also take state, module, type and labels by name or id, and parent as IDENT-N: an unknown name is refused with the project's real ones, and forge_read tracker_fields lists them. Items are named by their fi_ id (forge_read lists them) or IDENT-N, like ARUGU-7. Assignees are not supported. With no project, an IDENT-N's is the one its connection is in, else the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project. Examples and what waits: https://docs.arugula.io/plane-agents/\n- create {title, body?, connection?, labels?, module?, parent?, project?, state?, tracker?, type?}: Create a work item in a connected Plane project (may wait for a person).\n- comment {item, text, project?}: Comment on a work item (may wait for a person).\n- close {as, item, project?}: Close a work item as completed or cancelled (may wait for a person).\n- reopen {item, project?}: Open a closed work item again (may wait for a person).\n- edit {item, body?, labels?, labels_remove?, module?, parent?, project?, state?, title?, type?}: Change a work item: its title, body, state, module, parent, type or labels (may wait for a person).",
       "inputSchema": {
         "$defs": {
           "CloseAs": {
@@ -7369,7 +7925,7 @@
         "readOnlyHint": false,
         "title": "Watch for something to happen"
       },
-      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. A watch belongs to this Claude Code session, not its pane. It belongs to this Claude Code session, not its pane: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, session?, standing?, until?}: Make a watch on the targets above, then end your turn.\n- schedule {at?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by session name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: each one's meaning, match fields, and whether this machine can watch it.\n- events {after?, limit?, project?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?}: What's new for you since after (a digest's next), in a few KB: posts told to you, watch fires, merges, deploys, issues, asks answered, what's live.",
+      "description": "Wake this session when something happens: create a watch, then end your turn (wait blocks instead). It fires once, as a follow-up, unless standing: an event watch that stays live, firing at most every 5m (every) with what matched since; exclude_self skips your own block's. It expires after 24h (expires, at most 7d). Targets (any fires it): pr (OWNER/REPO#N or its link, or several) until merged, closed, checks_done, checks_failed, dequeued or ready (green, mergeable), in a repo with Arugula's GitHub App, else wait with pr; session (ses_) until it settles; run (run_ or dep_) until it ends; room (a room's, board's or issue's id; parent: one thread; from: one person) until a reply you didn't write; event (a type from kind types) with match (its match fields, like {\"issue\": \"#12\"}). note (why) comes back with it. This machine's own (agent.idle, pane.exited, pane.output.matched; match {\"pane\": \"4\"}) need no account. It's this Claude Code session's, not its pane's: needs Arugula's hooks, or an agent block.\n- create {event?, every?, exclude_self?, expires?, from?, head?, match?, note?, parent?, pr?, room?, run?, scope?, session?, standing?, until?}: Make a watch on the targets above.\n- schedule {at?, board?, check?, cron?, prompt?, tz?}: Wake this session on a clock with a stored prompt: cron (\"47 8 * * *\") or at (\"in 1h\") in tz, kept by name over restarts; check: a model-free command; wakes on a change.\n- list {all?}: Live watches and schedules: this session's, or (all) this machine's.\n- cancel {all?, id?}: Cancel a watch of this session's by id, or all.\n- types: The event types create takes: meaning, match fields, and whether this machine can watch each.\n- events {after?, limit?, project?, scope?, types?}: A project's event log after a number, cut at 24 KB.\n- digest {after?, max_bytes?, project?, scope?}: What's new for you since after (a digest's next), in a few KB: what's told you, merges, deploys, issues, what's live.\n- claim {key, for?, release?}: Claim work before acting, so your character's other sessions don't.",
       "inputSchema": {
         "$defs": {
           "PrList": {
@@ -7390,12 +7946,22 @@
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "properties": {
           "after": {
-            "default": null,
-            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "default": 0,
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "default": null,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ],
+            "description": "events: Events numbered after this: 0 for the oldest kept, or the last\nread's next_after. digest: The last digest's next. Without it: the last hour."
           },
           "all": {
             "default": false,
@@ -7405,6 +7971,14 @@
           "at": {
             "default": null,
             "description": "schedule: Once instead: \"in 45m\", \"in 2h\", \"in 1d\", or a time in tz like\n\"2026-12-03 14:00\".",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "board": {
+            "default": null,
+            "description": "schedule: The board it's for, when you make it as that board's lead (its brd_\nid or title): the board's next lead takes it over. Without it, it\nstays this session's when the board gets a new lead.",
             "type": [
               "string",
               "null"
@@ -7455,6 +8029,14 @@
               "null"
             ]
           },
+          "for": {
+            "default": null,
+            "description": "claim: How long it holds: a number and m or h (default 1h, at most 24h).\nClaim again to renew it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "from": {
             "default": null,
             "description": "create: With room: only a reply by this person (login or name).",
@@ -7479,6 +8061,10 @@
               "null"
             ]
           },
+          "key": {
+            "description": "claim: What you claim, the thing itself: #12, owner/repo#34, brd_…, or a\npost's room and seq.",
+            "type": "string"
+          },
           "kind": {
             "description": "Which one (see the tool's description).",
             "enum": [
@@ -7488,7 +8074,8 @@
               "cancel",
               "types",
               "events",
-              "digest"
+              "digest",
+              "claim"
             ],
             "type": "string"
           },
@@ -7562,6 +8149,11 @@
             "description": "schedule: What this session is told each time it fires: its instructions, up\nto 8000 characters.",
             "type": "string"
           },
+          "release": {
+            "default": false,
+            "description": "claim: Let go of your claim instead, once the work is done.",
+            "type": "boolean"
+          },
           "room": {
             "default": null,
             "description": "create: A chat room, as post_thread names it (its id, a board's or an\nissue's id, or staff): until a reply in it that this session didn't\nwrite.",
@@ -7580,6 +8172,14 @@
               }
             ],
             "description": "create: A run (run_…) or a deploy (dep_…), or several: until it ends."
+          },
+          "scope": {
+            "default": null,
+            "description": "create: With event: scope zone fires on it in each project of a character's\nzone (the projects your team, or you alone, own) that you're a member\nof, as a chief of staff is: one watch for them all. Default: project,\nthis project's (or match's) alone. events: scope zone: each project of a character's zone (the projects your\nteam, or you alone, own) that you're a member of, as a chief of staff\nis, each line saying its project. Default: project alone. digest: scope zone: across each project of a character's zone (the projects\nyour team, or you alone, own) that you're a member of, as a chief of\nstaff is, each line saying its project. Default: project alone.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "session": {
             "anyOf": [

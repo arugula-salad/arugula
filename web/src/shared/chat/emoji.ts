@@ -27,7 +27,7 @@ let loading: Promise<EmojiTable> | null = null;
 const waiting = new Set<() => void>();
 
 export function loadEmoji(): Promise<EmojiTable> {
-  loading ??= import("./emoji-data").then((m) => {
+  loading ??= import("./emoji-data.ts").then((m) => {
     const cats: string[] = [];
     const list: Emoji[] = [];
     const byName = new Map<string, string>();

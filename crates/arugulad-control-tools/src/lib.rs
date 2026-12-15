@@ -7,6 +7,7 @@
 //! work out of a project (`project_split`, Arugula #973), runs (`start_run`, `read_run`, M216), deploys
 //! (`plan_deploy`, `read_deploy`, M252) and agent sessions
 //! (`session_start`, `session_reply`, `session_stop`, aru-121; `read_session`, Fleet 5),
+//! guided sessions on a call (`guided_session`, Arugula #2240),
 //! with `list`'s kinds `cloud_workspaces`, `cloud_agents`, `linked_repos`,
 //! `threads` and `sessions`.
 //!
@@ -24,9 +25,16 @@
 mod agent_sessions;
 mod approvals;
 mod boards;
+pub mod call_acts;
+pub mod call_guided;
+mod call_leave;
+pub mod call_pack;
+pub mod call_reads;
+pub mod call_talker;
 mod cloud;
 mod deploys;
 mod forge_ops;
+mod guided;
 mod issues;
 mod links;
 mod places;
@@ -60,11 +68,11 @@ use crate::{
 };
 
 /// The chief of staff's first prompt as an agent block on one of the
-/// person's machines (Arugula #1337): its standing instructions, then
-/// `prompt`. Every tool it names is an agent block's (the binary's
-/// `whole_tests`).
+/// person's machines, a Cloud workspace included (Arugula #1337): its
+/// character template's recipe (`characters/cos.md`, #1902), then `prompt`.
+/// Every tool it names is an agent block's (the binary's `whole_tests`).
 pub fn chief_of_staff_on_a_machine(prompt: Option<&str>) -> String {
-    agent_sessions::recipe_prompt(agent_sessions::CHIEF_OF_STAFF_ON_A_MACHINE, prompt)
+    agent_sessions::recipe_prompt(arugula_proto::characters::cos().body, prompt)
 }
 
 /// A board lead's first prompt as an agent block (Arugula #1440): its
@@ -86,9 +94,11 @@ pub fn issue_agent_on_a_machine(prompt: Option<&str>) -> String {
 pub fn register() {
     // An answered to-do leaves `todo list` when its answer arrives.
     arugulad_base::agent_mentions::on_answer(todos::drop_kept);
+    // A character's talker on a call: its pack and its reads (Arugula #2002).
+    arugulad_base::calls::talkers(Box::new(call_talker::Hooks));
     /// What a tool is listed after, its row and its call.
     type Listed = (&'static str, fn() -> Def, registry::Run);
-    let tools: [Listed; 25] = [
+    let tools: [Listed; 27] = [
         ("draft", forge_read_def, run_forge_read),
         ("forge_read", forge_draft_def, run_forge_draft),
         ("device_call", read_cloud_def, run_read_cloud),
@@ -114,6 +124,8 @@ pub fn register() {
         (splits::TOOL, watch_def, run_watch),
         (watches::TOOL, ask_approval_def, run_ask_approval),
         (approvals::TOOL, todo_def, run_todo),
+        (todos::TOOL, leave_call_def, run_leave_call),
+        (call_leave::TOOL, guide_def, run_guide),
     ];
     for (after, def, run) in tools {
         registry::tool(registry::Tool { after: Some(after), def, run });
@@ -202,6 +214,20 @@ impl ControlTools for Reach {
         Box::pin(threads::staff_room(app, project))
     }
 
+    fn lead_home<'a>(
+        &'a self,
+        app: &'a App,
+        room: &'a str,
+        session: &'a str,
+        conversation: Option<&'a str>,
+    ) -> BoxFuture<'a, Out> {
+        Box::pin(threads::lead_home(app, room, session, conversation))
+    }
+
+    fn character<'a>(&'a self, app: &'a App, template: &'a str, project: &'a str) -> BoxFuture<'a, Out> {
+        Box::pin(threads::character(app, template, project))
+    }
+
     fn stand_down<'a>(
         &'a self,
         app: &'a App,
@@ -213,8 +239,8 @@ impl ControlTools for Reach {
         Box::pin(threads::stand_down(app, room, session, notice, by))
     }
 
-    fn post_as<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out> {
-        Box::pin(threads::post_as(app, room, session, text))
+    fn post_line<'a>(&'a self, app: &'a App, room: &'a str, session: &'a str, text: &'a str) -> BoxFuture<'a, Out> {
+        Box::pin(threads::post_as(app, room, session, text, true))
     }
 }
 
@@ -278,7 +304,9 @@ one!(run_link, links::link);
 grouped!(run_watch, watches::TOOL, |c, kind, args| watches::watch(c, kind, args));
 one!(run_project_split, splits::project_split);
 one!(run_ask_approval, approvals::ask_approval);
+one!(run_leave_call, call_leave::leave_call);
 grouped!(run_todo, todos::TOOL, |c, kind, args| todos::todo(c, kind, args));
+grouped!(run_guide, guided::TOOL, |c, kind, args| guided::guide(c, kind, args));
 one!(run_start_run, runs::start_run);
 one!(run_read_run, runs::read_run);
 one!(run_plan_deploy, deploys::plan_deploy);
@@ -291,7 +319,7 @@ one!(run_list_sessions, agent_sessions::list_sessions);
 no_args!(run_list_cloud_workspaces, cloud::list_cloud_workspaces);
 one!(run_list_cloud_agents, cloud::list_cloud_agents);
 one!(run_list_linked_repos, repos::list_linked_repos);
-no_args!(run_list_threads, threads::list_threads);
+one!(run_list_threads, threads::list_threads);
 one!(run_show_place, places::show_place);
 
 // ---------------------------------------------------------------- the tools
@@ -595,6 +623,49 @@ fn todo_def() -> Def {
         human: line(
             "hand you a to-do it can't do itself (an approval, a script with your credentials, a secret), under Needs you until you mark it Done or Can't",
             "If you need me to approve the deploy, add a to-do.",
+            Needs::Threads,
+        ),
+    }
+}
+
+// Arugula #2230: a character's session takes its talker off a voice call,
+// or ends the call for its person, when a hand-off from the call asks.
+fn leave_call_def() -> Def {
+    Def {
+        name: call_leave::TOOL,
+        title: "Leave a voice call",
+        description: call_leave::DESCRIPTION,
+        args: Args::One(schema_for_type::<call_leave::LeaveCallArgs>),
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: false,
+        flag: None,
+        output: None,
+        human: line(
+            "take its voice off a call when you ask it to hang up, or end the call for you",
+            "Hang up the call.",
+            Needs::Nothing,
+        ),
+    }
+}
+
+// Arugula #2240: a guided session on a room's call.
+fn guide_def() -> Def {
+    Def {
+        name: guided::TOOL,
+        title: "Run a guided session on a call",
+        description: guided::DESCRIPTION,
+        args: Args::Kinds { kinds: table(guided::KINDS), default: None },
+        read_only: false,
+        destructive: false,
+        idempotent: false,
+        open_world: true,
+        flag: None,
+        output: None,
+        human: line(
+            "run a checklist or an interview guide on a call: its steps, a clock, each step passed or snagged, and a log of notes",
+            "Start a guided session on this call from the rehearsal kit's macOS checklist.",
             Needs::Threads,
         ),
     }

@@ -20,6 +20,7 @@
 //! It holds nothing else on the platform's behalf.
 
 pub mod archive;
+pub mod claude_login;
 pub mod follow;
 pub mod runs;
 pub mod trust;

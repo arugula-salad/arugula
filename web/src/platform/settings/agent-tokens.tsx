@@ -82,7 +82,7 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
 
 // Each power in a few plain words, as the grants' switches say them (UI
 // audit #168): a card says these, the form the powers' own names.
-const POWER_WORDS: Record<string, string> = {
+export const POWER_WORDS: Record<string, string> = {
   "threads.read": "read threads",
   "threads.post": "post in threads",
   "issues.write": "write issues",

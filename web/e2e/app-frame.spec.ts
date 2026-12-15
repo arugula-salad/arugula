@@ -195,7 +195,7 @@ test.describe("on a computer", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await page.locator("[data-rail] [data-signed-in-as]").click();
     const items = page.locator(".menu-item");
-    await expect(items).toHaveText(["Your settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign out of this page"]);
+    await expect(items).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
     await expect(page.locator(".menu", { hasText: "Your presence" })).toHaveCount(0);
     await items.filter({ hasText: "Team settings" }).click();
     await expect(page).toHaveURL(/\/settings\/team\/tm_1[^/]*$/);
@@ -360,6 +360,58 @@ test.describe("where you were", () => {
     await page.locator("[data-rail] [data-project-switcher]").click();
     await page.locator(`[data-command="project/${P}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
+  });
+
+  test("signed in for the first time, nothing kept: your one project's Overview; with several, the Projects list (#2077)", async ({ page }) => {
+    await reset(page);
+    const body = await fixturePage("./app-frame-page.tsx");
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    // Several projects: the list stays.
+    await page.goto("/");
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
+    await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+    // A new account's one project, its personal one: straight to its Overview,
+    // even when the first answer lists none yet and it comes after.
+    const personal = { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null };
+    await page.addInitScript(() => void ((window as unknown as { __projectList: unknown[] }).__projectList = []));
+    await page.goto("/");
+    await expect(page.locator("[data-platform-home]")).toBeVisible();
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(0);
+    await page.evaluate((p) => {
+      const w = window as unknown as { __projectList: unknown[]; __loadProjects(): Promise<void> };
+      w.__projectList = [p];
+      return w.__loadProjects();
+    }, personal);
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*$/);
+    await lit(page, "overview");
+  });
+
+  test("a machine page's Overview, nothing kept: your one project's, saying once what a project is; with several, the Projects list (#2162)", async ({ page }) => {
+    await reset(page);
+    const body = await fixturePage("./app-frame-page.tsx");
+    // The daemon page's rail hands its Overview over as `/?to=projects`.
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*|\?to=(projects|boards))?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    // Several projects: the list.
+    await page.goto("/?to=projects");
+    await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
+    // A new account's one project: its Overview, and the line about projects.
+    const personal = { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null };
+    await page.addInitScript((p) => void ((window as unknown as { __projectList: unknown[] }).__projectList = [p]), personal);
+    await page.evaluate(() => localStorage.removeItem("arugula.platform-active-project"));
+    await page.goto("/?to=projects");
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*$/);
+    await lit(page, "overview");
+    await expect(page.locator("[data-ov-intro]")).toHaveText("A project holds your boards, Docs and the machines working on them.");
+    // Said once: the next visit doesn't.
+    await page.reload();
+    await expect(page.locator("[data-ov-title]")).toBeVisible();
+    await expect(page.locator("[data-ov-intro]")).toHaveCount(0);
+    // Its other doors follow the same rule: Boards opens that project's.
+    await page.evaluate(() => localStorage.removeItem("arugula.platform-active-project"));
+    await page.goto("/?to=boards");
+    await expect(page).toHaveURL(/\/p\/prj_aaaa0001[^/]*\/boards$/);
+    await lit(page, "boards");
   });
 
   test("Machines marks the pane you had open last; it opens again, and a reload stays on it", async ({ page }) => {

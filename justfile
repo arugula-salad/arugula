@@ -147,12 +147,15 @@ build-macos-x86_64: web
 # Release tarballs in dist/: arugula-VERSION-TARGET.tar.gz with both
 # binaries and the licenses, for the targets already built (`just static`,
 # `just static aarch64`, `just build` and `just build-macos-x86_64` on a Mac).
+# On a Mac, scripts/macos-sign signs and notarizes the Mac binaries first
+# when the Developer ID secrets are set.
 dist:
     #!/usr/bin/env bash
     set -euo pipefail
     v=$({{cargo}} pkgid -p arugulad | sed 's/.*[#@]//')
     host=$(rustc -vV | sed -n 's/^host: //p')
     mkdir -p dist
+    staged=(); macs=()
     for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl aarch64-apple-darwin x86_64-apple-darwin; do
       d={{target_dir}}/$t/release
       # The Mac's own architecture builds without --target (`just build`).
@@ -160,6 +163,14 @@ dist:
       [ -x "$d/arugulad" ] || continue
       n=arugula-$v-$t; rm -rf "dist/$n"; mkdir -p "dist/$n"
       cp "$d/arugulad" "$d/arugula" LICENSE-MIT LICENSE-APACHE THIRD_PARTY.md README.md "dist/$n/"
+      staged+=("$n")
+      case "$t" in *-apple-darwin) macs+=("dist/$n/arugulad" "dist/$n/arugula") ;; esac
+    done
+    # The Mac binaries with the Developer ID, notarized together (#2156,
+    # #1303), as the app's copies of them are; ad-hoc when the secrets
+    # aren't here (scripts/macos-sign says so).
+    if [ "${#macs[@]}" -gt 0 ] && [ "$(uname -s)" = Darwin ]; then scripts/macos-sign bin "${macs[@]}"; fi
+    for n in ${staged[@]+"${staged[@]}"}; do
       scripts/dist-pack "dist/$n"
       rm -rf "dist/$n"
     done
@@ -428,12 +439,14 @@ native-testflight mode="upload" rev="origin/main" host="jake-mini":
 
 # The Android app to Play's internal testing track (#1250): a release AAB of
 # this checkout, signed with the upload key and uploaded with the Play service
-# account, both from Infisical or the environment. `--dry-run` signs it with a
-# throwaway key and doesn't upload; `--no-upload` signs it with the upload key
-# and prints its path, for the first upload by hand (native/android/README.md#play).
+# account, both from the environment or Infisical (project Arugula, env prod,
+# /android-release; ANDROID_INFISICAL_PROJECT, ANDROID_INFISICAL_ENV and
+# ANDROID_SECRETS_PATH override them). `--dry-run` signs it with a throwaway key
+# and doesn't upload; `--no-upload` signs it with the upload key and prints its
+# path, for the first upload by hand (native/android/README.md#play).
 # `--firebase` builds a signed APK instead and sends it to the `testers` group
-# in Firebase App Distribution, until there's a Play account
-# (native/android/README.md#firebase).
+# in Firebase App Distribution (arugula-dev's Android app), until there's a
+# Play account (native/android/README.md#firebase).
 native-android-release *args:
     scripts/native-android-release {{args}}
 
@@ -475,6 +488,8 @@ native-ios:
     (cd ../ios && ./build.sh sim && xcodebuild -project Arugula.xcodeproj -scheme Arugula -configuration Debug \
       -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
       CODE_SIGNING_ALLOWED=NO build-for-testing -quiet)
+    # Its Info.plist has remote-notification and arugula:// at the top level (#2181).
+    ../ios/check-info.sh ../ios/build/dd/Build/Products/Debug-iphonesimulator/Arugula.app
     # Push's decrypting against RFC 8291's example and a daemon's bytes (#1260).
     ../ios/PushTests/run.sh
     # The newest iOS runtime, and an iPhone it supports, as "runtime type".
@@ -503,9 +518,21 @@ notices:
     scripts/notices
 
 # CI runs it on main (check.yml's clippy) and on pull requests (binaries.yml).
-# Fails when a THIRD_PARTY.md is stale: run `just notices`.
+# Fails when a THIRD_PARTY.md is stale: run `just notices`. Or when the
+# iPhone's or Android's notices are (Arugula #2193): `just native-notices`.
 notices-check: notices
     git diff --exit-code THIRD_PARTY.md crates/desktop/THIRD_PARTY.md
+    scripts/native-notices check
+
+# The iPhone and Android apps' Acknowledgements (Arugula #2193): native/core's
+# crates (cargo-about 0.9.2), the Swift packages in Package.resolved (a Mac
+# with Xcode), what LiveKit's WebRTC and RustLiveKitFFI binaries build in
+# (#2195, a Mac with Xcode and cargo-about), the Gradle runtime dependencies
+# (the Android toolchain) and the fonts. PARTS: core, swift, swift-bundled,
+# gradle or fonts, to regenerate only those;
+# `notices-check` says which are stale.
+native-notices *parts:
+    scripts/native-notices {{parts}}
 
 # CI runs it on main (check.yml's lint) and on pull requests (binaries.yml).
 # rustfmt's check over the workspace and the desktop app's.
@@ -870,13 +897,18 @@ macos cmd="tools" *args:
 # per machine, and the ratchet that what a release ships is named the same
 # everywhere (release.yml, scripts/release, Homebrew, install.sh, the site);
 # `just notices` keeping THIRD_PARTY.md when cargo-about fails;
+# `scripts/native-notices check` failing on stale apps' notices (#2193);
 # `scripts/release check-green` refusing a tag on a commit CI didn't pass;
+# `scripts/release cut` cutting again, then failing, when its release isn't
+# on origin's chant/lifecycle (#2224);
+# `scripts/release check-openvsx` warning of a release Open VSX refused (#2136);
 # the hosted template's supervision of arugulad (M258); its templates, one
 # per workspace size (M266); its tools for session users (Arugula #215);
 # binaries.yml's gate on pull requests that change CI (#304); that release,
 # signing and deploy secrets are read only through environments, what ships
 # compiles without the shared cache, and actions are pinned;
-# scripts/ci-velocity's merge queue numbers;
+# scripts/ci-velocity's merge queue numbers; scripts/ci-apt-sources setting
+# aside the runners' third-party apt sources (#2183);
 # and last the flaky tests' quarantine (`just quarantine`), which fails
 # when an entry is past its `until`. Also the nvim key tips' `:help` tags,
 # against a real nvim when there is one (`just nvim-tips-check`).
@@ -889,6 +921,7 @@ test-scripts:
     scripts/tests/ci-auto-revert.sh
     scripts/tests/flaky-quarantine.sh
     scripts/tests/ci-velocity.sh
+    scripts/tests/ci-apt-sources.sh
     scripts/tests/capabilities.sh
     scripts/tests/data-model-check.sh
     scripts/tests/crate-boundary.sh
@@ -897,11 +930,14 @@ test-scripts:
     scripts/tests/release-targets.sh
     scripts/tests/release-workflows.sh
     scripts/tests/notices.sh
+    scripts/tests/native-notices.sh
     scripts/tests/release-green.sh
+    scripts/tests/release-cut.sh
     scripts/tests/suite-lock.sh
     scripts/tests/release-bump.sh
     scripts/tests/release-notes.sh
     scripts/tests/release-app-latest.sh
+    scripts/tests/release-openvsx.sh
     scripts/tests/hosted-supervisor.sh
     scripts/tests/hosted-template.sh
     scripts/tests/hosted-tools.sh

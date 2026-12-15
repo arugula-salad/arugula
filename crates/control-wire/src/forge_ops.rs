@@ -381,9 +381,32 @@ pub struct ItemView {
     pub item: ForgeItem,
     pub events: Vec<ForgeEvent>,
     pub drafts: Vec<ForgeDraft>,
-    /// What the mirror doesn't have of it: a Plane item's body and comments.
+    /// What the answer couldn't give of it, such as a Plane item's body and
+    /// comments when Plane didn't answer.
     #[serde(default)]
     pub note: Option<String>,
+    /// A Plane item's description, as plain text, read from Plane now.
+    /// Empty for a PR or an issue: their bodies are M166's.
+    #[serde(default)]
+    pub body: Option<String>,
+    /// A Plane item's newest comments, read from Plane now, oldest first
+    /// (at most 20).
+    #[serde(default)]
+    pub comments: Vec<TrackerComment>,
+}
+
+/// A comment on a Plane item, as plain text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TrackerComment {
+    /// Plane's id.
+    pub id: String,
+    /// Who wrote it: their name in Plane, else Plane's id for them.
+    pub author: Option<String>,
+    pub body: String,
+    /// Plane's times, in milliseconds.
+    pub created_at: u64,
+    pub updated_at: u64,
 }
 
 /// What a send answers (M168): the comment, review or issue on GitHub,

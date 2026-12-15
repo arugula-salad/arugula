@@ -17,7 +17,6 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { openPlatform, platformOrigin } from "../platform-links";
-import { TelemetryAsk } from "../../shared/ui/account-telemetry";
 import type { MenuItem } from "../../shared/ui/menu";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { Modal } from "../../shared/ui/modal";
@@ -194,11 +193,6 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
           <button class="secondary" onClick={() => setPanel(null)}>Done</button>
         </div>
       </Modal>
-    );
-  // M104: asked once, when nothing else is.
-  if (s.askTelemetry())
-    return (
-      <TelemetryAsk answer={(on) => void s.setTelemetry(on).catch(() => {})} later={() => s.telemetryNotNow()} />
     );
   return null;
 }

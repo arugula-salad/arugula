@@ -358,12 +358,22 @@ pub async fn clean_if_ended(dir: &Path, l: &AgentSessionLedger) -> bool {
     ended
 }
 
+/// What [`push_turn`] left on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pushed {
+    /// This turn moved the branch to the commit.
+    Now(String),
+    /// The branch was at the commit already (`l.pushed_head`): no push.
+    Already(String),
+    /// Nothing to push: no repo, or no commits of its own.
+    Nothing,
+}
+
 /// Push session `l`'s branch at the end of a turn (module docs): the commit
-/// that's on GitHub now, as the checkout has it (pushed now, or before:
-/// `l.pushed_head`), `None` when there's nothing to push (no repo, or no
-/// commits of its own), or why it didn't push.
-pub async fn push_turn(app: &App, l: &AgentSessionLedger) -> Result<Option<String>, String> {
-    let Some(repo) = l.repo.as_deref() else { return Ok(None) };
+/// that's on GitHub now, as the checkout has it, and whether this turn
+/// pushed it, or why it didn't push.
+pub async fn push_turn(app: &App, l: &AgentSessionLedger) -> Result<Pushed, String> {
+    let Some(repo) = l.repo.as_deref() else { return Ok(Pushed::Nothing) };
     let remote =
         remote_for(repo).ok_or_else(|| format!("{} isn't a GitHub repo's name", super::super::printable(repo)))?;
     let own = format!("refs/heads/{}", l.branch);
@@ -372,7 +382,7 @@ pub async fn push_turn(app: &App, l: &AgentSessionLedger) -> Result<Option<Strin
         .map(|h| h.trim().to_owned())
         .map_err(|e| format!("its branch: {e}"))?;
     if l.pushed_head.as_deref() == Some(head.as_str()) {
-        return Ok(Some(head));
+        return Ok(Pushed::Already(head));
     }
     // Only its own commits: none past the repo's own branch, nothing to
     // push.
@@ -384,7 +394,7 @@ pub async fn push_turn(app: &App, l: &AgentSessionLedger) -> Result<Option<Strin
     .map(|n| n.trim() != "0")
     .unwrap_or(true);
     if !ahead {
-        return Ok(None);
+        return Ok(Pushed::Nothing);
     }
     // Its own commits since it left the repo's branch, against the files
     // its token can't write: refused here, plainly, before a token's asked
@@ -479,7 +489,7 @@ pub async fn push_turn(app: &App, l: &AgentSessionLedger) -> Result<Option<Strin
     if sha != head {
         return Err(format!("it pushed {sha}, not {head}: the branch moved under it"));
     }
-    Ok(Some(head))
+    Ok(Pushed::Now(head))
 }
 
 /// A token's bytes, zeroed once it's done with.

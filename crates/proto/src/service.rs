@@ -35,6 +35,54 @@ pub const OLD_APP_ID: &str = "wtf.widgets.illogical";
 pub const LABEL: &str = "arugulad";
 pub const UNIT: &str = "arugulad.service";
 
+/// macOS: where the desktop app puts the newest daemon release on a first
+/// install (#2156), in a folder the app owns rather than `~/.local/bin`.
+/// The bundle's daemon hands on to it only when it's signed by the bundle's
+/// own team ([`signed_by_team`], `arugulad`'s `hand_on`).
+pub fn fetched_daemon(home: &Path) -> PathBuf {
+    home.join("Library/Application Support/Arugula/daemon/arugulad")
+}
+
+/// macOS: the Developer ID team that signed `exe` (`TeamIdentifier`), or
+/// none: unsigned, ad-hoc, or not a Mac.
+pub fn team_of(exe: &Path) -> Option<String> {
+    let out = Command::new("codesign").arg("-dv").arg(exe).stdin(Stdio::null()).output().ok()?;
+    // codesign -d writes what it found to stderr.
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.strip_prefix("TeamIdentifier="))
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map(str::to_owned)
+}
+
+/// macOS: `exe` carries a valid signature from a Developer ID certificate,
+/// chained to Apple, of `team`.
+pub fn signed_by_team(exe: &Path, team: &str) -> bool {
+    if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric()) || !exe.is_file() {
+        return false;
+    }
+    Command::new("codesign")
+        .args(["--verify", "--strict", "-R"])
+        .arg(developer_id_of(team))
+        .arg(exe)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// The code requirement for a Developer ID Application signature of
+/// `team`: Apple's anchor, the Developer ID intermediate, a Developer ID
+/// leaf, the team.
+fn developer_id_of(team: &str) -> String {
+    format!(
+        "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and \
+         certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"{team}\""
+    )
+}
+
 /// The app's plist and the daemon it carries, in the app that's in
 /// /Applications or ~/Applications under either name ([`APP_BUNDLES`]);
 /// [`APP_PLIST`] and [`APP_PROGRAM`] when there is none.
@@ -279,6 +327,23 @@ pub fn line(version: Option<&str>, service: Option<&Service>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Against real binaries: `ARUGULA_TEST_SIGNED` a Developer ID one (an
+    /// app's `Contents/MacOS/arugulad`), `ARUGULA_TEST_ADHOC` an ad-hoc one.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "needs ARUGULA_TEST_SIGNED and ARUGULA_TEST_ADHOC"]
+    fn tells_our_signature_from_others() {
+        let signed = PathBuf::from(std::env::var_os("ARUGULA_TEST_SIGNED").unwrap());
+        let adhoc = PathBuf::from(std::env::var_os("ARUGULA_TEST_ADHOC").unwrap());
+        let team = team_of(&signed).expect("a team");
+        assert!(signed_by_team(&signed, &team));
+        assert!(!signed_by_team(&signed, "AAAAAAAAAA"));
+        assert_eq!(team_of(&adhoc), None);
+        assert!(!signed_by_team(&adhoc, &team));
+        assert!(!signed_by_team(&signed, "X\" or 1"));
+        assert!(!signed_by_team(Path::new("/nonexistent"), &team));
+    }
 
     fn svc(kind: Kind, running: bool) -> Service {
         let target = match kind {

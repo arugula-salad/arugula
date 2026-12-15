@@ -11,7 +11,7 @@ names the tools it has there:
 
 | Recipe | Runs as | Its tools |
 |---|---|---|
-| [`chief-of-staff.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch` |
+| [`characters/cos.md`](../crates/arugulad-control-tools/src/characters/cos.md) | an agent block on one of your machines (a Cloud workspace is one more machine) | an agent block's: `post_thread`, `read_thread`, `forge_read`, `issue_write`, `doc`, `board_read`, `board_write`, `link`, `watch`, `ask_approval`, `show` |
 | [`chief-of-staff-hosted.md`](../crates/arugulad-control-tools/src/recipes/chief-of-staff-hosted.md) | a hosted agent session on the project's Cloud workspace | a hosted session's: `post_session_thread`, `read_session_thread`, `read_session_issues`, `create_session_issue`, `read_project_doc`, `board_read`, `ask_approval`, `watch` |
 
 The machine's is the chief of staff from now on: it runs on whichever machine
@@ -20,6 +20,14 @@ stays while hosted chiefs of staff still run; `session_start` starts it. A
 test in the binary (`whole_tests.rs`) renders the machine's recipe and checks
 that each tool it names, and each `tool` kind `kind`, is listed for an agent
 block.
+
+The machine's recipe is the body of the chief of staff's character template
+(Arugula #1902): its frontmatter says what the chief of staff is once (its
+title, `@cos`, the tools it works with, its Alone tier, its rituals, the
+machine feature it needs and its voice), and `arugula_proto::characters` reads it for the
+daemon and the web client (`CHARACTERS` in `proto.gen.ts`). `recipe:
+chief-of-staff` starts it, as before, and `cos_prompt_is_unchanged` pins the
+prompt it renders.
 
 ## On a machine
 
@@ -93,8 +101,8 @@ The default is the machine the page is on, if it can. Start calls
 the machine's owner). Leading the staff room, one of your DMs, needs the
 machine's `threads.read` and `threads.post` over your DMs: if it lacks them,
 the tab asks you on a card first and grants them as you. Or ask an agent on
-the machine to call `start_agent` with `recipe: chief-of-staff`. Add `project` if it isn't the current
-project, and `prompt` for anything to tell it after its instructions (it may
+the machine to call `start_agent` with `character: cos` (or `recipe:
+chief-of-staff`, the same). Add `project` if it isn't the current project, and `prompt` for anything to tell it after its instructions (it may
 be empty). It needs no Labs flag, and runs the same on a Cloud workspace's
 daemon as on any machine. That call:
 
@@ -113,6 +121,16 @@ daemon as on any machine. That call:
    name routes. Starting one again for the project
    closes the one here by that name (or, from an older daemon, by the
    project's title), never another project's.
+
+Before any of that, the daemon asks Arugula cloud for your chief of staff's
+character row in the project (`POST /api/daemon/characters`, aru-145),
+making it the first time: its `chr_…`, its session's name as stored (today's
+"Chief of staff · prj_…") and the room it leads. The answer's
+`chief_of_staff.character` names the row. The daemon then knows that session
+as the character, and a move goes by the row: a block here it knows as the
+same character is the one it replaces, and the room it leads is the row's.
+A control from before rows answers nothing, and the staff room and the name
+by the project's id stand, as above.
 
 `start_agent` takes the lead itself rather than leaving it to the first
 wake: a post of yours in staff reaches it from the start, and the first wake
@@ -139,9 +157,9 @@ room's lead first, and then:
 
 | The lead was | What happens to it | Where the new one's cursor comes from |
 |---|---|---|
-| a block on another machine | Before taking the lead, `start_agent` posts in staff that it moves, naming it. The old one still leads then, so control tells it. It posts `Standing down … cursor N, briefed M` in staff, cancels its watches and schedules, and closes its notes Doc's block and its own, never writing the Doc again | the notes Doc, pinned in staff: the new one carries on from its cursor, makes the watches and schedules again from its Watches & schedules, and skips what the old one's posts show it told already |
+| a block on another machine | Before taking the lead, `start_agent` posts in staff that it moves, naming it. The old one still leads then, so control tells it. It posts `Standing down … cursor N, briefed M` in staff, cancels its watches and schedules, and closes its notes Doc's block and its own, never writing the Doc again | the notes Doc, pinned in staff: the new one carries on from its cursor, makes the watches and schedules again from its Watches & schedules, and skips what the old one's posts show it told already. An older recipe's has no Doc, only `~/.chief-of-staff/<project>.json` on its machine: the post that moves it asks for that file's JSON in its stand-down post, and the new one makes the notes Doc from it, keeping its `cursor` and `briefed` together (Arugula #1927). Until that post comes, it starts from now and catches up when it does. If none comes in 30 minutes (its machine offline, its block gone), or the post can't be read (cut off, or `briefed` past `cursor`), it keeps its place from now and says so in staff |
 | a hosted session (`ses_…`) | stopped with `session_stop`, its reason saying where it moved. If that's refused (no `sessions.reply` or `sessions.start` grant), the answer says to stop it from its card | nowhere: its notes stayed on its Cloud workspace. The new one starts from the log's head and says so |
-| a block on this machine | closed before the new block opens, as is any agent block here going by the new one's name | the notes Doc, the same one |
+| a block on this machine | closed before the new block opens, as is any agent block here going by the new one's name. Its watches end with it (Arugula #1925) | the notes Doc, the same one: the new one makes its watches again from its Watches & schedules |
 
 The first prompt says which, after the standing instructions, so the new one
 knows where to look. The answer's `chief_of_staff.moved_from` says who led
@@ -189,7 +207,9 @@ ask, no clock.
   (once when it recovers, so nothing polls for it), `github.pr.ready`,
   `board.closed`, `session.needs_input` for your sessions, `deploy.ended` (a release is an
   `arugula-release` deploy), and `board.wait.changed` on its milestones
-  board once it has one. It makes them when its conversation starts (a watch
+  board once it has one. Each takes `scope` `zone`, so one watch covers
+  every project of its zone, and the GitHub ones only the repos linked to
+  them, not another team's (Arugula #1957). It makes them when its conversation starts (a watch
   belongs to the session that made it) or when one says it expired, never
   after one fires. `exclude_self` keeps its own block's asks and idles out;
   it's written for the per-session behaviour of Arugula #1762.
@@ -230,6 +250,52 @@ ask, no clock.
   it covers the whole time since, however often the chief of staff woke in
   between. A time its memory or an older schedule set carries over. Usage
   isn't in them yet: Arugula has no built-in total to read.
+- **Voice** (Arugula #2008). The voice it will speak with on a call is
+  its template's `voice:`, `kokoro:af_heart`, until you pick another under
+  Voice in its ⋯ on the Overview. Control keeps your pick on its character
+  (`PUT /api/characters/{id}/voice`, null for the template's again), and
+  `AGENT_CHARACTERS` and a project's characters answer it. A voice id is
+  `<engine>:<id>`: today one of Kokoro-82M's 28 English presets, or a
+  blend of 2 to 4 of them (`kokoro:af_heart,bf_emma`), as
+  `arugula_proto::characters::voice` checks; a hosted engine's ids fit
+  the same field later. Nothing speaks with it yet: the call's talker will
+  (Arugula #2009, #2002), through `Template::voice_of`.
+- **Requests from a call** (Arugula #2006). On a voice call, its talker
+  (session `Chief of staff · call`, which only reads and speaks) hands
+  what it hears asked to it: one post in the call's thread naming it,
+  **Request from the call** when its owner asked, **Proposal from the
+  call** when someone else did, and **From the call, not handled
+  live** for what the talker couldn't answer or do live (#2036: it says
+  "I'll put that in the thread" only once that post is in, and "I
+  couldn't put that in the thread just now" when it isn't), which it
+  answers in the thread under the same rules. The daemon decides which, from the
+  speaker the transcript names, never the model. The chief of staff acts
+  on one only when `read_thread` shows the post as `talker` `yours` from
+  its own machine. Control stamps a talker's post `via` `talker:<chr_…>`,
+  with the character its credential is for, and the daemon compares that
+  with the reading session's own character. So text made to look like a
+  hand-off is just a post, and another character's talker's (a designer's
+  on the same machine) isn't its. It claims it, does its
+  owner's request under its usual cards, and puts anyone else's to its
+  owner on a card: the action's own approval card, a board ask when the
+  call is on a board row's issue, or else a "Do it / Don't?" post in
+  staff.
+  Then it replies once in the post's thread. The talker says the reply at the
+  next gap in the talk, for up to 10 minutes while the call is on: all of
+  it up to about a minute and a half, and of a longer one every question
+  whole and each point at least in part. A spoken yes approves nothing (`cos.md`, "Requests
+  from a call").
+  The talker weighs what a request would do first (Arugula #2239). One
+  that restarts or updates the machine it runs on, or its daemon, would
+  end the call, so it's refused live ("Not during the call: that restarts
+  geek and would end it. I'll put it on a card for after.") and posted
+  **For after the call**: the chief of staff puts it on a card and never
+  does it while the call is on. One that starts, stops or restarts
+  anything else is said back first ("That starts an agent on issue 2239.
+  Say yes to go.") and handed on only after a plain yes from whoever
+  asked, marked as said back. So a vague "do it" means what the talker
+  proposed, never the last thing said. The yes confirms the hand-off,
+  not a card. Hanging up (#2230) isn't a hand-off and stays as it is.
 
 That's 5 standing watches, 6 with milestones, and one more for each question
 a lead hasn't answered, of the 20 a session may hold
@@ -441,8 +507,8 @@ consent").
 ## Running a board
 
 A board's lead and the issue agents it starts run Arugula's own recipes
-(Arugula #1440), beside the chief of staff's in
-`crates/arugulad-control-tools/src/recipes/`:
+(Arugula #1440), in `crates/arugulad-control-tools/src/recipes/` (the chief
+of staff's is its character template, `characters/cos.md`):
 
 - **`board-lead.md`**: the lead reads the board, its Docs and the project's
   rules, and starts one issue agent per ready row with the ladder start
@@ -600,7 +666,8 @@ board, not at every agent. The card comes two ways:
   (its lead's machine, by name or id; default the asker's, or the board's
   lead's), `machines` (others its issue agents may use), `cap` (issue
   agents at once; default 3), `lapse_days` (default: until the board
-  closes) and `prompt` (for a new lead).
+  closes), `prompt` (for a new lead) and `repo` (the repo a new lead works
+  in, `owner/name`, one of the project's).
 - **You press Lead this board** on a board with no grant, led or not: on the Overview's
   Board level, or on the board's page under who leads it
   (`POST /api/boards/{id}/run`). The card has the defaults: the lead on the
@@ -614,19 +681,29 @@ machines **· up to N at once** / **Until the board closes** (or for N days)
 / **Why**. There's one card per board: another is refused while one is open,
 and pressing Lead this board again finds it.
 
+A new lead works in the board's repo, which the card names on its **Lead**
+line (Arugula #2274): the card's `repo`, else the repo most of the board's
+rows' issues and PRs are in, else the project's only linked repo. It is
+never another of the project's repos. When the board has no rows in a repo
+yet and the project links several, the card isn't raised: the refusal
+lists the project's repos and says to name one with `repo` (or add a row
+whose issue or PR is in one). A lead machine with no clone of the board's
+repo starts nothing, and the card says so before Approve.
+
 **Approve** writes the board's grant (`board_grants`: its lead's machine,
 the other machines, the cap, the lapse) and sends `agents.approved`
 `run_board` to the lead's machine, whichever asked. A card that names a
 running session makes that session the lead there, by its pane, and tells
 it so. Otherwise that machine starts a new lead as a ladder start: a start ticket under the grant, then an agent block
-titled "Lead · <board>", in a worktree of the project's repo when it has a
-clone, which takes the board's lead (`lead_board`, by that title), so the
+titled "Lead · <board>", in a worktree of its clone of the board's repo, which takes the board's lead (`lead_board`, by that title), so the
 board's thread reaches it. The lead starts as the board-lead recipe starts
 its issue agents: `permission_mode` `auto`, your own Claude Code settings,
 and `allow` `Bash`, `Read`, `Edit`, `Write`, `Glob`, `Grep` and `WebFetch`,
 so its commands don't each raise a card. Never a mode that skips every
-check. A lead before it on that machine hands its schedules to the new
-one and is told it no longer leads; one on another machine is named to the
+check. A lead before it on that machine hands the new one the schedules it
+made for that board (`watch` `schedule` with `board`) and is told it no
+longer leads; its other schedules stay its own, so a chief of staff that
+makes a board and hands it on keeps its digests and stand-ups; one on another machine is named to the
 new lead, which asks it for what it had running. A card that keeps the
 board's lead only replaces the grant. Made, the grant replaces any the
 board had. A slow machine leaves the card "making the board's lead…" while

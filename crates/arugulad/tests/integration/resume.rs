@@ -177,6 +177,46 @@ fn an_agent_resumed_under_zsh_gets_the_terminal() {
     assert_eq!(pane(&b.d, 1)["resumes"], format!("Claude Code conversation {}", &A[..8]));
 }
 
+/// Arugula #2075: a restart resumes the person's own `claude` where only
+/// `~/.zshrc` puts it on PATH (nvm, fnm, Homebrew's shellenv,
+/// `~/.local/bin`): not the daemon's PATH, and a login shell alone doesn't
+/// read `.zshrc`. Skipped without zsh.
+#[test]
+fn a_restart_resumes_a_claude_only_zshrc_puts_on_path() {
+    if std::process::Command::new("zsh").args(["-fc", "true"]).status().is_err() {
+        return;
+    }
+    let scratch = Scratch::new("resume-zshrc");
+    let claude = Replay::install(&scratch.join("bin"), "claude", "claude_turn");
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let config = scratch.join("claude-config");
+    let home = scratch.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".zshrc"), format!("export PATH=\"{}:$PATH\"\n", scratch.join("bin").display())).unwrap();
+    let (home_dir, config_dir) = (home.to_str().unwrap(), config.to_str().unwrap());
+    let env = [
+        ("HOME", home_dir),
+        ("ZDOTDIR", home_dir),
+        ("CLAUDE_CONFIG_DIR", config_dir),
+        ("ARUGULA_REPLAY_CONFIG", config_dir),
+    ];
+    let d = Daemon::child_shell_env("zsh -l", &env);
+    let mut b = Rig { d, claude, repo, config, _scratch: scratch };
+    claude_in(&b, 1, A);
+    hook(&b, 1, A);
+    until("its conversation known", || pane(&b.d, 1)["resumes"] == format!("Claude Code conversation {}", &A[..8]));
+    b.claude.reached("start", 1);
+    let before = b.claude.starts().len();
+    std::thread::sleep(Duration::from_millis(1500));
+    b.d.stop();
+    b.d.start();
+    until("resumed", || starts_in(&b.claude, 1, before).len() == 1);
+    assert_eq!(starts_in(&b.claude, 1, before), vec![json!(["--resume", A])]);
+    // It has the terminal, as under `zsh -f`.
+    b.claude.reached("start", 2);
+}
+
 /// A real shutdown stops the daemon's service and its panes' scopes
 /// together: the agent (killed by its scope's stop) mustn't be gone before
 /// the daemon saves, or it's saved as not running and comes back a shell.

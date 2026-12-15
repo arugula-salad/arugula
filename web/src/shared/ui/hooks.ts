@@ -6,8 +6,10 @@ import { MID, PHONE, PHONE_LANDSCAPE } from "./phone";
 // read them (Arugula #1620).
 export { MID, PHONE, PHONE_LANDSCAPE, SHORT_TOUCH } from "./phone";
 
-/** Re-render whenever a store announces a change. */
-export function useSubscribe(subscribe: (fn: () => void) => () => void) {
+/** Re-render whenever a store announces a change. A store that arrives
+ * after the first render (a fleet a boot resolves) goes in `deps`, or its
+ * changes go unheard: the first render subscribed to nothing (Arugula #2017). */
+export function useSubscribe(subscribe: (fn: () => void) => () => void, deps: unknown[] = []) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const bump = () => setTick((t) => t + 1);
@@ -16,7 +18,7 @@ export function useSubscribe(subscribe: (fn: () => void) => () => void) {
     // hello can beat this effect); catch up once.
     bump();
     return unsubscribe;
-  }, []);
+  }, deps);
 }
 
 /** True on a phone (`PHONE`), tracking window resizes and turns. */

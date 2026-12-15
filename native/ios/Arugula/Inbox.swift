@@ -98,6 +98,11 @@ final class InboxModel: ObservableObject {
     /// What the list shows: not a finished turn (`ready`), nor what's done.
     var shown: [Item] { (items ?? []).filter { $0.group != "ready" && $0.done_at == nil } }
 
+    #if DEBUG
+    /// The bell's count for a fixture (Fixture.swift), with nothing behind it.
+    func load(fixture count: Int) { self.count = count }
+    #endif
+
     /// A deploy waits on the reader: the bell's count wears the warning.
     var deployWaiting: Bool { shown.contains { $0.kind == "deploy_approval" && $0.counts } }
 
@@ -106,7 +111,7 @@ final class InboxModel: ObservableObject {
         self.project = project
         let path = project.map { "/api/inbox?project=\($0)" } ?? "/api/inbox"
         async let list = control.get(path, as: List.self)
-        async let chat = try? control.get("/api/chat", as: ChatRooms.self)
+        async let chat = try? control.rooms(project: project)
         do {
             let l = try await list
             guard project == self.project else { return }
@@ -153,6 +158,9 @@ final class InboxModel: ObservableObject {
 struct InboxBell: View {
     let action: () -> Void
     @ObservedObject private var inbox = InboxModel.shared
+    /// How far the count rises above the bell: whatever holds the bell
+    /// leaves this much room over it (TabHeading).
+    static let overhang: CGFloat = 4
 
     var body: some View {
         let n = inbox.count
@@ -165,7 +173,7 @@ struct InboxBell: View {
                         .padding(.horizontal, 4)
                         .frame(minWidth: 17, minHeight: 17)
                         .background(inbox.deployWaiting ? Palette.warn : Palette.accent, in: Capsule())
-                        .offset(x: 5, y: -4)
+                        .offset(x: 5, y: -Self.overhang)
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
@@ -353,8 +361,11 @@ struct InboxSheet: View {
                         }
                     }
                     Text(title).font(Face.ui(15, i.seen ? "Regular" : "SemiBold")).foregroundStyle(Palette.fg).lineLimit(3)
-                    let m = meta(i)
-                    if !m.isEmpty { Text(verbatim: m).font(Face.mono(11)).foregroundStyle(Palette.dim).lineLimit(2) }
+                    // Its age moves with the clock, not only with a read.
+                    TimelineView(.everyMinute) { t in
+                        let m = Self.meta(i, now: t.date)
+                        if !m.isEmpty { Text(verbatim: m).font(Face.mono(11)).foregroundStyle(Palette.dim).lineLimit(2) }
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
@@ -456,8 +467,11 @@ struct InboxSheet: View {
         "thread_news": "New in its thread",
     ]
 
-    private func meta(_ i: InboxModel.Item) -> String {
-        let parts = [Self.kindWords[i.kind], i.from?.name.map { "from \($0)" }, i.escalated == true ? "no agent answered it" : nil]
+    /// What it is, from whom, and how long it has waited (the web's row ends
+    /// with its age), then what it says.
+    static func meta(_ i: InboxModel.Item, now: Date) -> String {
+        let age = needAge(i.since, now: now)
+        let parts = [kindWords[i.kind], i.from?.name.map { "from \($0)" }, i.escalated == true ? "no agent answered it" : nil, age.isEmpty ? nil : age]
         let line = parts.compactMap { $0 }.joined(separator: " · ")
         guard let s = i.snippet, !s.isEmpty else { return line }
         return line.isEmpty ? s : "\(line): \(s)"
@@ -563,6 +577,8 @@ private struct ItemAnswer: View {
     @State private var busy = false
     @State private var problem: String?
     @State private var words = ""
+    /// "Something else…" is open: the reader's own words instead of an option.
+    @State private var other = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -594,7 +610,10 @@ private struct ItemAnswer: View {
                         return "Answered"
                     }
                 } else {
-                    choices(options) { c in
+                    choices(options, other: { text in
+                        _ = try await control.call("POST", "/api/boards/\(board)/asks/\(ask)/answer", body: ["text": text])
+                        return "Answered"
+                    }) { c in
                         _ = try await control.call("POST", "/api/boards/\(board)/asks/\(ask)/answer", body: ["option": c])
                         return c
                     }
@@ -611,13 +630,25 @@ private struct ItemAnswer: View {
         }
     }
 
-    /// A button per choice, the first one prominent.
-    private func choices(_ all: [String], primary: Bool = true, _ send: @escaping (String) async throws -> String) -> some View {
-        FlowRow(spacing: 6) {
-            ForEach(Array(all.enumerated()), id: \.offset) { i, c in
-                Button(c) { run { try await send(c) } }
-                    .buttonStyle(AnswerButton(primary: primary && i == 0))
-                    .accessibilityIdentifier("answer-\(c)")
+    /// A button per choice, the first one prominent. A question's choices
+    /// end with "Something else…", which opens the reader's own words
+    /// (Arugula #2048); an approval's don't.
+    private func choices(_ all: [String], primary: Bool = true, other typed: ((String) async throws -> String)? = nil, _ send: @escaping (String) async throws -> String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FlowRow(spacing: 6) {
+                ForEach(Array(all.enumerated()), id: \.offset) { i, c in
+                    Button(c) { run { try await send(c) } }
+                        .buttonStyle(AnswerButton(primary: primary && i == 0))
+                        .accessibilityIdentifier("answer-\(c)")
+                }
+                if typed != nil {
+                    Button("Something else…") { other.toggle() }
+                        .buttonStyle(AnswerButton(primary: other))
+                        .accessibilityIdentifier("answer-other")
+                }
+            }
+            if other, let typed {
+                own(typed)
             }
         }
     }

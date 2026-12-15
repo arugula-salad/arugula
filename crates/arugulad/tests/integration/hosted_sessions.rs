@@ -602,6 +602,8 @@ async fn issues(Axum(f): Axum<Fake>, Json(b): Json<Value>) -> Json<Value> {
     Json(match b["op"].as_str() {
         Some("list") => json!({ "kind": "list", "list": { "project": PROJECT, "issues": [], "more": false } }),
         Some("comment") => json!({ "kind": "commented", "seq": 7 }),
+        Some("thread_file") => json!({ "kind": "refused", "why": "a file goes to session/file" }),
+        Some("thread_post") => json!({ "kind": "posted", "room": b["room"], "seq": 12 }),
         Some("create") => json!({
             "kind": "created",
             "issue": {
@@ -645,6 +647,16 @@ async fn issues(Axum(f): Axum<Fake>, Json(b): Json<Value>) -> Json<Value> {
     })
 }
 
+/// A session's file (Arugula #1932), on the one route that takes one.
+async fn session_file(Axum(f): Axum<Fake>, Json(mut b): Json<Value>) -> Json<Value> {
+    b["route"] = json!("file");
+    f.issue_asks.lock().unwrap().push(b.clone());
+    Json(match b["op"].as_str() {
+        Some("thread_file") => json!({ "kind": "file_kept", "room": b["room"], "id": "cf_1" }),
+        _ => json!({ "kind": "refused", "why": "only a file here" }),
+    })
+}
+
 /// The project Doc the fake platform makes.
 const DOC: &str = "pdc_00000000000000000000000000000005";
 
@@ -659,6 +671,7 @@ fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/hosted/work/session", post(report))
             .route("/api/hosted/work/session/push", post(push_token))
             .route("/api/hosted/work/session/issues", post(issues))
+            .route("/api/hosted/work/session/file", post(session_file))
             .route("/api/hosted/work/session/watch", post(watches))
             .route("/installation/token", axum::routing::delete(revoke))
             .route("/api/hosted/turns", post(turn))
@@ -843,6 +856,12 @@ fn rig_with(tag: &str, more: &[(&str, &str)]) -> Rig {
     .unwrap();
     std::fs::set_permissions(&sudo, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let homes = marks.join("homes");
+    // The skeleton a cleaned home is given again: the rig's, not the
+    // machine's /etc/skel, which on a CI runner is a Rust toolchain and
+    // more, copied at every take and end (Arugula #1939).
+    let skel = marks.join("skel");
+    std::fs::create_dir_all(skel.join(".config")).unwrap();
+    std::fs::write(skel.join(".profile"), "# the rig's skeleton\n").unwrap();
     // What the setup adds to session users' environment (Arugula #215).
     let session_env = marks.join("tools-env");
     std::fs::write(&session_env, "CARGO_TARGET_DIR=~/.cache/arugula/cargo-target\n").unwrap();
@@ -866,6 +885,7 @@ fn rig_with(tag: &str, more: &[(&str, &str)]) -> Rig {
         // No `runner` user here, and the session users are stand-ins.
         .env("ARUGULA_HOSTED_RUN_USER", "")
         .env("ARUGULA_HOSTED_SESSION_HOMES", &homes)
+        .env("ARUGULA_HOSTED_SESSION_SKEL", &skel)
         .env("ARUGULA_HOSTED_SUDO", &sudo)
         .env("ARUGULA_HOSTED_SESSION_ENV", &session_env)
         .env("ARUGULA_HOSTED_SESSION_AGENT", &agent)
@@ -1228,6 +1248,64 @@ fn a_linked_repo_no_box_has_is_cloned_for_its_session() {
     assert_eq!(git(&site, &["rev-parse", &format!("refs/heads/{branch}~1")]), main);
 }
 
+/// Arugula #1879: a session's checkout comes with its repo's submodules,
+/// one commit deep at what it pins (cloud's `open/`), and one that can't be
+/// fetched leaves the checkout without it, said in the first prompt.
+#[test]
+fn a_sessions_checkout_has_its_submodules() {
+    // The test's GitHub is `file://`, which git refuses a submodule over
+    // unless told.
+    let allow =
+        [("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "protocol.file.allow"), ("GIT_CONFIG_VALUE_0", "always")];
+    let Rig { _rt, f, marks, homes, d: _d, .. } = rig_with("submodules", &allow);
+    // acme/lib, and acme/site, which pins it at `lib/`.
+    let bare = |name: &str| {
+        let b = marks.join(format!("github/acme/{name}.git"));
+        std::fs::create_dir_all(&b).unwrap();
+        git(&b, &["init", "-q", "--bare", "-b", "main"]);
+        let w = marks.join(format!("{name}-work"));
+        git(&marks, &["clone", "-q", b.to_str().unwrap(), w.to_str().unwrap()]);
+        git(&w, &["config", "user.email", "x@example.invalid"]);
+        git(&w, &["config", "user.name", "x"]);
+        (b, w)
+    };
+    let (lib, lib_work) = bare("lib");
+    std::fs::write(lib_work.join("lib.rs"), "pub fn f() {}\n").unwrap();
+    git(&lib_work, &["add", "."]);
+    git(&lib_work, &["commit", "-qm", "lib"]);
+    git(&lib_work, &["push", "-q", "origin", "HEAD:main"]);
+    let pinned = git(&lib, &["rev-parse", "main"]);
+    let (_site, site_work) = bare("site");
+    git(&site_work, &["-c", "protocol.file.allow=always", "submodule", "add", "-q", lib.to_str().unwrap(), "lib"]);
+    git(&site_work, &["commit", "-qm", "pin lib"]);
+    git(&site_work, &["push", "-q", "origin", "HEAD:main"]);
+    let sent = |user: &str| -> String {
+        std::fs::read_dir(homes.join(user).join(".fake-acp"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("prompt-"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect()
+    };
+
+    let a = ses('a');
+    f.start_in(&a, "lib", prompt(1, "acct1", "hello"), None, None, false, None, "acme/site");
+    wait(&marks, &f, "session a's first turn", || f.state(&a) == "done");
+    let checkout = homes.join("ses1").join("work").join(&a);
+    assert_eq!(git(&checkout.join("lib"), &["rev-parse", "HEAD"]), pinned, "lib/ at what it pins");
+    assert!(checkout.join("lib/lib.rs").exists());
+    assert!(!sent("ses1").contains("submodules couldn't be fetched"), "{}", sent("ses1"));
+
+    // acme/lib gone: the checkout comes without it, said.
+    std::fs::rename(&lib, marks.join("lib-gone.git")).unwrap();
+    let b = ses('b');
+    f.start_in(&b, "nolib", prompt(2, "acct1", "hello"), None, None, false, None, "acme/site");
+    wait(&marks, &f, "session b's first turn", || f.state(&b) == "done");
+    let checkout = homes.join("ses2").join("work").join(&b);
+    assert!(checkout.join(".gitmodules").exists() && !checkout.join("lib/lib.rs").exists());
+    assert!(sent("ses2").contains("This checkout's submodules couldn't be fetched"), "{}", sent("ses2"));
+}
+
 /// M261: the workspace's finish step, after each turn and before the push,
 /// as the session's user in its checkout. It passes: one turn, pushed,
 /// done. It fails, and the agent's one fix makes it pass: the fixed turn
@@ -1370,12 +1448,12 @@ fn a_finish_step_runs_after_each_turn() {
     for f in planted.iter().chain(&[".config/locked"]) {
         assert!(!home.join(f).exists(), "{f} went with the session");
     }
-    // The directories it made go too, unless the machine's /etc/skel, which
-    // a clean home is given again, has them (a CI image's does).
-    for d in [".config", ".codex", ".local"] {
-        let skel = Path::new("/etc/skel").join(d).exists();
-        assert!(skel || !home.join(d).exists(), "{d} went with the session");
+    // The directories it made go too, and the skeleton comes back: the
+    // rig's, which has a .config.
+    for d in [".codex", ".local"] {
+        assert!(!home.join(d).exists(), "{d} went with the session");
     }
+    assert!(home.join(".profile").exists() && home.join(".config").is_dir(), "the skeleton came back");
     for f in [".cache/sccache/a", ".cargo/registry/index/b"] {
         assert!(home.join(f).exists(), "{f}: a build cache stays for the slot's next session of the same asker");
     }
@@ -1457,10 +1535,17 @@ fn a_turn_typed_in_the_block_is_the_sessions() {
 /// stops (not picked), the review takes its slot and runs read-only: no
 /// finish step and no push, though its agent committed, and its turn's
 /// report carries the agent's reply.
+///
+/// On a box with three session users (one from before the six), so every
+/// slot is held: with six, the review takes whichever user is free and
+/// clean when it's taken, the try's or one no session had (Arugula #1886,
+/// #1930).
 #[test]
 fn three_tries_run_at_once_and_a_review_waits() {
-    let Rig { _rt, f, marks, homes, d: _d, .. } =
-        rig_with("tries", &[("ARUGULA_HOSTED_SESSION_HARNESSES", "claude,codex")]);
+    let Rig { _rt, f, marks, homes, d: _d, .. } = rig_with(
+        "tries",
+        &[("ARUGULA_HOSTED_SESSION_HARNESSES", "claude,codex"), ("ARUGULA_HOSTED_SESSION_USERS", "ses1,ses2,ses3")],
+    );
     let step = || Some(FinishStep { command: "echo checked".into(), timeout_s: 0 });
     let (p, s1, s2, r) = (ses('4'), ses('5'), ses('6'), ses('7'));
     f.start_as(&p, "try", prompt(1, "acct1", "slowly"), step(), Some("claude"), false);
@@ -1473,12 +1558,16 @@ fn three_tries_run_at_once_and_a_review_waits() {
     // Each turn asks the gate as its own agent's.
     let gated = |agent: &str, id: &str| f.asked.lock().unwrap().contains(&json!({ "agent": agent, "session": id }));
     wait(&marks, &f, "the turns' gate", || gated("codex", &s2) && gated("claude", &s1) && gated("claude", &p));
-    // Each in a slot of its own.
+    // Each in a slot of its own: looked for in every home there is, so a
+    // session in a slot the test didn't expect says so.
     let slot = |id: &str| {
-        let held: Vec<&str> =
-            ["ses1", "ses2", "ses3"].into_iter().filter(|u| homes.join(u).join("work").join(id).exists()).collect();
+        let mut held: Vec<String> = std::fs::read_dir(&homes)
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|u| homes.join(u).join("work").join(id).exists())
+            .collect();
         assert_eq!(held.len(), 1, "{id} in {held:?}");
-        held[0]
+        held.pop().unwrap()
     };
     let mut slots = vec![slot(&p), slot(&s1), slot(&s2)];
     slots.sort();
@@ -1572,7 +1661,7 @@ fn a_codex_session_asks_nobody_but_its_questions_reach_the_card() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_sessions_agent_works_with_its_projects_issues_and_docs() {
-    let Rig { _rt, f, marks, d, .. } = rig("issues");
+    let Rig { _rt, f, marks, d, homes, sudo_log, .. } = rig("issues");
     let a = ses('a');
     f.start(&a, "look", prompt(1, "acct1", "hello"));
     wait(&marks, &f, "session a's first turn", || f.state(&a) == "done");
@@ -1652,10 +1741,43 @@ fn a_sessions_agent_works_with_its_projects_issues_and_docs() {
     assert_eq!(wasks[0]["expires_in_ms"], json!(6 * 3_600_000));
     assert_eq!((wasks[1]["op"].as_str(), wasks[2]["op"].as_str()), (Some("list"), Some("cancel")));
 
+    // A screenshot in its issue's thread (Arugula #1932): read from its
+    // checkout as its own user, kept in the room on the file route, then
+    // posted with it.
+    let png = b"\x89PNG\r\n\x1a\nlight";
+    let checkout = homes.join("ses1").join("work").join(&a);
+    std::fs::write(checkout.join("light.png"), png).unwrap();
+    let posted = call(r##"mcp post_session_thread {"room": "iss_7", "text": "light", "files": ["light.png"]}"##);
+    assert!(posted.contains("Posted in room iss_7 (message 12), with 1 file(s)"), "{posted}");
+    let said = std::fs::read_to_string(&sudo_log).unwrap();
+    assert!(said.contains("-n -u ses1 -- head -c"), "read as its user: {said}");
+    assert!(said.contains("-n -u ses1 -- realpath -e --"), "resolved as its user: {said}");
+    // Nothing outside its checkout: a missing file, another session's file
+    // through a link, a path elsewhere on the box, or `..`.
+    let missing = call(r##"mcp post_session_thread {"room": "iss_7", "files": ["dark.png"]}"##);
+    assert!(missing.contains("dark.png: No such file or directory"), "{missing}");
+    let theirs = homes.join("ses2").join("secret.png");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, png).unwrap();
+    std::os::unix::fs::symlink(&theirs, checkout.join("theirs.png")).unwrap();
+    for path in ["theirs.png", "/etc/passwd", "../.."] {
+        let refused = call(&format!(r##"mcp post_session_thread {{"room": "iss_7", "files": ["{path}"]}}"##));
+        assert!(refused.contains("is outside your checkout"), "{path}: {refused}");
+    }
+    let asks = f.issue_asks.lock().unwrap().clone();
+    assert_eq!(asks.len(), 10, "nothing sent for the refused ones: {asks:#?}");
+    assert_eq!(
+        (asks[8]["route"].as_str(), asks[8]["op"].as_str(), asks[8]["room"].as_str(), asks[8]["name"].as_str()),
+        (Some("file"), Some("thread_file"), Some("iss_7"), Some("light.png"))
+    );
+    use base64::Engine as _;
+    assert_eq!(base64::engine::general_purpose::STANDARD.decode(asks[8]["data"].as_str().unwrap()).unwrap(), png);
+    assert_eq!((asks[9]["op"].as_str(), &asks[9]["files"]), (Some("thread_post"), &json!(["cf_1"])));
+
     // The daemon's own tools aren't there, nor `/mcp` for it.
     let other = call(r##"mcp run {"command": "touch x"}"##);
     assert!(other.contains("no tool run"), "{other}");
-    assert_eq!(f.issue_asks.lock().unwrap().len(), 8, "and nothing reached control");
+    assert_eq!(f.issue_asks.lock().unwrap().len(), 10, "and nothing reached control");
 
     // What a watch sends is Arugula's word, as the agent is given it.
     n += 1;

@@ -524,6 +524,9 @@ export class Client {
   readonly blocks = new Map<PaneId, BlockEntry>();
   /** Sticky modifiers from the phone key bar, applied to the next key. */
   modifiers: Modifiers = { ctrl: false, alt: false };
+  /** Panes this page has sent an Enter to, this load (./ui/work-ran): a
+   * line or a prompt of the person's, never a terminal's own answers. */
+  readonly typed = new Set<PaneId>();
   private focused: string | undefined = undefined;
 
   /** Tell the daemon which pane this client is looking at (`null`: none,
@@ -663,6 +666,20 @@ export class Client {
     this.session = session.id;
     this.tab = tab.id;
     if (saved!.pane != null && paneIds(tab).includes(saved!.pane)) this.activePane.set(tab.id, saved!.pane);
+  }
+
+  /** Whether `session` is the one the daemon made on its first start and
+   * nobody has used yet: it carries the session option [`FIRST_START`]
+   * until a line is entered in it (Arugula #2074; the mux's `FIRST_START`). */
+  firstStart(session: SessionId): boolean {
+    return !!this.state?.options.sessions?.some(([id, o]) => id === session && FIRST_START in o);
+  }
+
+  /** The owner picked `session` (a tab of it, or it): if it's the first
+   * start's, it's theirs to use from now, so the mark goes. */
+  private leaveFirstStart(session: SessionId) {
+    if (!this.firstStart(session) || this.state?.roles) return;
+    this.intent({ op: "set_option", scope: { kind: "session", id: session }, name: FIRST_START, value: null });
   }
 
   // ---- reading state
@@ -1037,8 +1054,9 @@ export class Client {
   /** Continue here: a Claude Code or Codex conversation going on in a
    * terminal pane running `claude --resume` or `codex resume`, in a new tab
    * named after it, or the pane or block that has it already, shown. `home`: its folder is gone, run it
-   * there. `move`: stop it in the other terminal first (Move here); if it
-   * won't stop (409), `refused` hears why instead of a toast. The answer
+   * there. `move`: stop it in the other terminal first (Move here). A
+   * refusal (409: it won't stop, or its program isn't installed, #2080)
+   * goes to `refused` instead of a toast. The answer
    * (`folder_gone` and no pane: ask about home), or null (and the error as
    * a toast). */
   async continueConversation(o: {
@@ -1061,7 +1079,7 @@ export class Client {
       const v = await res.json<Partial<ContinueConversationResponse> & { error?: string }>().catch(() => null);
       if (!res.ok || !v || typeof v.conversation !== "string") {
         const why = v?.error ?? `couldn't continue it (${res.status})`;
-        if (o.move && res.status === 409 && o.refused) o.refused(why);
+        if (res.status === 409 && o.refused) o.refused(why);
         else this.toast(why);
         return null;
       }
@@ -1173,11 +1191,13 @@ export class Client {
   selectTab(tab: TabId) {
     this.tab = tab;
     this.session = this.sessionOfTab(tab) ?? this.session;
+    if (this.session !== null) this.leaveFirstStart(this.session);
     this.emit();
   }
 
   selectSession(session: SessionId) {
     this.session = session;
+    this.leaveFirstStart(session);
     this.tab = this.state?.sessions.find((s) => s.id === session)?.tabs[0] ?? null;
     this.emit();
   }
@@ -1450,7 +1470,9 @@ export class Client {
 
   input(pane: PaneId, data: Uint8Array) {
     data = this.applyModifiers(data);
-    if (this.link?.open) this.link.sendBinary(encodeFrame(FrameKind.Input, pane, data));
+    if (!this.link?.open) return;
+    if (data.includes(13)) this.typed.add(pane);
+    this.link.sendBinary(encodeFrame(FrameKind.Input, pane, data));
   }
 
   private applyModifiers(data: Uint8Array): Uint8Array {
@@ -2014,6 +2036,10 @@ function whenIdle(fn: () => void) {
   if (typeof requestIdleCallback === "function") requestIdleCallback(fn, { timeout: 250 });
   else setTimeout(fn, 16);
 }
+
+/** The session option that marks the session a daemon made on its first
+ * start, until it's used (Arugula #2074). */
+export const FIRST_START = "@first-start";
 
 export function paneIds(tab: TabView): PaneId[] {
   const out: PaneId[] = [];

@@ -54,8 +54,10 @@ export function triedJustNow(): boolean {
   return out || (!!k && Date.now() - k.at < AGAIN_MS);
 }
 
-/** Off to the hub to sign in, back here after. */
-export async function signIn(control: string) {
+/** Off to the hub to sign in, back here after. `pick` (Arugula #1872):
+ * straight to control's page to sign in, saying so, where GitHub asks
+ * which account; the hub's session has just ended (`signOut(true)`). */
+export async function signIn(control: string, pick = false) {
   const k: Kept = { verifier: random(32), state: random(16), at: Date.now() };
   try {
     sessionStorage.removeItem(OUT);
@@ -65,8 +67,22 @@ export async function signIn(control: string) {
     return false;
   }
   const q = new URLSearchParams({ return: here(), challenge: await challengeOf(k.verifier), state: k.state });
-  location.replace(`${control}/signin/platform?${q}`);
+  if (!pick) {
+    location.replace(`${control}/signin/platform?${q}`);
+    return true;
+  }
+  // What /signin/platform sends someone without a hub session to, with
+  // `pick` for control's page (`pickAccount` in shell/control.ts).
+  q.set("pick", "1");
+  location.replace(`${control}/#platform-signin=${b64url(new TextEncoder().encode(q.toString()))}`);
   return true;
+}
+
+/** "Sign in as someone else" (Arugula #1872): sign out here and of the
+ * hub, then sign in again, asked which account. */
+export async function signInAsSomeoneElse(control: string) {
+  if (await signOut(true)) await signIn(control, true);
+  else location.reload();
 }
 
 /** Back from the hub with a code: swap it for this host's session. The
@@ -90,14 +106,16 @@ export async function finishSignIn(): Promise<boolean> {
   return true;
 }
 
-/** Sign this page out (the hub's session stays), and stay out until the
- * visitor signs in again here. */
-export async function signOut() {
+/** Sign this page out, and with `hub` the hub's session it came from (the
+ * menu's Sign out, Arugula #1872), and stay out until the visitor signs in
+ * again here. Whether the hub answered. */
+export async function signOut(hub = false): Promise<boolean> {
   forgetLastPage();
   try {
     sessionStorage.setItem(OUT, "1");
   } catch {
     // without storage the next visit signs in again by itself
   }
-  await platformFetch("/api/app/signout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+  const r = await platformFetch(`/api/app/signout${hub ? "?hub=true" : ""}`, { method: "POST", credentials: "same-origin" }).catch(() => null);
+  return !!r?.ok;
 }

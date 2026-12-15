@@ -1,0 +1,6 @@
+{
+  "uniqueId": "org.rustls:rustls-platform-verifier",
+  "name": "rustls-platform-verifier",
+  "website": "https://github.com/rustls/rustls-platform-verifier",
+  "licenses": ["Apache-2.0", "MIT"]
+}

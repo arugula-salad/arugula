@@ -7,7 +7,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { deflateSync } from "node:zlib";
-import { expect, type Frame, type Page } from "@playwright/test";
+import { expect, type Frame, type Locator, type Page } from "@playwright/test";
 import type { PaneId, SessionId } from "../src/shared/proto";
 import { example } from "./doc-examples";
 
@@ -26,6 +26,41 @@ const SECTIONS = [
   { heading: "Plan", intent: "steps and dates" },
   { heading: "Risks", intent: "what could go wrong" },
 ];
+
+/** Wait until a press at the centre of `inner` (an element in the prototype
+ * frame `frame`) reaches the frame (Arugula #1947). The frame runs in a process
+ * of its own in Chrome (its origin is opaque), and the page routes input to it
+ * by its compositor's hit-test data, which follows the frame's first paint: a
+ * fresh frame's text is there before that, and a press meanwhile goes to the
+ * page above and is lost. So: the page's hit test there is the frame, and the
+ * frame has seen the pointer there. The pointer is left there. */
+export async function frameAnswers(page: Page, frame: Locator, inner: string) {
+  const el = frame.contentFrame().locator(inner);
+  await expect
+    .poll(async () => {
+      // As a click would: bring it into view (a toolbar can cover the frame's top).
+      await el.scrollIntoViewIfNeeded();
+      const at = await el.boundingBox();
+      if (!at) return "no box";
+      return frame.evaluate((f, [x, y]) => {
+        const hit = f.ownerDocument.elementFromPoint(x, y);
+        return hit === f ? "frame" : (hit?.outerHTML.slice(0, 100) ?? "nothing");
+      }, [at.x + at.width / 2, at.y + at.height / 2]);
+    }, { message: `the frame is under ${inner}` })
+    .toBe("frame");
+  await el.evaluate((e) => {
+    delete (e as HTMLElement).dataset.pointerSeen;
+    e.addEventListener("pointermove", () => ((e as HTMLElement).dataset.pointerSeen = "1"), { once: true });
+  });
+  const at = (await el.boundingBox())!;
+  let nudge = 0;
+  await expect
+    .poll(async () => {
+      await page.mouse.move(at.x + at.width / 2 + (nudge++ % 2), at.y + at.height / 2);
+      return el.getAttribute("data-pointer-seen");
+    }, { message: `the frame saw the pointer on ${inner}` })
+    .toBe("1");
+}
 
 /** Open a Doc beside `term` and give it its outline. */
 export async function newDoc(post: Post, term: PaneId, title = "Quarterly plan"): Promise<number> {
@@ -568,28 +603,33 @@ export async function protoNavigates(page: Page, post: Post, term: PaneId) {
   await bring(page, doc);
   const frames = page.locator(`[data-doc-block="${doc}"] [data-prototype-frame]`);
   await expect(frames).toHaveCount(2, { timeout: 15_000 });
-  const first = page.frameLocator(`[data-doc-block="${doc}"] [data-prototype-frame] >> nth=0`);
+  const first = frames.first().contentFrame();
+  // Each frame here is a new one (a swap remounts it): a click waits until it can reach it.
+  const click = async (id: string) => {
+    await frameAnswers(page, frames.first(), id);
+    await first.locator(id).click();
+  };
   await expect(first.locator("#at")).toHaveText("home", { timeout: 15_000 });
-  await first.locator("#go").click();
+  await click("#go");
   await expect(first.locator("#at")).toHaveText("next", { timeout: 15_000 });
   await page.waitForTimeout(1500);
   await expect(page.locator("[data-prototype-left]"), "after the click").toHaveCount(0);
   await expect(frames.first()).toHaveAttribute("title", "Next screen");
-  await first.locator("#back").click();
+  await click("#back");
   await expect(first.locator("#at")).toHaveText("home", { timeout: 15_000 });
   if (await page.evaluate(() => "navigation" in window)) {
-    await first.locator("#jump").click();
+    await click("#jump");
     await expect(first.locator("#at")).toHaveText("next", { timeout: 15_000 });
     await page.waitForTimeout(1500);
     await expect(page.locator("[data-prototype-left]"), "after location.assign").toHaveCount(0);
-    await first.locator("#back").click();
+    await click("#back");
     await expect(first.locator("#at")).toHaveText("home", { timeout: 15_000 });
   }
   // Nothing was cancelled, and the second prototype is where it was.
   await expect(page.locator("[data-prototype-left]")).toHaveCount(0);
   await expect(page.frameLocator(`[data-doc-block="${doc}"] [data-prototype-frame] >> nth=1`).locator("#at")).toHaveText("next");
   // A link to anything else is left as it was: the prototype is stopped.
-  await first.locator("#out").click();
+  await click("#out");
   await expect(page.locator("[data-prototype-left]")).toHaveText(/This prototype tried to leave the page\. Reload it\./, { timeout: 15_000 });
   return doc;
 }

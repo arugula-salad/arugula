@@ -434,28 +434,111 @@ fn ask(question: &str) -> anyhow::Result<bool> {
 }
 
 /// macOS: the app's launch agent runs the `arugulad` in the app's
-/// bundle. When an update has put a newer one in `~/.local/bin`, run that
-/// instead (same arguments, same environment). Called first thing, before
-/// anything else starts.
+/// bundle. When a newer one is in `~/.local/bin` (an update put it there)
+/// or where the app put the newest release on a first install
+/// (`service::fetched_daemon`, #2156), run the newest of them instead (same
+/// arguments, same environment). The app's copy only when it's signed by
+/// this bundle's own team: nothing runs a download that isn't ours. Called
+/// first thing, before anything else starts.
 #[cfg(target_os = "macos")]
 pub fn hand_on() {
     use std::os::unix::process::CommandExt;
     if !std::env::var("XPC_SERVICE_NAME").is_ok_and(|l| l == APP_AGENT) {
         return;
     }
-    let in_bundle = std::env::current_exe().is_ok_and(|e| e.ends_with("Contents/MacOS/arugulad"));
+    let Ok(exe) = std::env::current_exe() else { return };
     let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-    let newer = home.join(".local/bin/arugulad");
-    if !in_bundle || !version_of(&newer).is_some_and(|v| crate::update::newer(&v, arugula_core::version::get())) {
+    if !exe.ends_with("Contents/MacOS/arugulad") {
         return;
     }
+    let team = arugula_proto::service::team_of(&exe);
+    let Some(newer) = handed_on_to(arugula_core::version::get(), team.as_deref(), &home) else { return };
     let err = Command::new(&newer).args(std::env::args_os().skip(1)).exec();
     eprintln!("arugulad: running the newer {} failed ({err}); carrying on with this one", newer.display());
+}
+
+/// What a bundle's daemon at `current`, signed by `team`, hands on to:
+/// the newest newer one of `~/.local/bin`'s and the app's download, which
+/// counts only when it's `team`'s (none: never). `None`: itself.
+#[cfg(target_os = "macos")]
+fn handed_on_to(current: &str, team: Option<&str>, home: &Path) -> Option<PathBuf> {
+    let mut found = vec![home.join(".local/bin/arugulad")];
+    let fetched = arugula_proto::service::fetched_daemon(home);
+    if fetched.is_file() {
+        match team {
+            Some(team) if arugula_proto::service::signed_by_team(&fetched, team) => found.push(fetched),
+            _ => eprintln!("arugulad: not running {}: it isn't signed by this app's team", fetched.display()),
+        }
+    }
+    newest(current, found.into_iter().filter_map(|p| version_of(&p).map(|v| (p, v)))).map(|(p, _)| p)
+}
+
+/// The newest of `found` that's newer than `current`, this daemon's.
+#[cfg(any(target_os = "macos", test))]
+fn newest(current: &str, found: impl Iterator<Item = (PathBuf, String)>) -> Option<(PathBuf, String)> {
+    found.filter(|(_, v)| crate::update::newer(v, current)).fold(None, |best: Option<(PathBuf, String)>, (p, v)| {
+        match best {
+            Some((_, ref b)) if !crate::update::newer(&v, b) => best,
+            _ => Some((p, v)),
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app's download, ad-hoc signed or not signed at all, never runs
+    /// (not even for its `--version`): the bundled daemon carries on. The
+    /// same file in `~/.local/bin`, the daemon's own update's, still does.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_unsigned_download_never_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("arugulad-hand-on-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = &dir;
+        let fetched = arugula_proto::service::fetched_daemon(home);
+        std::fs::create_dir_all(fetched.parent().unwrap()).unwrap();
+        let ran = home.join("ran");
+        let script = format!("#!/bin/sh\ntouch '{}'\necho arugulad 999.0.0\n", ran.display());
+        let put = |at: &Path| {
+            std::fs::write(at, &script).unwrap();
+            std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        // Not signed at all.
+        put(&fetched);
+        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), None);
+        assert_eq!(handed_on_to("1.0.0", None, home), None);
+        // An ad-hoc signed Mach-O, as the release's tarballs carry today.
+        std::fs::copy("/usr/bin/true", &fetched).unwrap();
+        let signed = Command::new("codesign").args(["-s", "-", "-f"]).arg(&fetched).output().unwrap();
+        assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        assert_eq!(arugula_proto::service::team_of(&fetched), None);
+        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), None);
+        assert!(!ran.exists(), "the download ran");
+        // ~/.local/bin's is the daemon's own update's: as before.
+        let local = home.join(".local/bin/arugulad");
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        put(&local);
+        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), Some(local));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hands_on_to_the_newest_of_the_newer_ones() {
+        let at = |p: &str, v: &str| (PathBuf::from(p), v.to_owned());
+        let now = "1.2.3";
+        assert_eq!(newest(now, [at("/old", "1.2.2"), at("/same", now)].into_iter()), None);
+        assert_eq!(
+            newest(now, [at("/local", "999.0.1"), at("/fetched", "999.0.3"), at("/mid", "999.0.2")].into_iter()),
+            Some(at("/fetched", "999.0.3"))
+        );
+        assert_eq!(
+            newest(now, [at("/local", "999.1.0"), at("/fetched", "999.0.9")].into_iter()),
+            Some(at("/local", "999.1.0"))
+        );
+    }
 
     #[test]
     fn finds_the_downloads() {

@@ -29,11 +29,11 @@ export interface EffectiveSetting {
   source: Source;
 }
 
-export type Key = "default_project" | "issue_home" | "agents_model" | "agents_workspace" | "stall_minutes";
+export type Key = "default_project" | "issue_home" | "agents_model" | "agents_workspace" | "stall_minutes" | "shared_characters";
 
-/** What a cell holds: a project id, a choice, a number of minutes, or
- * null for none of the layer's own. */
-export type Value = string | number | null;
+/** What a cell holds: a project id, a choice, a number of minutes, a
+ * switch, or null for none of the layer's own. */
+export type Value = string | number | boolean | null;
 
 export interface KeyInfo {
   key: Key;
@@ -44,6 +44,9 @@ export interface KeyInfo {
   project: boolean;
   /** What it is when no layer sets it. */
   builtin: Value;
+  /** Only the owner's owners change it (a team's, or you for Personal);
+   * its editors read it. */
+  owners?: boolean;
 }
 
 /** The keys a project overrides, in the table's order. `default_project`
@@ -53,12 +56,21 @@ export const KEYS: KeyInfo[] = [
   { key: "agents_model", name: "Agent model", owner: true, project: true, builtin: null },
   { key: "agents_workspace", name: "Agent workspace", owner: false, project: true, builtin: null },
   { key: "stall_minutes", name: "Stalled after", owner: true, project: true, builtin: 30 },
+  // Arugula #1915 (aru-145): whether people's own characters (their chief
+  // of staff) may join; off, each project gets a chief of staff of its own.
+  { key: "shared_characters", name: "Allow shared characters", owner: true, project: true, builtin: true, owners: true },
 ];
 
 export const infoOf = (key: Key): KeyInfo => KEYS.find((k) => k.key === key) ?? { key, name: key, owner: true, project: false, builtin: null };
 
 /** Where new issues go, as the project's own setting words it (../pages/issues). */
 export const ISSUE_HOMES: Value[] = ["native", "github"];
+
+/** Allow shared characters: a team allows or disallows them, and a
+ * project can only disallow them (Arugula #1915), so a team's "Not
+ * allowed" holds for every project. */
+export const SHARED_CHARACTERS: Value[] = [true, false];
+export const SHARED_CHARACTERS_PROJECT: Value[] = [false];
 
 /** How long before a row counts as stalled, in minutes. Board settings
  * takes any number; these are the common ones, and a cell keeps any
@@ -81,6 +93,8 @@ export function words(key: Key, v: Value, name: (id: string) => string | undefin
     }
     case "default_project":
       return v === null ? "None" : (name(String(v)) ?? String(v));
+    case "shared_characters":
+      return v === false ? "Not allowed" : "Allowed";
   }
 }
 
@@ -225,5 +239,6 @@ export function choicesWith(list: Value[], v: Value): Value[] {
 export const optionOf = (v: Value) => (v === null ? "" : String(v));
 export function valueOf(key: Key, s: string): Value {
   if (s === "") return null;
+  if (key === "shared_characters") return s === "true";
   return key === "stall_minutes" ? Number(s) : s;
 }

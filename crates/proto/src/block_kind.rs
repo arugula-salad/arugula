@@ -156,6 +156,12 @@ const AGENT: &[Method] = &[
     m("set_title", Write, false),
     m("set_work", Write, false),
     m("set_model", Write, false),
+    // Which character its talker is on a call (Arugula #2140): the
+    // daemon's, from control's answer, never a viewer's.
+    m("set_call_character", AccountNotAgent, false),
+    // Which recipe a character's block was given last (Arugula #2167):
+    // the daemon's, never a viewer's.
+    m("set_recipe_mark", AccountNotAgent, false),
     m("state", Write, false),
     m("spend", Write, false),
     m("turn_result", Write, false),
@@ -215,6 +221,11 @@ const FORGE: &[Method] = &[
     m("pending", Write, false),
     // The PR's changed files, from the forge.
     m("files", Write, false),
+    // The PR's review threads, and a person's reply in one (Arugula #1789).
+    m("threads", Write, false),
+    m("reply", Write, true),
+    // A file marked viewed, at its blob (Arugula #1789).
+    m("viewed", Write, false),
     m("merge", Write, true),
     m("rerun_checks", Write, true),
     // A webhook on the repository.

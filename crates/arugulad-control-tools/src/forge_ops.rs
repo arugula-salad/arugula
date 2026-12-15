@@ -191,7 +191,7 @@ pub(crate) const READ: &[Kind] = &[
     },
     Kind {
         name: "issue",
-        description: "An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules and url; its body and comments aren't mirrored.",
+        description: "An issue: its state, title, author, labels, assignees, what happened to it and its waiting drafts. A native issue (\"#N\" or \"iss_…\"): it, its timeline and its newest comments. A Plane item (\"IDENT-N\", such as ALL-2212): its title, state, type, labels, modules, url, description and newest 20 comments.",
         schema: schema_for_type::<IssueItemArgs>,
         flag: None,
     },
@@ -451,13 +451,33 @@ fn fields_text(r: &Value) -> String {
     )
 }
 
+/// A Plane item, its body and its comments, as an agent reads a ticket.
+/// Plane's text is plain already (its `description_stripped`).
+fn plane_text(r: &Value) -> String {
+    let url = r["item"]["url"].as_str().map(|u| format!(" {u}")).unwrap_or_default();
+    let mut s = format!("{}{url}", line(&r["item"]));
+    if let Some(n) = r["note"].as_str() {
+        s += &format!("; {n}");
+    }
+    match r["body"].as_str().map(str::trim) {
+        Some(b) if !b.is_empty() => s += &format!("\n\n{b}"),
+        _ => s += "\n\n(no description)",
+    }
+    let comments = r["comments"].as_array().cloned().unwrap_or_default();
+    if !comments.is_empty() {
+        s += &format!("\n\nComments ({}, oldest first):", comments.len());
+        for c in &comments {
+            let who = c["author"].as_str().unwrap_or("someone");
+            s += &format!("\n- {who}: {}", c["body"].as_str().unwrap_or("").trim());
+        }
+    }
+    s
+}
+
 /// What a kind's answer says in a sentence.
 fn summary(o: &Op, r: &Value) -> String {
     match o {
-        Op::TrackerGet(_) => {
-            let url = r["item"]["url"].as_str().map(|u| format!(" {u}")).unwrap_or_default();
-            format!("{}{url}; {}", line(&r["item"]), r["note"].as_str().unwrap_or_default())
-        }
+        Op::TrackerGet(_) => plane_text(r),
         Op::TrackerFields(_) => fields_text(r),
         Op::PrGet(_) | Op::IssueGet(_) => {
             let drafts = r["drafts"].as_array().map_or(0, Vec::len);
@@ -653,6 +673,26 @@ mod tests {
         let item = json!({ "provider": "plane", "identifier": "ALL", "number": 2212, "state_name": "In Review",
                            "state": "open", "title": "Fix it", "repo": null });
         assert_eq!(line(&item), "ALL-2212 [plane, In Review] Fix it");
+    }
+
+    /// A Plane item reads as its ticket: the line, its description and its
+    /// comments by name, so an agent can brief from it (Arugula #1857).
+    #[test]
+    fn a_plane_item_reads_with_its_body_and_comments() {
+        let item = json!({ "provider": "plane", "identifier": "ALL", "number": 2212, "state_name": "Todo",
+                           "state": "open", "title": "Fix it", "url": "https://plane.so/x" });
+        let r = json!({ "item": item, "body": "Steps:\n1. open it", "comments": [
+            { "id": "c1", "author": "Dana", "body": "seen it too ", "created_at": 1, "updated_at": 1 },
+        ] });
+        assert_eq!(
+            summary(&Op::TrackerGet(TrackerRef::default()), &r),
+            "ALL-2212 [plane, Todo] Fix it https://plane.so/x\n\nSteps:\n1. open it\n\nComments (1, oldest first):\n- Dana: seen it too"
+        );
+        let bare = json!({ "item": item, "note": "Plane didn't answer" });
+        assert_eq!(
+            plane_text(&bare),
+            "ALL-2212 [plane, Todo] Fix it https://plane.so/x; Plane didn't answer\n\n(no description)"
+        );
     }
 
     #[test]

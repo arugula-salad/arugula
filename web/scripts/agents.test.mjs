@@ -3,7 +3,7 @@
 // switches read of the grants. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isSystemLine, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
+import { agentLines, agentOwners, authorLabel, chipLabel, ciName, githubLogin, isArugulaLine, isLogLine, isSystemLine, lineApart, lineParts, cosMentions, machineHandle, machineMentions, sessionSlug, webhookName } from "../src/shared/chat/agents.ts";
 import {
   blindLine,
   blindMachines,
@@ -22,7 +22,9 @@ import {
   machinesOf,
   matrixOf,
   powersFor,
-  dmPowersMissing,
+  cosMissing,
+  cosNeeds,
+  needLabel,
   reaching,
   RUN_POWERS,
   SINGLE,
@@ -38,6 +40,10 @@ test("an agent's message is its owner's agent's, on its machine", () => {
   assert.equal(authorLabel(msg({ agent: { machine: "d1", machine_name: "geek" } })), "Jake's agent on geek");
   assert.equal(authorLabel(msg({ agent: { machine: "d1", machine_name: "" } })), "Jake's agent on a machine that left");
   assert.equal(authorLabel(msg({ author: "", name: "" })), "a deleted account");
+  // A guided session's summary and clips are Arugula's too (#2243, #2244).
+  const clip = msg({ author: "", name: "", via: "guided", text: "The recording of **Checkout** from 0:39 to 1:09, around step a2 at 0:59." });
+  assert.equal(isArugulaLine(clip), true);
+  assert.equal(authorLabel(clip), "Arugula");
 });
 
 test("a comment from GitHub on an issue opened there is its login's, and only with no author (M205)", () => {
@@ -48,6 +54,29 @@ test("a comment from GitHub on an issue opened there is its login's, and only wi
   assert.equal(githubLogin(msg({ via: "github:dana-gh" })), null);
   assert.equal(githubLogin(msg({})), null);
   assert.equal(isSystemLine(gh), false);
+});
+
+test("an agent's log line is a line, under its agent; a system line's links are links (Arugula #2091)", () => {
+  const agent = { machine: "m1", machine_name: "dust", session: "cos" };
+  const done = msg({ via: "system", agent, text: "Done alone (1 of 50 today): read %3" });
+  assert.equal(isLogLine(done), true);
+  assert.equal(isSystemLine(done), false, "it keeps its author");
+  assert.equal(lineApart(done), true);
+  // The chief of staff's real message, and the platform's line, aren't.
+  assert.equal(isLogLine(msg({ agent, text: "hi" })), false);
+  assert.equal(lineApart(msg({ agent, text: "hi" })), false);
+  assert.equal(isLogLine(msg({ author: "", name: "", via: "system" })), false);
+  assert.equal(lineApart(msg({ author: "", name: "", via: "system" })), true);
+
+  assert.deepEqual(lineParts("F-12 · agent bug · it broke → [#108](/issues/iss_1a)"), [
+    { text: "F-12 · agent bug · it broke → " },
+    { link: "#108", href: "/issues/iss_1a" },
+  ]);
+  assert.deepEqual(lineParts("see [docs](https://arugula.io/docs) now"), [{ text: "see " }, { link: "docs", href: "https://arugula.io/docs" }, { text: " now" }]);
+  // Only our pages and http(s): any other stays as written.
+  for (const t of ["[x](javascript:alert(1))", "[x](//evil.example)", "no links here", ""]) {
+    assert.deepEqual(lineParts(t), t ? [{ text: t }] : []);
+  }
 });
 
 test("what an agent session said is the session's, not a person's (Arugula #215)", () => {
@@ -206,6 +235,7 @@ test("a project's matrix on /settings: a row per machine, a switch per column, p
     g("g1", "d1", "threads.read"),
     g("g2", "d1", "threads.post"),
     g("g3", "d1", "issues.write"),
+    g("g12", "d1", "docs.write"),
     g("g4", "d1", "runs.read"),
     g("g5", "d1", "deploys.plan"),
     g("g6", "d2", "threads.read"),
@@ -217,7 +247,7 @@ test("a project's matrix on /settings: a row per machine, a switch per column, p
   ];
   const p = { kind: "project", id: "prj_1", name: "Acme" };
   assert.deepEqual(COLUMNS, ["threads", "runs", "commands", "deploys", "start", "reply", "boards", "plane"]);
-  // All three conversation powers is on; one of the two runs powers is partial.
+  // All four conversation powers (docs.write since #2397) is on; one of the two runs powers is partial.
   assert.deepEqual(cellOf(grants, "d1", p, "threads"), { on: true, only: null, limited: null, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", p, "runs"), { on: true, only: ["runs.read"], limited: null, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", p, "commands"), { on: false, only: null, limited: null, revoked: null });
@@ -260,7 +290,7 @@ test("a live grant on a viewer's says what it does under its switch, and the swi
   const idle = { label: "idle", why: "issues.write does nothing here" };
   const reads = { label: "reads only", why: "boards.write reads its boards" };
   const s = { kind: "project", id: "prj_1", name: "Acme" };
-  const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "issues.write", idle), g("g4", "boards.write", reads), g("g5", "deploys.plan", reads, false)];
+  const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "issues.write", idle), g("g6", "docs.write"), g("g4", "boards.write", reads), g("g5", "deploys.plan", reads, false)];
   assert.deepEqual(cellOf(grants, "d1", s, "threads"), { on: true, only: null, limited: idle, revoked: null });
   assert.deepEqual(cellOf(grants, "d1", s, "boards"), { on: true, only: null, limited: reads, revoked: null });
   assert.deepEqual(boardsLimit(grants, "d1", "prj_1"), reads);
@@ -273,7 +303,7 @@ test("a live grant on a viewer's says what it does under its switch, and the swi
 
 test("a viewer's switch gives what a viewer's machine is given, and isn't partial without the rest (Arugula #683)", () => {
   assert.deepEqual(powersFor("project", "viewer"), ["threads.read", "threads.post"]);
-  assert.deepEqual(powersFor("project", "editor"), ["threads.read", "threads.post", "issues.write"]);
+  assert.deepEqual(powersFor("project", "editor"), ["threads.read", "threads.post", "issues.write", "docs.write"]);
   assert.deepEqual(powersFor("account", "viewer"), ["threads.read", "threads.post"]);
   const g = (id, power) => ({ id, subject: { kind: "daemon", id: "d1", name: "geek" }, power, scope: { kind: "project", id: "prj_1" }, live: true });
   const grants = [g("g1", "threads.read"), g("g2", "threads.post"), g("g3", "runs.read")];
@@ -378,6 +408,16 @@ test("a line the platform wrote isn't a person's", () => {
   assert.equal(isSystemLine(msg({ author: "", name: "" })), false);
 });
 
+test("Arugula's own message is Arugula's, not a deleted account's (#2049)", () => {
+  const cleared = msg({ author: "", name: "", via: "arugula", text: "#2045 closed when its PR merged before you answered …" });
+  assert.equal(isArugulaLine(cleared), true);
+  assert.equal(isSystemLine(cleared), false, "drawn as a message, not a note");
+  assert.equal(authorLabel(cleared), "Arugula");
+  // A person's message posted from a product named arugula stays theirs.
+  assert.equal(isArugulaLine(msg({ author: "acc_1", name: "Alec", via: "arugula" })), false);
+  assert.equal(authorLabel(msg({ author: "", name: "" })), "a deleted account");
+});
+
 test("Work on boards is boards.write, issues.write and trackers.write together (#366)", () => {
   assert.deepEqual(WORK_ON_BOARDS, ["boards.write", "issues.write", "trackers.write"]);
   assert.equal(hasWorkOnBoards(["boards.write", "issues.write"]), false, "two of three isn't it");
@@ -466,14 +506,27 @@ test("the Boards page names the machines whose agents can't see a project's boar
   assert.equal(blindLine(["a", "b", "c", "d"]), "Agents on a, b and 2 more can't see these boards.");
 });
 
-// Arugula #1341: what a machine is missing to lead your staff room, a DM:
-// threads.read and threads.post over your DMs, live, its own.
-test("a machine's missing DM powers are the DMs switch's it isn't given, live, over your DMs", () => {
-  const g = (power, more = {}) => ({ id: `g_${power}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope: { kind: "account", id: "acct_a" }, live: true, ...more });
-  assert.deepEqual(dmPowersMissing([], "m_geek"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.read"), g("threads.post")], "m_geek"), []);
-  // Over a project, revoked, or another machine's: still missing.
-  assert.deepEqual(dmPowersMissing([g("threads.read", { scope: { kind: "project", id: "prj_1" } }), g("threads.post", { live: false })], "m_geek"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.read")], "m_mini"), ["threads.read", "threads.post"]);
-  assert.deepEqual(dmPowersMissing([g("threads.post")], "m_geek"), ["threads.read"]);
+// Arugula #1341, #1944, #2189: what the chief of staff's Start asks its
+// machine for: its template's grants over your DMs and the project, the
+// ones not live, its own; one switched off stays off unless it leads with it.
+test("the chief of staff needs its template's grants, and Start asks for the ones not given", () => {
+  const needs = (project, role) => cosNeeds(project, role).map((n) => `${n.scope.kind === "project" ? n.scope.id : "dms"}/${n.power}`);
+  assert.deepEqual(needs("prj_1"), ["dms/threads.read", "dms/threads.post", "prj_1/threads.read", "prj_1/threads.post", "prj_1/issues.write", "prj_1/docs.write", "prj_1/boards.read", "prj_1/boards.write"]);
+  assert.deepEqual(needs(""), ["dms/threads.read", "dms/threads.post"], "no project: the DMs' alone");
+  assert.ok(!needs("prj_1", "viewer").includes("prj_1/issues.write") && !needs("prj_1", "viewer").includes("prj_1/docs.write"), "never what a viewer's machine is refused");
+  const g = (power, scope, more = {}) => ({ id: `g_${power}_${scope.kind}`, subject: { kind: "daemon", id: "m_geek", name: "geek" }, power, scope, live: true, ...more });
+  const dms = { kind: "account", id: "acct_a" };
+  const here = { kind: "project", id: "prj_1" };
+  const missing = (grants, machine = "m_geek") => cosMissing(grants, machine, "prj_1").map((n) => `${n.scope.kind}/${n.power}`);
+  assert.equal(missing([]).length, 8, "nothing given: all of it, on one card");
+  const all = cosNeeds("prj_1").map((n) => g(n.power, n.scope.kind === "account" ? dms : here));
+  assert.deepEqual(missing(all), []);
+  assert.equal(missing(all, "m_mini").length, 8, "another machine's aren't its");
+  // Over another project, or the DMs' over a project: still missing.
+  assert.deepEqual(missing([...all.filter((x) => x.power !== "docs.write"), g("docs.write", { kind: "project", id: "prj_2" })]), ["project/docs.write"]);
+  // Switched off (revoked, none live): not asked again, unless it leads with it.
+  const off = all.map((x) => (x.power === "boards.write" || (x.power === "threads.post" && x.scope.kind === "account") ? { ...x, live: false, revoked_at: 5 } : x));
+  assert.deepEqual(missing(off), ["account/threads.post"]);
+  assert.equal(needLabel("boards.write", "Mods"), "Work on boards in Mods");
+  assert.equal(needLabel("threads.read", "your DMs"), "Read threads in your DMs");
 });

@@ -17,7 +17,7 @@ import { directory } from "../hosts";
 import { opPath, OPS } from "../ops";
 import { currentAccount } from "./app-bar";
 import { helpItems, newTabItems, paneItems, sessionItems, settingsItems, tabItems } from "./commands";
-import { openYourWork } from "./conversations";
+import { firstStartHome, openYourWork } from "./conversations";
 import { openDoc } from "./docs-route";
 import { getFleet } from "./hosts";
 import { openHit, searchOutput, type Asked, type OutputHit } from "./output-search";
@@ -117,7 +117,8 @@ function items(client: Client, phone: boolean, workspace: string | null, docs: D
     requestAnimationFrame(() => client.viewOf(p)?.focus());
   };
   for (const s of client.shownSessions()) {
-    if (s.id !== session) out.push({ key: `Go/session ${s.id}`, kind: "session", title: s.name, machine, run: () => showSession(client, s.id) });
+    // The first start's session, behind Your work, is somewhere to go (Arugula #2074).
+    if (s.id !== session || firstStartHome(client)) out.push({ key: `Go/session ${s.id}`, kind: "session", title: s.name, machine, run: () => showSession(client, s.id) });
     for (const tid of s.tabs) {
       const t = client.tabView(tid);
       if (!t) continue;

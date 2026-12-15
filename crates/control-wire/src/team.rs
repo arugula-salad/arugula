@@ -45,7 +45,7 @@ pub struct TrustAnswer {
 /// this is `arugula_proto::flags`'s `local_only` rows, and `guest-ssh`,
 /// which is a sharing setting now (native #205) that control never writes:
 /// still refused, for daemons from before that.
-pub const LOCAL_ONLY_FLAGS: &[&str] = &["guest-ssh", "agent-delegation"];
+pub const LOCAL_ONLY_FLAGS: &[&str] = &["guest-ssh", "agent-delegation", "call-transcriber"];
 
 /// Labs flags that were renamed (aru-117): the old name, then the new.
 /// Control stores and pushes the new name, takes the old one from an older
@@ -64,6 +64,11 @@ pub const FLAG_ALIASES: &[(&str, &str)] = &[
 /// asked for Developer settings, or control sends it flags (#347): control's
 /// page offers the account's Labs flags only to people with such a machine.
 pub const DEV_SETTINGS: &str = "dev-settings";
+
+/// What a daemon says it understands (`?features=`) once it can run a
+/// board lead's talker on a call (Arugula #2140): the call bar offers
+/// the lead only on such a machine (Arugula #2145).
+pub const LEAD_TALKER: &str = "lead-talker";
 
 /// What a machine joined to the account alone is sent in `team` when any
 /// of the account's teams turned chat on (native #673): the platform reads

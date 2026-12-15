@@ -6,8 +6,9 @@
 // merged from every machine's panes, the boards' rows, the hosted
 // sessions and the deploys waiting for you (the Inbox's), worst first, each answered where it is (Answer.kt); then the New
 // ideas; then one row per open board, with its lane bar, its count, its lead
-// and what's going on in words; then the people, its channels and DMs. The
-// Overview is the zoom's Project level (Arugula #1634): a board's row zooms to
+// and what's going on in words. Each folds to its top few rows, with Show
+// all to the whole list (Arugula #2115); the people are in Chat, not here
+// (Arugula #2116). The Overview is the zoom's Project level (Arugula #1634): a board's row zooms to
 // its Board level and a ticket there to its Work level (Zoom.kt, WorkLevel.kt), each at an
 // address a link opens.
 // New, in every place's heading, tells a board or starts a New idea (New.kt).
@@ -39,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.SupervisorAccount
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -107,6 +109,13 @@ class HomeModel(private val api: Api) {
     var ideas by mutableStateOf<List<Issue>>(emptyList())
         private set
 
+    /** What was answered on Home or its whole Needs you, by need and ask: folded away. */
+    val folded = mutableStateMapOf<String, Boolean>()
+
+    /** Invites to a team for the reader (Arugula #2100): the account's, so Needs you lists them in every project. */
+    var invites by mutableStateOf<List<TeamInvite>>(emptyList())
+        private set
+
     /** A board as a write answered it (its grant revoked, Arugula #1456). */
     fun put(id: String, view: BoardDetail) {
         views = views + (id to view)
@@ -129,10 +138,11 @@ class HomeModel(private val api: Api) {
             hosted = emptyList()
             loaded = false
         }
-        val r = async { runCatching { api.get("/api/chat").list("rooms", ChatRoom::of) }.getOrNull() }
+        val r = async { runCatching { api.rooms(project) }.getOrNull() }
         // A hub or an account without hosted sessions has none to wait on.
         val s = async { runCatching { api.get("/api/projects/$project/sessions").list("sessions", SessionRow::of) }.getOrDefault(emptyList()) }
         val i = async { runCatching { api.get("/api/projects/$project/issues").list("issues", Issue::of) }.getOrDefault(emptyList()) }
+        val t = async { runCatching { TeamInvite.read(api.get("/api/teams")) }.getOrNull() }
         try {
             val open = api.get("/api/projects/$project/boards").list("boards", Board::of).filter { it.closedAt == null }
             val read = open.map { b -> async { b.id to runCatching { BoardDetail.of(api.get("/api/boards/${b.id}")) }.getOrNull() } }.awaitAll()
@@ -155,7 +165,9 @@ class HomeModel(private val api: Api) {
             runCatching { w.session to SessionView.of(api.get("/api/sessions/${w.session}")) }.getOrNull()
         }.toMap()
         val ideas = i.await().filter { it.title.startsWith("Idea: ") }
+        val invites = t.await()
         if (this@HomeModel.project != project) return@coroutineScope
+        invites?.let { this@HomeModel.invites = it }
         rooms?.let { this@HomeModel.rooms = it }
         this@HomeModel.hosted = hosted
         opened = asks
@@ -265,6 +277,8 @@ data class Need(
         data class Todo(val item: InboxItem) : Target
         /** An agent's approval card for you (Arugula #1599): answered Approve or Deny in its row. */
         data class Card(val item: InboxItem) : Target
+        /** An invite to a team for you (Arugula #2100): answered Join or Decline in its row. */
+        data class Invite(val invite: TeamInvite) : Target
     }
 }
 
@@ -286,6 +300,11 @@ fun hostedNeed(s: SessionRow, model: HomeModel): Need? {
         s.question ?: waiting, false, Need.Target.Session(s),
     )
 }
+
+/** An invite to a team, as Needs you lists it first and answers it in the row (Arugula #2100): the web's words. */
+fun inviteNeed(i: TeamInvite, now: Long = System.currentTimeMillis()) = Need(
+    "invite:${i.id}", i.id, 0, 0, i.title, Standing.ASKS, i.expiresIn(now), i.line, false, Need.Target.Invite(i),
+)
 
 /** A session working on one of a board's cards, as its thread lists it. */
 /** [asks]: whom it waits on, when that's someone else ([Standing.WAITS]). */
@@ -420,6 +439,8 @@ class HomeState(project: Project?, fleet: HomeFleet, model: HomeModel, inbox: Li
             if (!i.isCard || (i.subject.project ?: project.id) != project.id || i.doneAt != null || i.forTeammate(me)) continue
             needs += Need("card:${i.id}", i.id, 1, i.since, i.from.name ?: "Your agent", Standing.ASKS, "An approval card", i.title, false, Need.Target.Card(i), i.lines)
         }
+        // Invites to a team, first (Arugula #2100), as the web's Needs you: the account's, so every project lists them.
+        for (i in model.invites) needs += inviteNeed(i)
         needs.sortWith(compareBy({ it.rank }, { it.since }, { it.id }))
 
         for (b in model.boards) {
@@ -506,10 +527,6 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
     val snack = remember { SnackbarHostState() }
     var peek by remember { mutableStateOf<Peeked?>(null) }
     var refreshing by remember { mutableStateOf(false) }
-    /** What was answered here, by need and ask: folded away. */
-    val folded = remember { mutableStateMapOf<String, Boolean>() }
-    /** The to-dos open in their rows (Todo.kt). */
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val project = scope.current
 
     suspend fun refresh(soon: Boolean = false) {
@@ -526,7 +543,7 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
             delay(30_000)
         }
     }
-    // A message anywhere moves the people's counts; a board's thread changing is the board changing.
+    // A message anywhere moves the staff room's count; a board's thread changing is the board changing.
     LaunchedEffect(Unit) {
         snapshotFlow { live.rooms }.collectLatest { if (it > 0) refresh(soon = true) }
     }
@@ -538,14 +555,14 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
         }
     }
 
-    val heading = LocalHeading.current
-    val context = LocalContext.current
-    val state = HomeState(project, fleet, model, heading?.inbox?.items.orEmpty(), scope.me?.account)
-    val needs = state.needs.filter { folded["${it.id}|${it.ask}"] != true }
-    // The staff room has its own row, first.
-    val people = model.rooms.filter { it.isConversation && !it.staff && !it.archived && scope.showsRoom(it) }
-        .sortedWith(compareByDescending<ChatRoom> { if (it.unread > 0) 1 else 0 }.thenByDescending { it.last })
-    val ideas = model.ideas.sortedByDescending { it.number }.map { i -> IdeaLine(i, model.hosted.firstOrNull { it.issueId == i.id }) }
+    val state = HomeState(project, fleet, model, LocalHeading.current?.inbox?.items.orEmpty(), scope.me?.account)
+    val needs = state.unfolded(model)
+    val ideas = ideaLines(model)
+    val boards = state.boards
+    // Each list folds to its top few, with Show all past them (Arugula #2115).
+    val (needsTop, needsMore) = HomeFold.NEEDS.top(needs)
+    val (ideasTop, ideasMore) = HomeFold.IDEAS.top(ideas)
+    val (boardsTop, boardsMore) = HomeFold.BOARDS.top(boards)
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -575,61 +592,21 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                         }
                     }
                     item { SectionHead(if (needs.isEmpty()) NEEDS_YOU else "$NEEDS_YOU · ${needs.size}") }
-                    if (needs.isEmpty()) {
-                        item {
-                            Text(if (model.loaded) "Nothing needs you." else "Looking…", Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("needs-none"), style = Face.ui(14.sp), color = Palette.dim)
-                        }
+                    if (needs.isEmpty()) item { NeedsNone(model.loaded) }
+                    items(needsTop, key = { "${it.id}|${it.ask}" }) { n ->
+                        NeedItem(n, api, model, peek = { peek = it }, toast = toast, refresh = { soon -> refresh(soon) }) { nav.zoom(it) }
                     }
-                    items(needs, key = { "${it.id}|${it.ask}" }) { n ->
-                        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            NeedRow(n, Modifier.testTag("need-${n.id}").clickable {
-                                when (val t = n.target) {
-                                    is Need.Target.Pane -> peek = Peeked.Pane(t.m, t.p)
-                                    // A board's row zooms to its card's work (Arugula #1634).
-                                    is Need.Target.OnBoard -> nav.zoom(model.levels(t.row?.let { Zoom.Card(t.board.id, it.id) } ?: Zoom.Board(t.board.id)))
-                                    is Need.Target.Session -> peek = Peeked.Hosted(t.s)
-                                    is Need.Target.Deploy -> heading?.let { h -> h.inbox.later { openOnPlatform(context, h.model.url, t.item.subject.url) } }
-                                    is Need.Target.Card -> if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
-                                    is Need.Target.Todo -> {
-                                        expanded[t.item.id] = expanded[t.item.id] != true
-                                        if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
-                                    }
-                                }
-                            })
-                            val t = n.target
-                            if (t is Need.Target.Todo) {
-                                if (expanded[t.item.id] == true && heading != null) {
-                                    TodoAnswer(t.item, heading.inbox) { said ->
-                                        folded["${n.id}|${n.ask}"] = true
-                                        toast("${n.who}: $said")
-                                    }
-                                }
-                            } else {
-                                NeedAnswer(n, api, model, heading?.inbox) { said ->
-                                    folded["${n.id}|${n.ask}"] = true
-                                    toast("${n.who}: $said")
-                                    coroutines.launch { refresh(soon = true) }
-                                }
-                            }
-                        }
-                        HorizontalDivider(color = Palette.raised)
-                    }
+                    if (needsMore) item(key = "needs-all") { ShowAllRow("needs") { nav.push(Dest.Needs) } }
                     if (ideas.isNotEmpty()) {
                         item { SectionHead("New ideas") }
-                        items(ideas, key = { "idea-${it.issue.id}" }) { line ->
-                            IdeaRow(line, Modifier.testTag("home-idea-${line.issue.number}").clickable {
-                                val s = line.session
-                                if (s != null) nav.push(Dest.Room(ChatRoom.thread(s.room, line.issue.title), thread = s.parent, title = line.issue.title))
-                                else nav.push(Dest.ObjectThread(line.issue.id, line.issue.title))
-                            })
-                            HorizontalDivider(color = Palette.raised)
-                        }
+                        items(ideasTop, key = { "idea-${it.issue.id}" }) { line -> IdeaItem(line) }
+                        if (ideasMore) item(key = "ideas-all") { ShowAllRow("ideas") { nav.push(Dest.Ideas) } }
                     }
                     item { SectionHead("Boards") }
-                    if (model.loaded && state.boards.isEmpty()) {
+                    if (model.loaded && boards.isEmpty()) {
                         item { Text("No open boards", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = Face.ui(14.sp), color = Palette.dim) }
                     }
-                    items(state.boards, key = { "board-${it.board.id}" }) { b ->
+                    items(boardsTop, key = { "board-${it.board.id}" }) { b ->
                         // The row zooms to the board; its lead's name opens that agent,
                         // and the board's thread is a button of its own (Arugula #1635).
                         BoardLineRow(
@@ -639,10 +616,8 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
                         )
                         HorizontalDivider(color = Palette.raised)
                     }
-                    item { SectionHead("People") }
-                    items(people, key = { "room-${it.id}" }) { r ->
-                        RoomRow(r) { nav.push(Dest.Room(r)) }
-                    }
+                    // The whole list is the Boards place.
+                    if (boardsMore) item(key = "boards-all") { ShowAllRow("boards") { nav.select(AppTab.BOARDS) } }
                     item { Spacer(Modifier.height(24.dp)) }
                 }
             }
@@ -651,6 +626,142 @@ private fun HomeList(api: Api, model: HomeModel, fleet: HomeFleet, live: LiveCha
     }
 
     peek?.let { p -> SessionPeek(api, p, onDismiss = { peek = null }, toast = toast) }
+}
+
+/** Needs you's rows waiting, with what was answered on Home or its whole list folded away. */
+private fun HomeState.unfolded(model: HomeModel) = needs.filter { model.folded["${it.id}|${it.ask}"] != true }
+
+/** The New ideas, newest first, each with its session if it has one. */
+private fun ideaLines(model: HomeModel) =
+    model.ideas.sortedByDescending { it.number }.map { i -> IdeaLine(i, model.hosted.firstOrNull { it.issueId == i.id }) }
+
+@Composable
+private fun NeedsNone(loaded: Boolean) =
+    Text(if (loaded) "Nothing needs you." else "Looking…", Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("needs-none"), style = Face.ui(14.sp), color = Palette.dim)
+
+/**
+ * A row of Needs you, on Home or its whole list: tapped, a session's peek,
+ * a board's card ([zoom] to its levels) or the deploy; its answer under it.
+ */
+@Composable
+private fun NeedItem(n: Need, api: Api, model: HomeModel, peek: (Peeked) -> Unit, toast: (String) -> Unit, refresh: suspend (Boolean) -> Unit, zoom: (List<Dest>) -> Unit) {
+    val scope = LocalScope.current
+    val heading = LocalHeading.current
+    val context = LocalContext.current
+    val coroutines = rememberCoroutineScope()
+    /** A to-do open in its row (Todo.kt). */
+    var expanded by remember(n.id) { mutableStateOf(false) }
+    val fold = { model.folded["${n.id}|${n.ask}"] = true }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        NeedRow(n, Modifier.testTag("need-${n.id}").clickable {
+            when (val t = n.target) {
+                is Need.Target.Pane -> peek(Peeked.Pane(t.m, t.p))
+                // A board's row zooms to its card's work (Arugula #1634).
+                is Need.Target.OnBoard -> zoom(model.levels(t.row?.let { Zoom.Card(t.board.id, it.id) } ?: Zoom.Board(t.board.id)))
+                is Need.Target.Session -> peek(Peeked.Hosted(t.s))
+                is Need.Target.Deploy -> heading?.let { h -> h.inbox.later { openOnPlatform(context, h.model.url, t.item.subject.url) } }
+                is Need.Target.Card -> if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
+                // Answered by its buttons.
+                is Need.Target.Invite -> {}
+                is Need.Target.Todo -> {
+                    expanded = !expanded
+                    if (!t.item.seen) heading?.inbox?.later { mark(t.item, seen = true) }
+                }
+            }
+        })
+        val t = n.target
+        if (t is Need.Target.Todo) {
+            if (expanded && heading != null) {
+                TodoAnswer(t.item, heading.inbox) { said ->
+                    fold()
+                    toast("${n.who}: $said")
+                }
+            }
+        } else {
+            NeedAnswer(n, api, model, heading?.inbox) { said ->
+                fold()
+                if (t is Need.Target.Invite) {
+                    toast(said)
+                    // Joined, the team's projects come with it.
+                    coroutines.launch {
+                        scope.load(api)
+                        refresh(false)
+                    }
+                } else {
+                    toast("${n.who}: $said")
+                    coroutines.launch { refresh(true) }
+                }
+            }
+        }
+    }
+    HorizontalDivider(color = Palette.raised)
+}
+
+/** A New idea: its session's thread, or the issue's when it has none. */
+@Composable
+private fun IdeaItem(line: IdeaLine) {
+    val nav = LocalNav.current
+    IdeaRow(line, Modifier.testTag("home-idea-${line.issue.number}").clickable {
+        val s = line.session
+        if (s != null) nav.push(Dest.Room(ChatRoom.thread(s.room, line.issue.title), thread = s.parent, title = line.issue.title))
+        else nav.push(Dest.ObjectThread(line.issue.id, line.issue.title))
+    })
+    HorizontalDivider(color = Palette.raised)
+}
+
+/** Show all, under a list Home folds (Arugula #2115): to the whole list. */
+@Composable
+private fun ShowAllRow(id: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp).testTag("home-show-all-$id"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(HomeFold.SHOW_ALL, style = Face.ui(14.sp, FontWeight.Medium), color = Palette.accent)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(16.dp), tint = Palette.accent)
+    }
+    HorizontalDivider(color = Palette.raised)
+}
+
+/**
+ * Needs you, whole: Home's Show all (Arugula #2115). What a row opens goes
+ * over it, so Back comes back here.
+ */
+@Composable
+fun NeedsScreen(api: Api, model: HomeModel, fleet: HomeFleet) {
+    val scope = LocalScope.current
+    val nav = LocalNav.current
+    val coroutines = rememberCoroutineScope()
+    val snack = remember { SnackbarHostState() }
+    var peek by remember { mutableStateOf<Peeked?>(null) }
+    val toast: (String) -> Unit = { text -> coroutines.launch { snack.showSnackbar(text) } }
+    val needs = HomeState(scope.current, fleet, model, LocalHeading.current?.inbox?.items.orEmpty(), scope.me?.account).unfolded(model)
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            DetailBar(NEEDS_YOU)
+            LazyColumn(Modifier.fillMaxSize().testTag("home-needs-page")) {
+                if (needs.isEmpty()) item { NeedsNone(model.loaded) }
+                items(needs, key = { "${it.id}|${it.ask}" }) { n ->
+                    NeedItem(n, api, model, peek = { peek = it }, toast = toast, refresh = { soon ->
+                        scope.current?.let { if (soon) model.soon(it.id) else model.load(it.id) }
+                    }) { levels -> levels.forEach { nav.push(it) } }
+                }
+            }
+        }
+        SnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
+    }
+    peek?.let { p -> SessionPeek(api, p, onDismiss = { peek = null }, toast = toast) }
+}
+
+/** The New ideas, whole: their Show all on Home. */
+@Composable
+fun IdeasScreen(model: HomeModel) {
+    Column(Modifier.fillMaxSize()) {
+        DetailBar("New ideas")
+        LazyColumn(Modifier.fillMaxSize().testTag("home-ideas-page")) {
+            items(ideaLines(model), key = { "idea-${it.issue.id}" }) { line -> IdeaItem(line) }
+        }
+    }
 }
 
 /** A row of Needs you: a dot, who, how it stands, where, and what it asks. */

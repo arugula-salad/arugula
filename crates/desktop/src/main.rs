@@ -26,7 +26,8 @@
 //!   page, never updated unasked (#661, `compat.rs`).
 //! - **Every key reaches the page** (S25), except a Mac's own: on macOS
 //!   the app menu has Hide (Cmd-H), Hide Others and Quit (Cmd-Q, #320) and
-//!   Close Window (Cmd-Shift-W, #323), and the rest is Edit only, so Cmd-W,
+//!   Close Window (Cmd-Shift-W, #323), and the rest is Edit only (undo,
+//!   redo, cut, copy, paste, select all: #2044), so Cmd-W,
 //!   T, N, M and U are the client's; on Linux GTK's F10 menu-bar key is
 //!   turned off.
 //! - **Native notifications** (S25: a webview has no push): a thread
@@ -37,6 +38,14 @@
 //!   a number for mentions and DMs, a dot for unread alone. And what control would
 //!   push this device, while the app runs, once control's page turns
 //!   *Notify this device* on (`notices.rs`).
+//! - **The microphone for calls** (Arugula #2045): the client's pages and
+//!   the platform page have it (`may_capture`); when macOS has it off for
+//!   the app, the call bar says so and opens its pane in System Settings
+//!   (`mic.rs`).
+//! - **A guided session's screen recording** (Arugula #2261): a call's
+//!   page (control's, the platform page) asks the app to record this Mac's screen, which the daemon can't
+//!   (no bundle, so no Screen Recording permission), and to stop when the
+//!   session ends (`screen.rs`).
 //! - **Every machine, through Arugula cloud** (M48, #159): once this
 //!   machine is joined, the window is control's own client, signed in
 //!   through the person's browser (`cloud.rs`). A join (or a leave) while
@@ -121,6 +130,8 @@ mod daemon;
 mod finder;
 mod frames;
 mod links;
+mod mic;
+mod newest;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
@@ -128,6 +139,7 @@ mod own_daemon;
 mod panics;
 mod platform;
 mod profile;
+mod screen;
 #[cfg(target_os = "macos")]
 mod service;
 mod settings;
@@ -369,8 +381,15 @@ fn start_daemon() -> Result<(), String> {
     if reachable() {
         return Ok(());
     }
+    // A first install: the newest release, not the copy the app carries
+    // (#2156). On a Mac, only for the app's launch agent, which hands on to
+    // it.
+    let first = installed(&DAEMON).is_none() && bundled("arugulad").is_some();
     #[cfg(target_os = "macos")]
     if service::usable() && !service::installed_by_script() && std::env::var_os("ARUGULA_NO_LAUNCH_AGENT").is_none() {
+        if first {
+            newest::before_first_install();
+        }
         match start_agent() {
             Ok(()) => return Ok(()),
             Err(e) => {
@@ -378,6 +397,9 @@ fn start_daemon() -> Result<(), String> {
                 let _ = service::unregister();
             }
         }
+    }
+    if first && !cfg!(target_os = "macos") {
+        newest::before_first_install();
     }
     let Some(bin) = installed(&DAEMON).or_else(|| bundled("arugulad")) else {
         return Err(format!(
@@ -511,6 +533,15 @@ fn ours(url: &tauri::Url) -> bool {
     }
 }
 
+/// Whether a page may have the microphone (or, `camera`, the camera): the
+/// client's own pages both (a lent device's record_audio, S33; scanning a
+/// QR code), and the platform page (`platform`, control's own origin,
+/// exactly) the microphone only, for a thread's call (Arugula #2045). The
+/// scanner isn't on the platform page.
+fn may_capture(url: &tauri::Url, camera: bool, platform: Option<&tauri::Url>) -> bool {
+    ours(url) || (!camera && platform::is_platform(url, platform))
+}
+
 /// A file one of our pages made to save (a Doc's Markdown, recovery
 /// codes): an `<a download>` to a `blob:` of its own origin. WebKitGTK
 /// asks `on_navigation` about these before it turns them into a download,
@@ -586,6 +617,9 @@ fn daemons(url: &tauri::Url) -> bool {
 /// move to the new one (`cloud::moves`), as a restart would have.
 fn follow_join(app: AppHandle) {
     let mut was = cloud::control();
+    // Whether `was` is from a reading of this loop's: a launch whose daemon
+    // wasn't up yet knew nothing, and its first answer is no join.
+    let mut heard = false;
     loop {
         // Control's block domain, before a block's frame needs it, and its
         // platform page, whose window controls need their permissions.
@@ -596,10 +630,17 @@ fn follow_join(app: AppHandle) {
             continue;
         }
         let now = cloud::local().control;
+        let joined = heard && was.is_none() && now.is_some();
+        heard = true;
         if now == was {
             continue;
         }
         eprintln!("arugula: this machine's control is now {}", now.as_deref().unwrap_or("none"));
+        // Joined while the app watched: the window's sign-in, where it
+        // moves, starts by itself (#2161).
+        if joined {
+            cloud::joined_here();
+        }
         // A new control: "just this machine" was said of the old one.
         cloud::set_local_only(&app, None);
         allow_control(&app);
@@ -707,6 +748,14 @@ fn allow_control(app: &AppHandle) {
         cap = cap.permission("allow-open-outside");
         // Both have chat, whose unread goes on the badge (#498).
         cap = cap.permission("allow-chat-badge");
+        // Both have calls, whose bar says when macOS has the microphone off
+        // and opens its settings (`mic.rs`, Arugula #2045).
+        cap = cap.permission("allow-mic-access").permission("allow-mic-settings");
+        // Both have guided sessions on their calls, whose screen this Mac
+        // records (`screen.rs`, Arugula #2261).
+        for p in screen::PERMISSIONS {
+            cap = cap.permission(p);
+        }
         // Control's page turns the app's notifications on and off
         // (`notices.rs`); the platform page doesn't.
         if control.as_deref() == Some(origin.as_str()) {
@@ -744,6 +793,8 @@ fn allow_daemon(app: &AppHandle) {
             "core:window:allow-close",
             "core:window:allow-start-dragging",
             "allow-chat-badge",
+            "allow-mic-access",
+            "allow-mic-settings",
         ] {
             cap = cap.permission(p);
         }
@@ -786,12 +837,14 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         .title("Arugula")
         .inner_size(if popped { 720.0 } else { 1280.0 }, 820.0)
         .initialization_script(cloud::init_script(cloud::control().is_some_and(|c| cloud::signed_in(app, &c))))
-        // The microphone and camera for the client's own pages (a lent
-        // device's record_audio, S33; scanning a QR code; macOS still asks,
-        // once each, for the app); nobody else's.
+        // The microphone and camera for the client's own pages, and the
+        // microphone for the platform page's calls (`may_capture`); macOS
+        // still asks, once each, for the app. Nobody else's.
         .on_permission_request(|w, kind| match kind {
             tauri::webview::PermissionKind::Microphone | tauri::webview::PermissionKind::Camera
-                if w.url().is_ok_and(|u| ours(&u)) =>
+                if w.url().is_ok_and(|u| {
+                    may_capture(&u, matches!(kind, tauri::webview::PermissionKind::Camera), cloud::platform().as_ref())
+                }) =>
             {
                 tauri::webview::PermissionResponse::Allow
             }
@@ -841,6 +894,8 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
             // A new page: the old one's channels to this machine go.
             if let tauri::webview::PageLoadEvent::Started = _load.event() {
                 own_daemon::close_window(_w.label());
+                // And the screen recording it started (`screen.rs`).
+                screen::page_gone(_w.label());
             }
             #[cfg(target_os = "macos")]
             if let tauri::webview::PageLoadEvent::Finished = _load.event() {
@@ -883,6 +938,7 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         tauri::WindowEvent::Destroyed => {
             settings::window_gone(&label);
             own_daemon::close_window(&label);
+            screen::page_gone(&label);
         }
         _ => {}
     });
@@ -1141,7 +1197,9 @@ fn daemon_status() -> String {
     }
     match installed(&DAEMON) {
         Some(bin) => format!("Starting {}…", bin.display()),
-        None if bundled("arugulad").is_some() => "Installing arugulad (a service that starts at login)…".into(),
+        None if bundled("arugulad").is_some() => {
+            "Installing the newest arugulad (a service that starts at login)…".into()
+        }
         None => format!("Nothing answers at {}.", addr()),
     }
 }
@@ -1480,14 +1538,20 @@ fn main() {
         own_daemon::own_open,
         own_daemon::own_send,
         own_daemon::own_close,
-        chat_badge::chat_badge
+        chat_badge::chat_badge,
+        mic::mic_access,
+        mic::mic_settings,
+        screen::screen_access,
+        screen::screen_start,
+        screen::screen_stop,
+        screen::screen_settings
     ]);
     builder
         .menu(|app| {
             #[cfg(target_os = "macos")]
             {
-                // The app menu, and Edit (copy, paste, select all, which
-                // WKWebView needs a menu for). Not Tauri's default menu: it
+                // The app menu, and Edit (`EDIT_MENU`, which WKWebView
+                // needs a menu for). Not Tauri's default menu: it
                 // takes Cmd-W and M, which are the page's. Cmd-Q, H and
                 // Option-H are the Mac's (#320): the page doesn't use them,
                 // and the terminal never gets Cmd keys. Quitting needs no
@@ -1517,16 +1581,18 @@ fn main() {
                         &PredefinedMenuItem::quit(app, Some("Quit Arugula"))?,
                     ],
                 )?;
-                let edit = Submenu::with_items(
-                    app,
-                    "Edit",
-                    true,
-                    &[
-                        &PredefinedMenuItem::copy(app, None)?,
-                        &PredefinedMenuItem::paste(app, None)?,
-                        &PredefinedMenuItem::select_all(app, None)?,
-                    ],
-                )?;
+                let edit = Submenu::new(app, "Edit", true)?;
+                for e in EDIT_MENU {
+                    edit.append(&match e {
+                        Edit::Undo => PredefinedMenuItem::undo(app, None)?,
+                        Edit::Redo => PredefinedMenuItem::redo(app, None)?,
+                        Edit::Separator => PredefinedMenuItem::separator(app)?,
+                        Edit::Cut => PredefinedMenuItem::cut(app, None)?,
+                        Edit::Copy => PredefinedMenuItem::copy(app, None)?,
+                        Edit::Paste => PredefinedMenuItem::paste(app, None)?,
+                        Edit::SelectAll => PredefinedMenuItem::select_all(app, None)?,
+                    })?;
+                }
                 Menu::with_items(app, &[&app_menu, &edit])
             }
             #[cfg(not(target_os = "macos"))]
@@ -1695,6 +1761,8 @@ fn main() {
             {
                 api.prevent_exit()
             }
+            // A screen recording is stopped, so its file is written (`screen.rs`).
+            tauri::RunEvent::Exit => screen::stop_any(),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { has_visible_windows: false, .. } => focus_or_open(app),
             // macOS: an arugula:// link (the app started for it, or was
@@ -1717,9 +1785,38 @@ fn main() {
         });
 }
 
+/// The macOS Edit menu's items, each a standard role. WKWebView does only
+/// the edits a menu item asks for: one missing here is a key that does
+/// nothing in every text field (Cmd-X, Cmd-Z and Cmd-Shift-Z did nothing
+/// until Arugula #2044).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+enum Edit {
+    Undo,
+    Redo,
+    Separator,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const EDIT_MENU: [Edit; 7] =
+    [Edit::Undo, Edit::Redo, Edit::Separator, Edit::Cut, Edit::Copy, Edit::Paste, Edit::SelectAll];
+
 #[cfg(test)]
 mod tests {
     use arugula_proto::service::{APP_ID, APP_LABEL};
+
+    /// Every text field's edits work in the app on a Mac: undo, redo, cut,
+    /// copy, paste and select all each have their item, in the Mac's order
+    /// (Arugula #2044).
+    #[test]
+    fn the_edit_menu_has_every_edit() {
+        use super::{EDIT_MENU, Edit::*};
+        assert_eq!(EDIT_MENU, [Undo, Redo, Separator, Cut, Copy, Paste, SelectAll]);
+    }
 
     /// A pane popped out is a window of its own, from control's page and
     /// from the app; nothing else is (#1032).
@@ -1775,6 +1872,32 @@ mod tests {
         assert!(plist.contains(&format!("<key>Label</key>\n  <string>{APP_LABEL}</string>")), "{plist}");
         assert!(plist.contains(&format!("<string>{APP_ID}</string>")), "{plist}");
         assert_eq!(conf["plugins"]["deep-link"]["desktop"]["schemes"], serde_json::json!(["arugula"]));
+    }
+
+    /// The platform page's calls have the microphone (Arugula #2045), on
+    /// control's platform origin exactly, and never the camera.
+    #[test]
+    fn the_platform_page_may_have_the_microphone_and_only_it() {
+        let platform = tauri::Url::parse("https://app.arugula.io").unwrap();
+        let may = |u: &str, camera: bool| super::may_capture(&tauri::Url::parse(u).unwrap(), camera, Some(&platform));
+        assert!(may("https://app.arugula.io/p/prj_1/chat/ch_1", false));
+        assert!(may("https://app.arugula.io:443/", false));
+        assert!(!may("https://app.arugula.io/", true), "no camera: the scanner isn't there");
+        for not in [
+            "http://app.arugula.io/",
+            "https://app.arugula.io:8443/",
+            "https://x.app.arugula.io/",
+            "https://app.arugula.io.evil.com/",
+            "https://example.com/",
+        ] {
+            assert!(!may(not, false), "{not}");
+        }
+        // No platform page said: none.
+        assert!(!super::may_capture(&tauri::Url::parse("https://app.arugula.io/").unwrap(), false, None));
+        // The app's own pages keep both.
+        let addr = super::addr();
+        assert!(may(&format!("http://{addr}/"), false));
+        assert!(may(&format!("http://{addr}/"), true));
     }
 
     /// The pages that stay in a window: the daemon's, the app's own, and

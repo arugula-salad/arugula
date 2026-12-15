@@ -2,7 +2,7 @@
 // a prototype with a draggable pad and a counter, and the checks on it.
 
 import { expect, type Page } from "@playwright/test";
-import { fill, type Post } from "./doc-steps";
+import { fill, frameAnswers, type Post } from "./doc-steps";
 
 /** A pad that takes a pointer by `setPointerCapture` and moves with it (its
  * own `touch-action: none`), a counter, and the media query the frame sees. */
@@ -24,7 +24,6 @@ pad.addEventListener("pointermove", function (e) {
 });
 pad.addEventListener("pointerup", function () { pad.dataset.state = "up"; });
 pad.addEventListener("pointercancel", function () { pad.dataset.state = "cancel"; });
-document.getElementById("inc").onpointermove = function (e) { e.target.dataset.seen = "1"; };
 document.getElementById("inc").onclick = function () { document.getElementById("n").textContent = ++n; };
 document.getElementById("rm").textContent = matchMedia("(prefers-reduced-motion: reduce)").matches ? "reduced" : "full";
 </script>
@@ -38,37 +37,6 @@ export const padDoc = `${Array.from({ length: 12 }, (_, i) => `Line ${i} before.
 
 export const FRAME = "[data-prototype-frame]";
 
-/** Wait until the page's hit test at the centre of `inner` (an element in the
- * frame, which sets `data-seen` on a pointermove) is the frame itself and the
- * frame has seen the pointer there: a press before then goes to the page above. */
-export async function frameAnswers(page: Page, inner: string) {
-  await expect
-    .poll(async () => {
-      // As a click would: bring it into view (a toolbar can cover the frame's top).
-      await page.frameLocator(FRAME).locator(inner).scrollIntoViewIfNeeded();
-      const at = await page.frameLocator(FRAME).locator(inner).boundingBox();
-      if (!at) return "no box";
-      return page.evaluate(
-        ([x, y, sel]) => {
-          const hit = document.elementFromPoint(x as number, y as number);
-          return hit?.matches(sel as string) ? "frame" : (hit?.outerHTML.slice(0, 100) ?? "nothing");
-        },
-        [at.x + at.width / 2, at.y + at.height / 2, FRAME],
-      );
-    }, { message: `the frame is under ${inner}` })
-    .toBe("frame");
-  const el = page.frameLocator(FRAME).locator(inner);
-  await el.evaluate((e) => delete (e as HTMLElement).dataset.seen);
-  const at = (await el.boundingBox())!;
-  let nudge = 0;
-  await expect
-    .poll(async () => {
-      await page.mouse.move(at.x + at.width / 2 + (nudge++ % 2), at.y + at.height / 2);
-      return el.getAttribute("data-seen");
-    }, { message: `the frame saw the pointer on ${inner}` })
-    .toBe("1");
-}
-
 export const fillPad = (post: Post, doc: number) => fill(post, doc, "s1", padDoc);
 
 /** How far the Doc (anything that scrolls above the frame) is scrolled. */
@@ -80,14 +48,13 @@ export const scrolled = (page: Page) =>
   }, FRAME);
 
 /** Drag the pad with the mouse from inside the frame to `dy` below the frame
- * and let go there, outside the frame's box. (The pause is the first hover:
- * a press before the frame has seen the pointer goes to the page above.) */
+ * and let go there, outside the frame's box. It presses at the pad's centre
+ * once the frame has seen the pointer there (`frameAnswers`). */
 export async function dragOut(page: Page, dy: number) {
+  await frameAnswers(page, page.locator(FRAME), "#pad");
   const box = (await page.locator(FRAME).boundingBox())!;
   const x = box.x + 60;
   const y = box.y + 60;
-  await page.mouse.move(x, y);
-  await page.waitForTimeout(300);
   await page.mouse.down();
   await page.mouse.move(x, y + 40, { steps: 4 });
   await page.mouse.move(x + 20, box.y + box.height + dy, { steps: 8 });
@@ -122,7 +89,7 @@ export async function counterKept(page: Page, close: "button" | "esc" | "esc-in-
   const box = page.locator("[data-prototype-box]");
   await page.locator(FRAME).scrollIntoViewIfNeeded();
   const n0 = +((await inside.locator("#n").textContent()) ?? "0");
-  await frameAnswers(page, "#inc");
+  await frameAnswers(page, page.locator(FRAME), "#inc");
   await inside.locator("#inc").click();
   await expect(inside.locator("#n")).toHaveText(String(n0 + 1));
   const small = (await page.locator(FRAME).boundingBox())!;
@@ -139,7 +106,7 @@ export async function counterKept(page: Page, close: "button" | "esc" | "esc-in-
   expect([big.x, strip.y]).toEqual([0, 0]);
   expect(big.height).toBeGreaterThan(small.height);
   await expect(inside.locator("#n"), "state kept going in").toHaveText(String(n0 + 1));
-  await frameAnswers(page, "#inc");
+  await frameAnswers(page, page.locator(FRAME), "#inc");
   await inside.locator("#inc").click();
   await expect(inside.locator("#n")).toHaveText(String(n0 + 2));
   if (close === "button") await page.locator("[data-prototype-full-close]").click();
@@ -151,7 +118,7 @@ export async function counterKept(page: Page, close: "button" | "esc" | "esc-in-
   await expect.poll(() => box.evaluate((el) => el.matches(":popover-open"))).toBe(false);
   expect((await page.locator(FRAME).boundingBox())!.height, "back to its height").toBe(300);
   // A press right after the layout moved can reach the page above, not the frame.
-  await frameAnswers(page, "#inc");
+  await frameAnswers(page, page.locator(FRAME), "#inc");
   await expect(inside.locator("#n"), "no reload: the counter is where it was").toHaveText(String(n0 + 2));
   await inside.locator("#inc").click();
   await expect(inside.locator("#n"), "and the frame still answers").toHaveText(String(n0 + 3));

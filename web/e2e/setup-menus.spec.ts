@@ -59,7 +59,7 @@ test("menus offer only what this machine is set up for", async ({ page }) => {
     remote_input: true,
     // The Overview's Start may start a chief of staff here (Arugula #1341).
     chief_of_staff: true,
-    flags: ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation"],
+    flags: ["sandbox-providers", "studio", "chant-workspaces", "agent-delegation", "call-transcriber"],
   });
   const [term] = await panes(page);
   const hidden = ["New VM pane on the right", "New VM tab", "Sandboxes…", "Open a studio app…"];

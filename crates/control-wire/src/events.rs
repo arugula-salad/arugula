@@ -209,6 +209,9 @@ const ISSUE: MatchField = m("issue", "the issue, iss_… or its #N in the projec
 const PROJECT: MatchField = m("project", "the project, prj_…");
 const PANE: MatchField = m("pane", "the pane or agent block, by its id");
 const REPO: MatchField = m("repo", "the linked repo, owner/name");
+/// A GitHub event's project is its repo's (Arugula #1957), so `scope` `zone`
+/// takes a github type: the repos linked to the zone's projects.
+const REPO_PROJECT: MatchField = m("project", "the project the repo is linked to, prj_…");
 const PR: MatchField = m("pr", "the pull request's number");
 const BRANCH: MatchField = m("branch", "the branch: a PR's head, or the one pushed to");
 const BY: MatchField = m("by", "the GitHub login of who did it");
@@ -216,8 +219,8 @@ const OUTSIDE: MatchField =
     m("outside", "true for a fork's PR or a non-member's: such an event matches only a watch that asks for it");
 const IDENT: MatchField = m("ident", "the Plane work item, as IDENT-N (such as ALL-2212)");
 const BOARD: MatchField = m("board", "the board, brd_…");
-const GITHUB_PR: &[MatchField] = &[REPO, PR, BRANCH, BY, OUTSIDE];
-const GITHUB_CHECKS: &[MatchField] = &[REPO, PR, BRANCH, OUTSIDE];
+const GITHUB_PR: &[MatchField] = &[REPO, REPO_PROJECT, PR, BRANCH, BY, OUTSIDE];
+const GITHUB_CHECKS: &[MatchField] = &[REPO, REPO_PROJECT, PR, BRANCH, OUTSIDE];
 const BASE: MatchField = m("base", "the branch it's to merge into");
 const BLOCK: MatchField = m("session", "the agent block, as <machine>/<pane>");
 const MACHINE: MatchField = m("machine", "the machine, by its id");
@@ -348,6 +351,15 @@ pub const CATALOG: &[EventType] = &[
         home: Home::Cloud,
         power: Some("threads.read"),
     },
+    // A comment on a team Doc (Arugula #1574, #1933): a top-level message in
+    // the Doc's thread, so a lead waiting on a person's answers there wakes.
+    EventType {
+        name: "doc.commented",
+        meaning: "Someone commented on a team Doc: a message in its thread, not a reply. Its data names the Doc, the room and the comment's seq: doc open lists the comments, and read_thread with the Doc's id and that thread reads its replies.",
+        matches: &[m("doc", "the Doc, pdc_…"), PROJECT, m("by", "the login of who commented; `me` is your person")],
+        home: Home::Cloud,
+        power: Some("threads.read"),
+    },
     EventType {
         name: "draft.answered",
         meaning: "A forge draft was sent, discarded or failed.",
@@ -384,7 +396,7 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.pr.opened",
         meaning: "A pull request was opened on a linked GitHub repo.",
-        matches: &[REPO, PR, BRANCH, BASE, BY, OUTSIDE],
+        matches: &[REPO, REPO_PROJECT, PR, BRANCH, BASE, BY, OUTSIDE],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -419,14 +431,19 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.merge_queue.added",
         meaning: "A pull request joined a linked repo's merge queue.",
-        matches: &[REPO, PR, m("position", "its place in the queue, when GitHub says")],
+        matches: &[REPO, REPO_PROJECT, PR, m("position", "its place in the queue, when GitHub says")],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.merge_queue.removed",
         meaning: "A pull request left a linked repo's merge queue without merging, with GitHub's reason.",
-        matches: &[REPO, PR, m("reason", "GitHub's own word for why, such as failed_checks, merge_conflict or manual")],
+        matches: &[
+            REPO,
+            REPO_PROJECT,
+            PR,
+            m("reason", "GitHub's own word for why, such as failed_checks, merge_conflict or manual"),
+        ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -442,6 +459,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A check run or commit status failed on a linked repo's commit, on any branch. A merge-group run's failure is one too, with the queued PR(s) in prs.",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("prs", "a pull request a merge-group run was for: its number"),
             m("sha", "the commit it ran on"),
             m("branches", "a branch it's on: its head's, or one of its PRs' bases"),
@@ -461,6 +479,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A branch's checks pass again on its head after a check failed there: once per recovery, not on every green commit after it.",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("branch", "the branch, such as main"),
             m("sha", "its head, the commit that's green"),
             m("from", "the commit it went red on"),
@@ -472,21 +491,28 @@ pub const CATALOG: &[EventType] = &[
     EventType {
         name: "github.pr.reviewed",
         meaning: "A review was submitted on a linked repo's pull request.",
-        matches: &[REPO, PR, m("state", "approved, changes_requested, commented or dismissed"), BY, OUTSIDE],
+        matches: &[
+            REPO,
+            REPO_PROJECT,
+            PR,
+            m("state", "approved, changes_requested, commented or dismissed"),
+            BY,
+            OUTSIDE,
+        ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.pr.review_commented",
         meaning: "An inline review comment was made on a linked repo's pull request.",
-        matches: &[REPO, PR, BY, OUTSIDE],
+        matches: &[REPO, REPO_PROJECT, PR, BY, OUTSIDE],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
     EventType {
         name: "github.push",
         meaning: "A branch of a linked GitHub repo was pushed to: its new head.",
-        matches: &[REPO, BRANCH, BY],
+        matches: &[REPO, REPO_PROJECT, BRANCH, BY],
         home: Home::Cloud,
         power: Some("cloud.drive"),
     },
@@ -495,6 +521,7 @@ pub const CATALOG: &[EventType] = &[
         meaning: "A release of a linked GitHub repo was published, a draft's included (once per release).",
         matches: &[
             REPO,
+            REPO_PROJECT,
             m("tag", "the release's tag, such as v1.2.0"),
             m("prerelease", "true for a release marked as a pre-release"),
             BY,
@@ -528,6 +555,7 @@ pub const CATALOG: &[EventType] = &[
             m("labels", "a label it has now, by name"),
             m("assignees", "the Plane user id of someone it is assigned to now"),
             m("by", "the Plane user id of who changed it"),
+            m("by_name", "the Plane display name of who changed it, when the project's members name them"),
         ],
         home: Home::Cloud,
         power: Some("cloud.drive"),
@@ -558,6 +586,21 @@ pub const CATALOG: &[EventType] = &[
         ],
         home: Home::Cloud,
         power: Some("boards.read"),
+    },
+    // Cloud emits it when a project moves to another team or to its
+    // person's own projects (Arugula #1917): zones, never names. The old
+    // zone's characters that were members of it read it too, though the
+    // project is no longer theirs to read.
+    EventType {
+        name: "project.moved",
+        meaning: "A project moved to another owner: a team, or a person's own projects, so to another zone.",
+        matches: &[
+            PROJECT,
+            m("from", "the zone it left: team:… or account:…"),
+            m("to", "the zone it joined: team:… or account:…"),
+        ],
+        home: Home::Cloud,
+        power: Some("cloud.drive"),
     },
     EventType {
         name: "board.closed",
@@ -648,6 +691,43 @@ pub const AGENT_EVENTS: &str = "/api/daemon/events";
 /// is its asker's. The Overview counts its briefing line from it.
 pub const PROJECT_EVENTS: &str = "/api/projects/{project}/events";
 
+/// A read's `scope` (Arugula #1912) when it's the calling character's
+/// zone: every project of the zone its `project` is in (aru-145: the
+/// projects one team, or one account, owns) that the session's character
+/// is a member of, each one checked as a read of it alone is. Without a
+/// scope, or with [`SCOPE_PROJECT`], a read is of `project` alone.
+pub const SCOPE_ZONE: &str = "zone";
+/// A read's `scope` when it's `project` alone: what a read without one is.
+pub const SCOPE_PROJECT: &str = "project";
+
+/// A read's `scope` as the `watch` tools take it: `None` for one project
+/// (none given, or [`SCOPE_PROJECT`]), [`SCOPE_ZONE`] for the zone.
+pub fn scope_parse(scope: Option<&str>) -> Result<Option<&'static str>, String> {
+    match scope.map(str::trim).filter(|s| !s.is_empty()) {
+        None => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case(SCOPE_PROJECT) => Ok(None),
+        Some(s) if s.eq_ignore_ascii_case(SCOPE_ZONE) => Ok(Some(SCOPE_ZONE)),
+        Some(s) => Err(format!("scope {s}: project (the default) or zone")),
+    }
+}
+
+/// A project a zone read covered (Arugula #1912): its id and name, so each
+/// line can say whose it is, and in a digest what runs in its
+/// environments.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ZoneProject {
+    /// `prj_…`.
+    pub id: String,
+    /// Its name as people read it.
+    pub name: String,
+    /// In a digest: what runs in each of its environments now, as
+    /// [`Digest::live`] says for one project's read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<crate::boards::LiveEnvironment>,
+}
+
 /// How many events a read returns when it isn't told.
 pub const READ_LIMIT_DEFAULT: u32 = 50;
 /// The most one read returns.
@@ -657,8 +737,19 @@ pub const READ_LIMIT_MAX: u32 = 200;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct EventsQuery {
-    /// The project's id, `prj_…`.
+    /// The project's id, `prj_…`: with [`SCOPE_ZONE`], the project whose
+    /// zone it reads.
     pub project: String,
+    /// [`SCOPE_ZONE`] (Arugula #1912): every project of `project`'s zone
+    /// that the calling session's character is a member of. None: `project`
+    /// alone. A control from before reads `project` alone, and its answer
+    /// has no [`EventsPage::zone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// With [`SCOPE_ZONE`]: the calling session's name, by which control
+    /// finds its character (the session of its room in the zone).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
     /// Events numbered after this: 0 for the oldest the log keeps, or a
     /// page's [`EventsPage::next_after`].
     #[serde(default)]
@@ -705,6 +796,15 @@ pub struct EventsPage {
     /// had them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_before: Option<u64>,
+    /// The zone read, `team:…` or `account:…`, when it was asked with
+    /// [`SCOPE_ZONE`] (Arugula #1912); None for one project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub zone: Option<String>,
+    /// With `zone`: the projects it covered, each event's
+    /// [`EventScope::project`] one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ZoneProject>,
 }
 
 /// A read's `types`, from a list joined by `,` or given one by one: each
@@ -774,6 +874,7 @@ pub const DIGEST_TYPES: &[&str] = &[
     "board.closed",
     "board.wait.changed",
     "session.needs_input",
+    "project.moved",
 ];
 
 /// How many items a digest returns when it isn't told.
@@ -782,16 +883,33 @@ pub const DIGEST_LIMIT_DEFAULT: u32 = 100;
 pub const DIGEST_LIMIT_MAX: u32 = 200;
 /// How far back a digest without a cursor reads: an hour.
 pub const DIGEST_FIRST_MS: u64 = 60 * 60 * 1000;
+/// How far back [`DigestQuery::since`] reaches at most: a day. An earlier
+/// `since` reads from a day ago.
+pub const DIGEST_SINCE_MAX_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// `GET /api/daemon/digest`: whose, and since when.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DigestQuery {
-    /// The project's id, `prj_…`.
+    /// The project's id, `prj_…`: with [`SCOPE_ZONE`], the project whose
+    /// zone it reads.
     pub project: String,
-    /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`].
+    /// [`SCOPE_ZONE`] (Arugula #1912): across every project of `project`'s
+    /// zone that the calling session's character (by `session`) is a
+    /// member of. None: `project` alone. A control from before reads
+    /// `project` alone, and its answer has no [`Digest::zone`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    /// A digest's [`Digest::next`]. None: the last [`DIGEST_FIRST_MS`], or
+    /// from [`since`](Self::since).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    /// With no `after`: read from this time (ms since the epoch) instead of
+    /// the last hour, at most [`DIGEST_SINCE_MAX_MS`] back (Arugula #2004:
+    /// a call's talker reads the zone's last four hours at join). A
+    /// control from before reads the last hour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
     /// The calling session's name on this machine, as `@machine/name`
     /// spells it: what was told to it, or to the machine and taken by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -860,6 +978,14 @@ pub struct Digest {
     /// this, as [`EventsPage::gone_before`] says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone_before: Option<u64>,
+    /// The zone read, when it was asked with [`SCOPE_ZONE`] (Arugula
+    /// #1912); None for one project's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// With `zone`: the projects it covered, each with what runs live in
+    /// it (`live` is then empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ZoneProject>,
 }
 
 /// A message told to the session: a post that names it, one the bus sent
@@ -891,6 +1017,10 @@ pub struct DigestTold {
     pub state: String,
     /// When it was told, in milliseconds.
     pub at_ms: u64,
+    /// In a zone's digest: the project its room is in, when it's one's
+    /// (a DM's is none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// An event from the log, with the title of what it's about.
@@ -913,6 +1043,9 @@ pub struct DigestEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     pub at_ms: u64,
+    /// In a zone's digest: the project it happened in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// The catalog's entry for a type, by its name.
@@ -1034,6 +1167,16 @@ mod tests {
     }
 
     #[test]
+    fn a_projects_move_is_a_cloud_event_a_digest_reads() {
+        let t = lookup("project.moved").expect("in the catalog");
+        let fields: Vec<&str> = t.matches.iter().map(|f| f.name).collect();
+        assert_eq!(fields, ["project", "from", "to"]);
+        assert_eq!((t.home, t.power), (Home::Cloud, Some("cloud.drive")));
+        assert!(DIGEST_TYPES.contains(&"project.moved"), "#1917");
+        assert!(data_check(&json!({ "from": "team:t", "to": "account:a", "characters": ["chr_1"] })).is_ok());
+    }
+
+    #[test]
     fn the_catalogs_names_are_unique_and_well_formed() {
         let mut seen = std::collections::HashSet::new();
         for t in CATALOG {
@@ -1063,14 +1206,14 @@ mod tests {
         assert!(read_types(["", " "]).unwrap().is_empty());
         assert!(read_types(["issue.shut"]).unwrap_err().contains("no such type"));
         assert!(read_types(["pane.exited"]).unwrap_err().contains("never in the cloud's log"));
-        let q = EventsQuery { project: "prj_1".into(), after: 3, types: None, limit: None };
+        let q = EventsQuery { project: "prj_1".into(), after: 3, ..Default::default() };
         assert_eq!(serde_json::to_value(&q).unwrap(), json!({ "project": "prj_1", "after": 3 }));
     }
 
     #[test]
     fn a_page_reads_as_a_line_an_event_and_where_to_read_on() {
         let e: Event = serde_json::from_value(closed()).unwrap();
-        let p = EventsPage { events: vec![e], next_after: 42, head: 50, gone_before: Some(40) };
+        let p = EventsPage { events: vec![e], next_after: 42, head: 50, gone_before: Some(40), ..Default::default() };
         let text = page_text(&p);
         assert!(text.starts_with("The log no longer keeps events before #40"), "{text}");
         assert!(text.contains("#42 issue.closed iss_90dd by jdoe {"), "{text}");
@@ -1092,6 +1235,9 @@ mod tests {
             assert_eq!(lookup(name).unwrap().power, Some("cloud.drive"), "{name}");
         }
         assert!(lookup("doc.share.answered").is_none(), "no producer yet");
+        let t = lookup("doc.commented").unwrap();
+        assert_eq!((t.home, t.power), (Home::Cloud, Some("threads.read")));
+        assert!(["doc", "project", "by"].iter().all(|f| t.matches.iter().any(|m| m.name == *f)));
         let t = lookup("ask.answered").unwrap();
         assert_eq!((t.home, t.power), (Home::Cloud, Some("threads.read")));
         assert!(
@@ -1101,6 +1247,10 @@ mod tests {
         assert!(lookup("github.pr.merged").unwrap().matches.iter().any(|f| f.name == "outside"));
         assert!(lookup("github.push").unwrap().matches.iter().any(|f| f.name == "branch"));
         assert!(lookup("github.pr.reopened").is_none());
+        // A GitHub event is its repo's project's, so a zone takes it (Arugula #1957).
+        for t in CATALOG.iter().filter(|t| t.name.starts_with("github.")) {
+            assert!(t.matches.iter().any(|f| f.name == "project"), "{}", t.name);
+        }
         assert_eq!(lookup("plane.issue.updated").unwrap().home, Home::Cloud);
         assert_eq!(lookup("board.closed").unwrap().power, Some("boards.read"));
         for name in ["session.needs_input", "session.idle"] {

@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkBundle, checkSource } from "./check-imports.mjs";
+import { checkBundle, checkNodeLoads, checkSource, pathTests } from "./check-imports.mjs";
 
 const script = join(dirname(fileURLToPath(import.meta.url)), "check-imports.mjs");
 
@@ -116,4 +116,35 @@ test("the app's bundle holding control's trust pages fails, and may hold the res
   assert.match(checkBundle(["/w/web/src/platform/pages/chat.tsx"], "platform", src)[0], /platform\/pages\/chat\.tsx/);
   assert.match(checkBundle(["/w/web/src/app/main.tsx"], "platform", src)[0], /app\/main\.tsx \(the app's\)/);
   assert.deepEqual(checkBundle(["/w/web/src/shell/client.ts"], "platform", src), []);
+});
+
+test("what the path tests load, Node loads: an extensionless value import fails; a type's, a package's and one nothing loads don't (#1990)", () => {
+  const web = mkdtempSync(join(tmpdir(), "check-imports-"));
+  const put = (files) => {
+    for (const [p, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(web, p)), { recursive: true });
+      writeFileSync(join(web, p), text);
+    }
+  };
+  try {
+    put({
+      "package.json": JSON.stringify({ scripts: { paths: "node --experimental-strip-types --test scripts/a.test.mjs" } }),
+      "scripts/a.test.mjs": 'import { a } from "../src/a.ts";\nconsole.log(a);',
+      "src/a.ts": 'import { h } from "preact";\nimport type { T } from "./t";\nimport { b } from "./b.ts";\nexport const a: T = [h, b, () => import("./c.ts")];\nlet q: import("./t").T;',
+      "src/b.ts": "export const b = 1;",
+      "src/c.ts": 'import { d } from "./d";\nexport const c = d;',
+      "src/d.ts": "export const d = 1;",
+      "src/t.ts": "export type T = unknown;",
+      "src/elsewhere.ts": 'import { d } from "./d";\nexport const e = d;',
+    });
+    const tests = pathTests(web);
+    assert.deepEqual(tests, [join(web, "scripts/a.test.mjs")]);
+    const bad = checkNodeLoads(tests);
+    assert.equal(bad.length, 1, bad.join("\n"));
+    assert.match(bad[0], /src\/c\.ts imports "\.\/d": .*\(\.\/d\.ts\)/);
+    put({ "src/c.ts": 'import { d } from "./d.ts";\nexport const c = d;' });
+    assert.deepEqual(checkNodeLoads(tests), []);
+  } finally {
+    rmSync(web, { recursive: true, force: true });
+  }
 });

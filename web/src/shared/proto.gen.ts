@@ -374,6 +374,11 @@ who_name: string, question: string, why?: string,
  */
 options: Array<string>, recommend?: string, 
 /**
+ * It asks for an approval (Arugula #2096): only its person's answer
+ * approves it, and a close that clears it approves nothing.
+ */
+approval?: boolean, 
+/**
  * Who asked, as a name: a person, or an agent and its machine. Empty
  * for a raised ask.
  */
@@ -712,7 +717,14 @@ draft?: boolean,
  * An open PR's checks on its head (Arugula #1570); absent for every
  * other kind, a merged or closed PR, and a platform from before it.
  */
-checks?: BoardChecks, };
+checks?: BoardChecks, 
+/**
+ * A Plane item whose state disagrees with the row's work (Arugula
+ * #1857): Plane says started with nothing attached, or a PR merged
+ * while Plane still has it open. The cloud works it out; a reader
+ * shows it as a muted chip beside the row's note, never in its place.
+ */
+plane_hint?: BoardPlaneHint, };
 
 /**
  * A row whose merged work an environment runs (Arugula #1769): its
@@ -795,6 +807,26 @@ strip: boolean,
  * How many rows carry it as a reference.
  */
 rows: number, };
+
+/**
+ * What a row's Plane item says that its work doesn't (Arugula #1857).
+ * `kind` is a string, not an enum, so a reader from before a new kind
+ * still reads the board: it shows `text` for a kind it doesn't know.
+ */
+export type BoardPlaneHint = { 
+/**
+ * `nothing_attached` or `merged_open`.
+ */
+kind: string, 
+/**
+ * The chip: `Plane says In Progress · nothing attached`.
+ */
+text: string, 
+/**
+ * Its hover: Plane's state and what's attached, `Plane: In Progress
+ * (started). Attached: nothing.`
+ */
+title: string, };
 
 /**
  * What a row points at. `None` is free text. The ids are the platform's:
@@ -1304,6 +1336,329 @@ export type Broken = {
 broken: string, };
 
 /**
+ * A character that may be on a room's call (Arugula #2002).
+ */
+export type CallCharacter = { 
+/**
+ * Control's handle for it in this room, to add or remove it by. Don't
+ * parse it: to anyone but its owner it isn't the `chr_…`.
+ */
+key: string, 
+/**
+ * The name it's shown and addressed by on the call ("Chief").
+ */
+name: string, 
+/**
+ * Its template's word (`cos`).
+ */
+template: string, 
+/**
+ * Its owner's name as people read it.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, 
+/**
+ * Whether it's on the call now.
+ */
+on: boolean, 
+/**
+ * Why it can't join now (its machine is offline, or doesn't run
+ * talkers); none when it can.
+ */
+cant?: string, };
+
+/**
+ * `POST` [`chat_room_call_characters`]: which character to add.
+ */
+export type CallCharacterAdd = { 
+/**
+ * Its [`CallCharacter::key`].
+ */
+character: string, };
+
+/**
+ * [`chat_room_call_characters`]' answer: the reader's own first.
+ */
+export type CallCharacters = { characters: Array<CallCharacter>, };
+
+/**
+ * An item a [`CallProposalDone`] links besides its own (Arugula #2248).
+ */
+export type CallItemLink = { 
+/**
+ * An issue's `#N`, or an ask's row's.
+ */
+item: string, 
+/**
+ * Where it is, for a link.
+ */
+url?: string, };
+
+/**
+ * One thing done while a call ran (Arugula #2060), in its room or its
+ * room's project, as control saw it.
+ */
+export type CallMade = { kind: CallMadeKind, 
+/**
+ * An issue's `#N`, or an ask's row's item. None for a post.
+ */
+item?: string, 
+/**
+ * A post's seq in the room.
+ */
+seq?: number, 
+/**
+ * Where an issue or an ask is, for a link.
+ */
+url?: string, 
+/**
+ * An issue's title, an ask's question (and its answer), or a post's
+ * text, clipped.
+ */
+title: string, 
+/**
+ * Who did it, by name.
+ */
+by: string, 
+/**
+ * The agent session that posted a post, by its name (Arugula #2150):
+ * a board's lead, say, apart from the person it posts as.
+ */
+agent?: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, 
+/**
+ * A tracked issue that's closed (Arugula #2127): done, lately.
+ */
+closed?: boolean, 
+/**
+ * A tracked issue that's there because the call named it, its `#N`
+ * said or posted in the room while it ran (Arugula #2248), though no
+ * board row holds it.
+ */
+named?: boolean, };
+
+/**
+ * What a [`CallMade`] is.
+ */
+export type CallMadeKind = "issue" | "ask" | "answer" | "post";
+
+/**
+ * Who paused or resumed a call's transcription, and when.
+ */
+export type CallPause = { by: CallSpeaker, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, };
+
+/**
+ * Where a call's issues go ([`ChatCallSummary::files_in`]).
+ */
+export type CallProject = { 
+/**
+ * The project's id, `prj_…`.
+ */
+id: string, 
+/**
+ * Its name, as it is when the summary is read.
+ */
+name: string, };
+
+/**
+ * Something said on a call that should be done (Arugula #1923): a
+ * person makes it with one click, as themselves, or dismisses it.
+ */
+export type CallProposal = { 
+/**
+ * Its id within the summary: `p1`, `p2`…
+ */
+id: string, kind: CallProposalKind, 
+/**
+ * An issue's title, or an ask's question.
+ */
+title: string, 
+/**
+ * An issue's body, or why the ask is asked.
+ */
+body: string, 
+/**
+ * An ask's answers, as the call put them (at most four).
+ */
+options?: Array<string>, 
+/**
+ * Whom an ask is for, as the call named them: a name, which the page
+ * matches to a member.
+ */
+who?: string, 
+/**
+ * Who said it should be done, by name.
+ */
+said_by?: string, 
+/**
+ * A to-do's person (Arugula #2133): the account on the call it's
+ * for, the one speaker the machine found named `who`. Control keeps it
+ * only when they spoke on the call; only they may make it.
+ */
+person?: string, 
+/**
+ * When, in ms since the epoch.
+ */
+at?: number, 
+/**
+ * Made or dismissed, and by whom: control's, never the machine's,
+ * save that a machine may say it was done during the call (`already`,
+ * one of its [`CallSummaryTicket::made`], or tracked before it, one of
+ * its [`CallSummaryTicket::tracked`]), which control checks.
+ */
+done?: CallProposalDone, 
+/**
+ * Whether the reader may make it (Arugula #2067): control's, worked
+ * out for each reader as they read it, never kept. An issue: there's a
+ * [`ChatCallSummary::files_in`] and they may file issues there. An
+ * ask: the room is an issue's thread, that issue is on a board, and
+ * they may write in its project. False: it can only be dismissed. None
+ * from a control older than this, which didn't say.
+ */
+makes?: boolean, };
+
+/**
+ * What became of a [`CallProposal`].
+ */
+export type CallProposalDone = { 
+/**
+ * Made, or dismissed.
+ */
+made: boolean, 
+/**
+ * The account that clicked, and its name.
+ */
+by: string, name: string, 
+/**
+ * In ms since the epoch.
+ */
+at: number, 
+/**
+ * What it made: an issue's `#N`, or the ask's row's.
+ */
+item?: string, 
+/**
+ * Where that is, for a link.
+ */
+url?: string, 
+/**
+ * It was there already (Arugula #2060), so nothing new was made:
+ * done during the call (the summary came with it so), or found when
+ * someone clicked Make. `item` and `url` are what was there; `by` is
+ * empty when it was done during the call.
+ */
+already?: boolean, 
+/**
+ * What was there already was tracked apart from the call (Arugula
+ * #2127): an issue or an ask of [`CallSummaryTicket::tracked`], not
+ * one the call made. With `already`.
+ */
+tracked?: boolean, 
+/**
+ * What was there already was a post in the call's room (Arugula
+ * #2150), its seq: an agent saying it did the work while the call
+ * ran. With `already`, and no `item`.
+ */
+seq?: number, 
+/**
+ * The others that do it together with `item` (Arugula #2248): work
+ * several issues cover between them, each one of
+ * [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as
+ * `item` is. With `already` and `item`.
+ */
+also?: Array<CallItemLink>, };
+
+/**
+ * What a [`CallProposal`] would make.
+ */
+export type CallProposalKind = "issue" | "ask" | "todo";
+
+/**
+ * Whose a call's join is, as its token's metadata says (`kind` and `id`
+ * of [`ChatCallTicket`]'s metadata): `account` and the account, or
+ * `character` and the character. LiveKit vouches for it, since the token
+ * is control's.
+ */
+export type CallSpeaker = { kind: string, id: string, };
+
+/**
+ * What to summarise.
+ */
+export type CallSummariseRequest = { 
+/**
+ * The call's room: a channel, a DM, a staff room or an issue's thread.
+ */
+room: string, 
+/**
+ * Its last transcript post to summarise; without it, the room's last.
+ */
+to?: number, };
+
+/**
+ * What came of it.
+ */
+export type CallSummarised = { 
+/**
+ * The call's first and last transcript posts.
+ */
+from: number, to: number, 
+/**
+ * The summary's post in the room; none when the call was too short to
+ * summarise.
+ */
+seq?: number, };
+
+/**
+ * What a machine summarises a call with: control's answer to the call's
+ * `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
+ * whole call's transcript, whichever machines posted it.
+ */
+export type CallSummaryTicket = { 
+/**
+ * Good for one [`CallSummary`] in the room, for a while. Opaque.
+ */
+ticket: string, 
+/**
+ * The call's first and last transcript posts.
+ */
+from: number, to: number, 
+/**
+ * What was said in them, oldest first, without deleted posts.
+ */
+items: Array<TranscriptItem>, 
+/**
+ * What was done while the call ran, oldest first (Arugula #2060), so
+ * the summary marks a proposal that's already done, or a question
+ * that's answered, instead of proposing it again.
+ */
+made?: Array<CallMade>, 
+/**
+ * What was tracked already, apart from the call (Arugula #2127): the
+ * open issues on the boards of the projects the call's work went to,
+ * the open asks on their rows, and the issues closed there lately, so
+ * the summary marks a proposal as already tracked instead of
+ * proposing it again. Only [`CallMadeKind::Issue`] and
+ * [`CallMadeKind::Ask`].
+ */
+tracked?: Array<CallMade>, 
+/**
+ * Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).
+ * Without it (an older control, which refuses the kind), a machine
+ * sends none: what would be one goes as an open question.
+ */
+todos?: boolean, };
+
+/**
  * A person's note asking an agent to change its draft.
  */
 export type ChangesAsked = { note: string, by: string, at_ms: number, 
@@ -1311,6 +1666,15 @@ export type ChangesAsked = { note: string, by: string, at_ms: number,
  * When the agent drafted again.
  */
 revised_ms?: number, };
+
+/**
+ * [`CHARACTER_VOICE`]'s body and answer.
+ */
+export type CharacterVoice = { 
+/**
+ * A voice id (`kokoro:af_heart`), or null for its template's.
+ */
+voice: string | null, };
 
 /**
  * `POST /api/chat/rooms/{id}/members`: a channel's creator or its team's
@@ -1381,7 +1745,13 @@ export type ChatAskAnswer = { choice: string,
  * is kept on the to-do and never put in an event, a push or chat; one
  * that looks like a secret is refused. Any other ask takes none.
  */
-note?: string, };
+note?: string, 
+/**
+ * A guided session's card's Approve (Arugula #2243): the rows to
+ * file, as edited, and the board. None: every row, on the card's
+ * board. Any other card takes none.
+ */
+guided?: GuidedFile, };
 
 /**
  * [`PROJECT_ASKS`]' answer: what waits on the reader in a project, oldest
@@ -1398,6 +1768,112 @@ export type ChatAsks = { asks: Array<ChatAsk>, };
  * the page wants too (the machines its messages' agents are on).
  */
 export type ChatBeat = { idle: boolean, gone: boolean, mode: PresenceMode | null, machines: Array<string>, };
+
+/**
+ * A call's item as a page draws it ([`ChatMessage::call`], Arugula
+ * #2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's
+ * on.
+ */
+export type ChatCall = { 
+/**
+ * When the first person joined it, in ms since the epoch.
+ */
+started_at: number, 
+/**
+ * When everyone had left it, in ms since the epoch. `None` while it's
+ * on.
+ */
+ended_at?: number, 
+/**
+ * Everyone who was on it, people then characters, by their names now,
+ * each once, in the order they first joined.
+ */
+people: Array<string>, 
+/**
+ * Its summary's number ([`SUMMARY_VIA`], in its thread), once it's
+ * posted: a proposal is made or dismissed through it.
+ */
+summary?: number, };
+
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
+ * as Markdown, for agents and anything that doesn't draw it.
+ */
+export type ChatCallSummary = { 
+/**
+ * The call's transcript posts, first and last
+ * ([`CallSummaryTicket`]'s): control sets them from the ticket.
+ */
+from: number, to: number, 
+/**
+ * When its first line started and its last ended, in ms since the
+ * epoch.
+ */
+started_at: number, ended_at: number, 
+/**
+ * Who spoke, by the names their joins were shown by, in the order
+ * they first did.
+ */
+people: Array<string>, 
+/**
+ * What was decided.
+ */
+decisions: Array<SummaryPoint>, 
+/**
+ * What was asked and not settled.
+ */
+questions: Array<SummaryPoint>, 
+/**
+ * What someone said should be done: each a write a person on the
+ * page may make with one click, or dismiss. Never made by itself.
+ */
+proposals: Array<CallProposal>, 
+/**
+ * The project its issues go in (Arugula #2067): control's, never the
+ * machine's, set when it's posted. The room's project; in a room with
+ * none (a DM), the home project of the character on the call, in the
+ * room's zone, else the zone's owner's default project. None when
+ * there's none of those.
+ */
+files_in?: CallProject, };
+
+/**
+ * What joins a room's call ([`chat_room_call`]): its LiveKit server and a
+ * short-lived token for that one room, microphone only.
+ */
+export type ChatCallTicket = { 
+/**
+ * LiveKit's address, `wss://…`.
+ */
+url: string, 
+/**
+ * The LiveKit room: one per chat room.
+ */
+room: string, token: string, 
+/**
+ * This join's identity in the call, a new one for each join
+ * (`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8
+ * hex>`), so a person on two tabs or devices is two joins and neither
+ * takes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's
+ * live test hit). Don't parse it: the token's metadata says whose it
+ * is, `{"kind": "account" | "character", "id": …}` (with `account`
+ * for a person, `owner` for a character), and a page groups joins by
+ * that.
+ */
+identity: string, 
+/**
+ * The name the join is shown by.
+ */
+name: string, 
+/**
+ * When the token stops admitting a join, in ms since the epoch.
+ */
+expires_at: number, 
+/**
+ * What's said on the call is transcribed into the room (aru-146): the
+ * page says so to everyone who joins.
+ */
+transcribed: boolean, };
 
 /**
  * A public channel in the browser (#118).
@@ -1481,7 +1957,7 @@ export type ChatLevel = { level: NotifyLevel | null, };
  * behind, or missed more events than control keeps) gets `resync`: reload
  * the rooms.
  */
-export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "resync", };
+export type ChatLive = { "type": "hello", stream: string, } | { "type": "message", room: string, seq: number, } | { "type": "pinned", room: string, } | { "type": "changed", room: string, seq: number, } | { "type": "reacted", room: string, seq: number, } | { "type": "reply", room: string, parent: number, seq: number, } | { "type": "threadread", room: string, parent: number, seq: number, } | { "type": "room", room: string, } | { "type": "read", room: string, seq: number, } | { "type": "object", room: string, target: string, } | { "type": "session", room: string, ses: string, } | { "type": "typing", room: string, account: string, name: string, } | { "type": "sidebar", } | { "type": "pins", } | { "type": "saved", } | { "type": "github", room: string, seq: number, github: ChatToGithub, } | { "type": "inbox", count: number, by_project: { [key in string]: number }, changed: Array<string>, } | { "type": "layout", place: string, rev: number, } | { "type": "guided", room: string, id: string, rev: number, } | { "type": "resync", };
 
 /**
  * How far a [`ChatMentionStatus`] has got.
@@ -1568,7 +2044,8 @@ agent: ChatAgent | null,
  * Posted for the author by a product (M237): a hud box's name, for a
  * review written there. Shown as "<name> via <via>". [`SYSTEM_VIA`]
  * with no author: a line the platform wrote (#122), shown apart, as
- * plain text.
+ * plain text; with an agent: its log line ([`ChatPost::line`],
+ * Arugula #2091), shown apart likewise, under who wrote it.
  */
 via?: string, 
 /**
@@ -1590,6 +2067,24 @@ files: Array<ChatFile>,
  * Pinned (#119).
  */
 pinned: boolean, 
+/**
+ * A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's
+ * lines by speaker, and its pauses, for a page to draw. `text` has the
+ * same as Markdown. Empty for any other message.
+ */
+transcript?: Array<TranscriptItem>, 
+/**
+ * A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its
+ * proposals as they are now. `None` for any other message.
+ */
+summary?: ChatCallSummary, 
+/**
+ * A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,
+ * whether it ended, who was on it and its summary's place. With its
+ * summary, once there is one, in `summary`. `None` for any other
+ * message.
+ */
+call?: ChatCall, 
 /**
  * Not something said but something that happened (#119): `author` set
  * the topic or pinned a message. Drawn dim and centered; never
@@ -1696,7 +2191,14 @@ export type ChatPerson = { account: string, name: string,
  * They've paused their notifications (do not disturb, #115): a moon
  * on their avatar. Only that it's on, never until when or why.
  */
-dnd: boolean, };
+dnd: boolean, 
+/**
+ * In a thread's repliers: the agent that replied for `account`, so its
+ * face is the agent mark, not its person's picture (Arugula #2019). Its
+ * person's own replies are a replier of their own. An older control
+ * leaves it out, and the replier reads as the person.
+ */
+agent?: ChatAgent, };
 
 /**
  * One pinned message, in `GET /api/chat/rooms/{id}/pins` (#119).
@@ -1775,7 +2277,22 @@ from_pane?: number,
  * for, by id. An agent's are read from its text instead (`@<board>`,
  * `@here`, `@channel`, `@cos`).
  */
-tags?: Array<ChatTag>, };
+tags?: Array<ChatTag>, 
+/**
+ * The poster's own name for this post (Arugula #2032), at most
+ * [`POST_KEY_MAX`] characters: sent again with the same key, by the
+ * same poster in the same room, it answers the post already made
+ * (`again`) instead of making another. A post whose answer was lost (a
+ * timeout) can be sent again safely.
+ */
+key?: string, 
+/**
+ * An agent's post as a log line (Arugula #2091): kept with `via`
+ * [`SYSTEM_VIA`], still its author's and agent's, so it's drawn small
+ * and centered, under who wrote it, and is never unread. The chief of
+ * staff's "Done alone" lines. A person's post ignores it.
+ */
+line?: boolean, };
 
 /**
  * An agent a message is for (#647), as [`ChatThreadAgent`] names it.
@@ -1839,7 +2356,18 @@ tags?: Array<ChatTag>,
 /**
  * In a staff room (Arugula #1784): whom its words named there.
  */
-staff?: ChatStaffReach, };
+staff?: ChatStaffReach, 
+/**
+ * A call's `last`, `ended` transcript batch (Arugula #1923): what to
+ * summarise it with, when there's a transcript. `None` anywhere else.
+ */
+call_summary?: CallSummaryTicket, 
+/**
+ * The post was made before, by a send with the same `key` whose answer
+ * was lost (Arugula #2032): `seq` is that one's, and nobody was told
+ * again. Only `seq` and `mention_status` are said then.
+ */
+again?: boolean, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
@@ -1867,7 +2395,8 @@ export type ChatProposal = {
  */
 id: string, 
 /**
- * `start`, `close`, `run_board`, `todo` or `dismiss_asks`.
+ * `start`, `close`, `run_board`, `todo`, `dismiss_asks` or
+ * `guided_findings` (control's own, as a guided session ends).
  */
 action: string, 
 /**
@@ -1932,7 +2461,12 @@ asks: Array<ProposalAsk>,
  * was raised, so Approve would be refused there. A `run_board`'s
  * machines say it in [`ProposalRun::checkouts`].
  */
-remote_input_off?: string, };
+remote_input_off?: string, 
+/**
+ * `guided_findings` (Arugula #2243): the guided session's summary and
+ * its proposed rows, and once answered what each row became.
+ */
+guided?: GuidedCard, };
 
 /**
  * Why control pushed someone.
@@ -2122,7 +2656,13 @@ lead?: ChatRoomLead,
  * its lead (Arugula #1582): the room's own project, or a team
  * channel's or DM's team's projects. Empty from a server before it.
  */
-tag_projects?: Array<string>, };
+tag_projects?: Array<string>, 
+/**
+ * The room's voice call (Arugula #1921, aru-146): present where the
+ * reader may start or join one, so a page shows its call button only
+ * then. Absent from a server without calls.
+ */
+call?: ChatRoomCall, };
 
 /**
  * A machine whose agents reach a room through its owner's grant (M197).
@@ -2148,6 +2688,26 @@ mentionable: boolean,
  * the room's detail fills it.
  */
 sessions: Array<string>, };
+
+/**
+ * A room's voice call as the reader sees it ([`ChatRoom::call`]).
+ */
+export type ChatRoomCall = { 
+/**
+ * Who's in it now, by account, each once however many tabs or devices
+ * they joined from (Arugula #2016). Empty: nobody's on a call here.
+ */
+people: Array<string>, 
+/**
+ * The characters in it now (`chr_…`, Arugula #2002, #2016), each once.
+ * Never its transcriber. Empty from a server before it.
+ */
+characters?: Array<string>, 
+/**
+ * Their names, `people`'s then `characters`', in order, so the call
+ * button says who's on before you join. Empty from a server before it.
+ */
+names?: Array<string>, };
 
 /**
  * `PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its
@@ -2196,7 +2756,15 @@ threads_unread: number, threads_mentions: number,
  * badge counts what its view shows. Empty from a server that doesn't
  * say; then the two totals are all there is.
  */
-threads_by_room: Array<ThreadsUnread>, };
+threads_by_room: Array<ThreadsUnread>, 
+/**
+ * Chat is off for the reader (Arugula #1935): `rooms` are only those
+ * in their own scope, their personal projects' home, which needs no
+ * team's chat. Only to a reader who asked with `?home=1`, whose
+ * `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+ * and from a server from before, chat off is a 403 `chat_off`.
+ */
+chat_off?: boolean, };
 
 /**
  * `PUT /api/chat/rooms/{id}/messages/{seq}/saved`: save the message for
@@ -2271,6 +2839,26 @@ sorts: { [key in string]: ChatSort }, };
 export type ChatSort = "name" | "recent";
 
 /**
+ * [`chat_staff_call`]'s answer.
+ */
+export type ChatStaffCall = { 
+/**
+ * The staff room, as [`chat_staff_room`] answers it.
+ */
+room: ChatRoom, 
+/**
+ * The token to join its call with.
+ */
+ticket: ChatCallTicket, 
+/**
+ * The reader's chief of staff, as [`chat_room_call_characters`] shows
+ * it: `on` once it's on the call, else `cant` says why it couldn't
+ * join (its machine is offline, or doesn't run talkers). None when the
+ * reader has no chief of staff whose session runs where the room is.
+ */
+chief?: CallCharacter, };
+
+/**
  * What a post in a staff room (Arugula #1784) did with the people it
  * named: only the room's person and their agents read it.
  */
@@ -2308,7 +2896,7 @@ target: number | null, };
  * written (`text`, without the `@`) and as meant: a board's is its id,
  * so a rename keeps it.
  */
-export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, };
+export type ChatTag = { "kind": "channel", text: string, } | { "kind": "here", text: string, } | { "kind": "cos", text: string, account?: string, } | { "kind": "board", board: string, text: string, } | { "kind": "character", text: string, handle: string, account?: string, };
 
 /**
  * What a daemon's thread is about.
@@ -2713,6 +3301,34 @@ dropped_ms?: number,
  * someone started one), and where a signed-in device approves it.
  */
 code?: string, approve?: string, };
+
+/**
+ * How the owner keeps Your work on this machine, as it is now.
+ */
+export type ConversationsView = { folded: boolean, 
+/**
+ * Hidden folders, in the order they were hidden.
+ */
+hidden: Array<string>, };
+
+/**
+ * `POST /api/conversations/view` (Arugula #2135): how the owner keeps Your
+ * work on this machine, for every browser, phone and app that reaches it.
+ * Each field left out stays as it was.
+ */
+export type ConversationsViewRequest = { 
+/**
+ * Fold Your work to one line, or open it.
+ */
+folded?: boolean | null, 
+/**
+ * Hide this folder.
+ */
+hide?: string | null, 
+/**
+ * Show this hidden folder again.
+ */
+show?: string | null, };
 
 /**
  * An editor's debug session.
@@ -3125,6 +3741,11 @@ provider_name: string,
  */
 domain: string, };
 
+/**
+ * What a [`GuidedEntry`] is.
+ */
+export type EntryKind = "started" | "moved" | "passed" | "snagged" | "skipped" | "reopened" | "note" | "question" | "answer" | "recording" | "ended" | "other";
+
 export type Event = { 
 /**
  * Provider-prefixed, stable across polls (`fj-1403`).
@@ -3166,7 +3787,17 @@ head: number,
  * this: they were older than it keeps them, and are gone. None when it
  * had them all.
  */
-gone_before?: number | null, };
+gone_before?: number | null, 
+/**
+ * The zone read, `team:…` or `account:…`, when it was asked with
+ * [`SCOPE_ZONE`] (Arugula #1912); None for one project's.
+ */
+zone?: string, 
+/**
+ * With `zone`: the projects it covered, each event's
+ * [`EventScope::project`] one of them.
+ */
+projects?: Array<ZoneProject>, };
 
 export type ExportedIssue = { issue: NativeIssue, events: Array<IssueEvent>, 
 /**
@@ -3611,7 +4242,11 @@ rerun: Rerun | null, drafts: Array<Draft>,
 /**
  * Line comments held for the next review (#1800), oldest first.
  */
-pending?: Array<Pending>, updated_ms: number, polls: number, 
+pending?: Array<Pending>, 
+/**
+ * Files marked viewed (Arugula #1789), each at its blob.
+ */
+viewed?: Array<Viewed>, updated_ms: number, polls: number, 
 /**
  * M40: pokes heard (webhooks through control or straight here).
  */
@@ -3660,7 +4295,21 @@ merge_styles?: Array<string>,
 /**
  * The agent that opened the PR is holding its merge (#495).
  */
-hold?: Hold, };
+hold?: Hold, 
+/**
+ * Opened to review it (Arugula #1789): its Files lead.
+ */
+review?: boolean, 
+/**
+ * Why GitHub will or won't merge an open PR, and whether your approval
+ * counts (Arugula #1789). None until it's read, and on other forges.
+ */
+gate?: MergeGate, 
+/**
+ * Whether its base branch has a merge queue, so Merge joins it
+ * (Arugula #1789); None until the forge has said.
+ */
+merge_queue?: boolean, };
 
 /**
  * A body, a comment, a review's text or a review comment.
@@ -3885,6 +4534,606 @@ host?: string | null,
  * joined to one that has a jump host and no address is named].
  */
 relay?: boolean | null, };
+
+/**
+ * Who did something to a guided session.
+ */
+export type GuidedBy = { 
+/**
+ * `account` (a person on the page), `agent` (a machine's agent, as
+ * its owner), `character` (a talker on the call) or `arugula` (control
+ * itself: it ended as its call ended, Arugula #2243). As a speaker
+ * ([`GuidedEntry::speaker`]), also `guest` (a guest's join on the
+ * call).
+ */
+kind: string, 
+/**
+ * The account, the character (`chr_…`) or the guest's join. Empty for
+ * a speaker whose account isn't known.
+ */
+id: string, 
+/**
+ * As people read it.
+ */
+name: string, };
+
+/**
+ * What a guided session's card shows and files (`sessions::ChatProposal::guided`).
+ */
+export type GuidedCard = { 
+/**
+ * The guided session, `gds_…`.
+ */
+session: string, 
+/**
+ * The room whose call it was on.
+ */
+room: string, title: string, started_at: number, ended_at: number, summary: GuidedSummary, 
+/**
+ * The proposed rows, in the order they were said.
+ */
+rows: Array<GuidedRow>, 
+/**
+ * Snags and notes past [`ROWS_MAX`], left out of `rows`.
+ */
+more?: number, 
+/**
+ * The board its rows go on: the guided session's findings board.
+ * None: the person picks one of `boards`.
+ */
+board?: GuidedPlace, 
+/**
+ * The boards of the project its person may add rows to, to file on
+ * another: open ones, newest first. Control's, set when it's drawn.
+ */
+boards: Array<GuidedPlace>, 
+/**
+ * The findings issue its summary is posted on.
+ */
+issue?: GuidedPlace, 
+/**
+ * Its times are in the recording (one was marked), not the session.
+ */
+recording?: boolean, 
+/**
+ * Once it was answered: the board its rows went on.
+ */
+filed_on?: GuidedPlace, 
+/**
+ * The recording's clips as they come from its machine (Arugula
+ * #2244), each by the log entry it's around ([`GuidedClip::seq`]),
+ * oldest entry first: a row's are its marks' ([`GuidedCard::clips_of`]).
+ */
+clips?: Array<GuidedClip>, 
+/**
+ * Why the recording's machine made no clips, as it said
+ * ([`crate::guided::GuidedClipsNote`]).
+ */
+clips_note?: string, };
+
+/**
+ * A guided session's card, as its session names it.
+ */
+export type GuidedCardRef = { 
+/**
+ * The card, `prp_…`.
+ */
+ask: string, 
+/**
+ * Whose it is: the account that answers it.
+ */
+person: string, 
+/**
+ * The staff room it's in, and its message there.
+ */
+room: string, seq: number, 
+/**
+ * How many rows it proposes.
+ */
+rows: number, 
+/**
+ * `open`, `approved` (rows filed), `denied` or `failed`.
+ */
+state: string, };
+
+/**
+ * A clip of the recording around a snag or a note (Arugula #2244), made
+ * on the machine that holds the recording.
+ */
+export type GuidedClip = { 
+/**
+ * The machine holding it, by id.
+ */
+machine: string, 
+/**
+ * Its span in the recording, in ms from its start.
+ */
+from_ms: number, to_ms: number, 
+/**
+ * Where the clip is, once made: its chat file's link on control
+ * (`/api/chat/rooms/…/files/…`, for the card's readers).
+ */
+video?: string, 
+/**
+ * A still frame at the entry's time, as `video`.
+ */
+still?: string, 
+/**
+ * The log entry it's around, by its `seq`.
+ */
+seq?: number, 
+/**
+ * The entry's time in the recording, in ms: where the still is.
+ */
+at_ms?: number, };
+
+/**
+ * One line of a guided session's log.
+ */
+export type GuidedEntry = { 
+/**
+ * Its place in the log, from 1.
+ */
+seq: number, 
+/**
+ * When it was said or done, in ms since the epoch.
+ */
+at: number, 
+/**
+ * The step it's about.
+ */
+step?: string, kind: EntryKind, 
+/**
+ * A note's, a snag's, a question's or an answer's words; empty for a
+ * move.
+ */
+text: string, 
+/**
+ * Who made the move: on a call, the talker.
+ */
+by: GuidedBy, 
+/**
+ * Who said it on the call, when the move was someone's words there
+ * (Arugula #2258): the transcript's speaker, as the move gave it.
+ */
+speaker?: GuidedBy, };
+
+/**
+ * Approve's answer to a guided session's card: which rows, as edited, and
+ * where.
+ */
+export type GuidedFile = { 
+/**
+ * The board, `brd_…`. Default: the card's.
+ */
+board?: string, 
+/**
+ * The rows to file, in order; a row left out isn't filed. None: every
+ * row, as proposed.
+ */
+rows?: Array<GuidedRowEdit>, };
+
+/**
+ * What filing a row did.
+ */
+export type GuidedFiled = { 
+/**
+ * The native issue it became, `iss_…`, and its number.
+ */
+issue?: string, number?: number, 
+/**
+ * Why it wasn't filed, or wasn't put on the board.
+ */
+error?: string, };
+
+/**
+ * Where what a guided session finds goes: the summary and its rows.
+ */
+export type GuidedFindings = { 
+/**
+ * The issue its summary is posted on, `iss_…`.
+ */
+issue?: string, 
+/**
+ * The board its rows are filed on, `brd_…`.
+ */
+board?: string, };
+
+/**
+ * One log entry a row is from, and where it is in the recording.
+ */
+export type GuidedMark = { 
+/**
+ * The entry's `seq`.
+ */
+seq: number, step?: string, 
+/**
+ * When, in ms since the epoch.
+ */
+at: number, 
+/**
+ * How far in, in ms: into the recording when `in_recording`, else
+ * into the guided session.
+ */
+offset_ms: number, in_recording?: boolean, 
+/**
+ * Who said it (Arugula #2258): the entry's speaker on the call when
+ * it has one, else who made the move ([`GuidedEntry::said_by`]).
+ */
+by?: GuidedBy, };
+
+/**
+ * `POST` [`chat_room_guided_moves`]: one move.
+ */
+export type GuidedMove = { 
+/**
+ * The move's own name, at most [`KEY_MAX`] characters: made again
+ * with the same key, control answers what it did the first time
+ * (`again`) and changes nothing, so a move whose answer was lost can
+ * be made again safely. A talker names one by the line it heard.
+ */
+key?: string, 
+/**
+ * When it was said, in ms since the epoch: a talker's heard line's
+ * start, so a note keeps its time on the call, not its arrival's.
+ * Kept between [`GuidedSession::started_at`] and now. Default: now.
+ */
+at?: number, 
+/**
+ * Who said it, when the move is someone's words on a call (Arugula
+ * #2258): a talker's heard line's speaker, by their join's `kind` and
+ * `id` and the name they're shown by. Kept on each entry the move
+ * logs ([`GuidedEntry::speaker`]); the move is still `by` its maker.
+ * Control keeps an `account`'s id only when that account joined the
+ * room's call, and names it; a name is cut to [`SPEAKER_NAME_MAX`].
+ */
+speaker?: GuidedBy, } & ({ "op": "go", step: string, } | { "op": "next", from?: string, } | { "op": "back", from?: string, } | { "op": "mark", step?: string, state: StepState, text?: string, next?: boolean, } | { "op": "log", step?: string, kind: EntryKind, text: string, } | { "op": "recording", recording: GuidedRecording, } | { "op": "end", });
+
+/**
+ * What a [`GuidedMove`] did.
+ */
+export type GuidedMoved = { 
+/**
+ * The guided session as it is now, its `log` empty: the move's own
+ * are `entries`, and a page that wants more reads after its last.
+ */
+session: GuidedSession, 
+/**
+ * The entries the move logged: none for one that changed nothing (a
+ * `next` from a step that's no longer current).
+ */
+entries: Array<GuidedEntry>, 
+/**
+ * The move's key was used already: nothing changed, and `entries` are
+ * what it logged the first time.
+ */
+again?: boolean, };
+
+/**
+ * A board or an issue a card names.
+ */
+export type GuidedPlace = { 
+/**
+ * `brd_…` or `iss_…`.
+ */
+id: string, title: string, 
+/**
+ * An issue's number.
+ */
+number?: number, };
+
+/**
+ * What [`chat_room_guided_one`] reads.
+ */
+export type GuidedQuery = { 
+/**
+ * Only the log entries after this `seq`. Default: all of them.
+ */
+after?: number, };
+
+/**
+ * What [`chat_room_guided_record`] takes: the machine recording the
+ * screen, by id: one of the person's own.
+ */
+export type GuidedRecordStart = { machine: string, };
+
+/**
+ * A machine that can record a guided session's screen.
+ */
+export type GuidedRecorder = { id: string, name: string, };
+
+/**
+ * What [`chat_room_guided_record`] answers a `GET`.
+ */
+export type GuidedRecorders = { machines: Array<GuidedRecorder>, };
+
+/**
+ * A screen recording made alongside a guided session.
+ */
+export type GuidedRecording = { 
+/**
+ * The machine holding it, by id.
+ */
+machine: string, 
+/**
+ * When it started, in ms since the epoch: an entry is `at - this`
+ * into the video.
+ */
+at: number, 
+/**
+ * Where it is on that machine, when it's known.
+ */
+path?: string, };
+
+/**
+ * One proposed row: a snag or a note (or several, merged).
+ */
+export type GuidedRow = { 
+/**
+ * `r1`, `r2`…: its place on the card.
+ */
+id: string, 
+/**
+ * `snagged` or `note`: its first mark's.
+ */
+kind: EntryKind, 
+/**
+ * The issue's title: the step and the tester's first words.
+ */
+title: string, 
+/**
+ * What the tester said, as they said it. Empty for a snag marked with
+ * no words.
+ */
+words: string, 
+/**
+ * When it's done: the step's "you should see", unless edited.
+ */
+done_when: string, 
+/**
+ * The log entries it's from, oldest first.
+ */
+marks: Array<GuidedMark>, 
+/**
+ * A clip of the recording around its first mark, with a still: the
+ * first of [`GuidedCard::clips_of`] it, as control last set it. Read
+ * the card's `clips` for all of a merged row's.
+ */
+clip?: GuidedClip, 
+/**
+ * Once filed: the issue it became, or why it wasn't.
+ */
+filed?: GuidedFiled, };
+
+/**
+ * One row to file, by its id, with what the person changed.
+ */
+export type GuidedRowEdit = { id: string, title?: string, words?: string, done_when?: string, 
+/**
+ * Other rows folded into this one (their marks join its own; their
+ * words are the person's to add): they aren't filed on their own.
+ */
+merged?: Array<string>, };
+
+/**
+ * Who runs a guided session: whose talker carries its script on the call,
+ * and whose Needs you gets what it found.
+ */
+export type GuidedRunner = { kind: RunnerKind, 
+/**
+ * A chief of staff's owner, an account. Default: whoever starts it.
+ */
+account?: string, 
+/**
+ * A lead's board, `brd_…`.
+ */
+board?: string, 
+/**
+ * As people read it ("Jake's chief of staff", "Guided sessions'
+ * lead"): control's, set when it starts.
+ */
+name: string, };
+
+/**
+ * Where a guided session's steps came from: a project Doc's section.
+ */
+export type GuidedScript = { 
+/**
+ * The Doc, `pdc_…`.
+ */
+doc: string, 
+/**
+ * Its project, `prj_…`.
+ */
+project: string, 
+/**
+ * The section's id (`s2`).
+ */
+section: string, 
+/**
+ * The section's heading, as it was when the guided session started.
+ */
+heading: string, };
+
+/**
+ * A guided session as it is now.
+ */
+export type GuidedSession = { 
+/**
+ * `gds_…`.
+ */
+id: string, 
+/**
+ * The room whose call it's on.
+ */
+room: string, 
+/**
+ * The room's project, when it has one.
+ */
+project?: string, 
+/**
+ * What it's called: [`GuidedStart::title`], else its section's
+ * heading.
+ */
+title: string, 
+/**
+ * Where its steps came from. None when they were given outright.
+ */
+script?: GuidedScript, 
+/**
+ * The steps, in order.
+ */
+steps: Array<GuidedStep>, 
+/**
+ * The current step's id. None once every step is past the last.
+ */
+current?: string, 
+/**
+ * The clock: when it started, in ms since the epoch (control's).
+ */
+started_at: number, 
+/**
+ * When it ended. None while it runs.
+ */
+ended_at?: number, runner: GuidedRunner, findings: GuidedFindings, 
+/**
+ * The screen recording made with it, once someone marks its start.
+ */
+recording?: GuidedRecording, 
+/**
+ * The earlier guided session this one is the next run of
+ * ([`GuidedStart::continues`]).
+ */
+continues?: string, 
+/**
+ * Who started it.
+ */
+started_by: GuidedBy, 
+/**
+ * Once it ended (Arugula #2243): the card its runner answers, with
+ * its summary and proposed rows. None while it runs, and for a
+ * moment after it ends while control makes the card.
+ */
+card?: GuidedCardRef, 
+/**
+ * One more for each change: a page with this `rev` has it all.
+ */
+rev: number, 
+/**
+ * Its log, oldest first: all of it, or what came after
+ * [`GuidedQuery::after`].
+ */
+log: Array<GuidedEntry>, };
+
+/**
+ * `POST` [`chat_room_guided`]: start a guided session on the room's call.
+ * Its steps come from `doc`'s `section`, or are `steps`; one or the other.
+ */
+export type GuidedStart = { 
+/**
+ * The Doc, `pdc_…`.
+ */
+doc?: string, 
+/**
+ * The Doc's project. Default: the room's.
+ */
+project?: string, 
+/**
+ * The section: its id (`s2`) or its heading, any case.
+ */
+section?: string, 
+/**
+ * Or the steps themselves (their `state` and `at` are ignored).
+ */
+steps?: Array<GuidedStep>, 
+/**
+ * What to call it. Default: the section's heading.
+ */
+title?: string, 
+/**
+ * Who runs it. Default: the starter's chief of staff.
+ */
+runner: GuidedRunner, findings: GuidedFindings, 
+/**
+ * The next run of an earlier guided session that ended (`gds_…`, one
+ * whose room the starter reads), instead of `doc` or `steps`: its
+ * script and steps are copied with their states, as context, and it
+ * starts at the first step still open or skipped. Its title, runner
+ * and findings are the earlier one's unless given.
+ */
+continues?: string, };
+
+/**
+ * One step of a guided session's script.
+ */
+export type GuidedStep = { 
+/**
+ * Its id, unique in the script: the script's own (`a1`), else its
+ * place (`1`, `2`…).
+ */
+id: string, 
+/**
+ * What to do, or the question to ask. Markdown.
+ */
+title: string, 
+/**
+ * What you should see. Markdown; empty when the script doesn't say.
+ */
+see: string, 
+/**
+ * What counts as a snag. Markdown; empty when the script doesn't say.
+ */
+snag_if: string, 
+/**
+ * How long it should take, in seconds: the script's Budget, Time or
+ * Min column (or a list item's `Budget:` line). None when it doesn't
+ * say. A step over its budget is a snag even if nothing went wrong.
+ */
+budget?: number, 
+/**
+ * The heading it's under in the script ("Step (a): own conversation
+ * in a pane"), when it's under one.
+ */
+group?: string, state: StepState, 
+/**
+ * When its state last changed, in ms since the epoch. None while it's
+ * never been marked.
+ */
+at?: number, };
+
+/**
+ * One step's state and time, for a summary.
+ */
+export type GuidedStepTime = { id: string, title: string, state: StepState, 
+/**
+ * How long it was the current step, in ms: 0 when it never was.
+ */
+spent_ms: number, 
+/**
+ * Its budget, in ms.
+ */
+budget_ms?: number, };
+
+/**
+ * How a guided session went.
+ */
+export type GuidedSummary = { passed: number, snagged: number, skipped: number, 
+/**
+ * Steps never marked: still open, to run next time.
+ */
+not_run: number, 
+/**
+ * From its start to its end, in ms.
+ */
+took_ms: number, 
+/**
+ * Its steps' budgets added up, in ms, when any step has one.
+ */
+budget_ms?: number, 
+/**
+ * Each step, in order.
+ */
+steps: Array<GuidedStepTime>, };
 
 /**
  * A tool a hand offers (S33).
@@ -4202,7 +5451,13 @@ answer?: InboxAnswer,
 /**
  * When it started waiting on the reader (ms): it ranks the list.
  */
-since: number, seen_at?: number, done_at?: number, };
+since: number, seen_at?: number, done_at?: number, 
+/**
+ * A guided session's card (an `approval`, Arugula #2243): its summary
+ * and proposed rows, so Needs you draws and files them in place. Its
+ * answer is `POST /api/inbox/{id}` with [`InboxMark::guided`].
+ */
+guided?: GuidedCard, };
 
 /**
  * Mark an item's entries: `true` sets seen or done (now, if it wasn't),
@@ -4224,7 +5479,12 @@ choice?: string,
  * an item, a push or a live event. One that looks like a secret is
  * refused. Only with `choice`, and only a to-do's.
  */
-note?: string, };
+note?: string, 
+/**
+ * A guided session's card's Approve (Arugula #2243): the rows to
+ * file, as edited, and the board, as `sessions::ChatAskAnswer::guided`.
+ */
+guided?: GuidedFile, };
 
 export type InboxMarked = { item: string, 
 /**
@@ -4540,13 +5800,26 @@ state: string | null,
  * Why it's closed (with `state: closed`): `completed` (when not
  * given), `not_planned` or `duplicate`.
  */
-reason: string | null, labels: IssueListEdit | null, assignees: IssueListEdit | null, };
+reason: string | null, 
+/**
+ * What the closer went with for the issue's open ask (with `state:
+ * closed`): one of its options, or words of its own. Stored on the ask
+ * as it clears, and the line telling its person says it instead of the
+ * recommendation (Arugula #1871).
+ */
+picked?: string, labels: IssueListEdit | null, assignees: IssueListEdit | null, };
 
 /**
  * What a patch made of the issue, and the events it wrote (none when
  * nothing changed).
  */
-export type IssuePatched = { issue: NativeIssue, events: Array<IssueEvent>, };
+export type IssuePatched = { issue: NativeIssue, events: Array<IssueEvent>, 
+/**
+ * What the patch did that the issue alone doesn't say (Arugula #2096):
+ * the open asks its close cleared unanswered. None from a server
+ * before it.
+ */
+said?: string, };
 
 /**
  * `GET /api/projects/{project}/issues`'s query. Each that's given narrows
@@ -5130,6 +6403,45 @@ runs_note: string | null,
 ms: number | null, };
 
 /**
+ * What stands between an open PR and its merge, as GitHub's GraphQL says
+ * (Arugula #1789): the review decision, the merge state, the approvals
+ * the base branch's rules ask for (branch protection or rulesets), and
+ * whether the reader's approval would count toward them.
+ */
+export type MergeGate = { 
+/**
+ * GitHub's `reviewDecision`. None when no review is required.
+ */
+decision?: ReviewDecision, 
+/**
+ * GitHub's `mergeStateStatus`, lowercase: `behind`, `blocked`,
+ * `clean`, `dirty`, `draft`, `has_hooks`, `unknown` or `unstable`.
+ */
+state: string, 
+/**
+ * The approvals the rules ask for, the most any rule does; None when
+ * the reader can't see the rules (or there are none).
+ */
+needed?: number, 
+/**
+ * The approvals it has that count: the latest from people who can
+ * write to the repository.
+ */
+approvals: number, 
+/**
+ * The rules ask a code owner's approval.
+ */
+code_owners?: boolean, 
+/**
+ * The code owners still asked: logins, and teams as `org/slug`.
+ */
+owners?: Array<string>, 
+/**
+ * Whether the reader's approval would count.
+ */
+yours: YourApproval, };
+
+/**
  * `POST` [`PROJECT_DOC_MOVE`]: move a Doc written on the platform to `to`.
  */
 export type MoveProjectDoc = { 
@@ -5198,7 +6510,13 @@ lead_pane?: number,
  * The id of `lead_session`'s Claude Code conversation (Arugula #1563):
  * its lead is told by it, whatever the session is called then.
  */
-lead_conversation?: string, };
+lead_conversation?: string, 
+/**
+ * Whether `lead_session` runs in an agent block (Arugula #2139): its
+ * lead is then a room of its owner's `lead` character
+ * ([`BoardView::lead_character`]). A terminal's session isn't.
+ */
+lead_block?: boolean, };
 
 /**
  * A new issue, before and after it reached the forge.
@@ -5251,7 +6569,15 @@ moved_from?: ProjectDocMovedFrom,
  * [`AGENT_PROJECT_DOCS`]: kept as its [`Doc::agent`]'s `session`, so a
  * comment on the Doc can mention that session. A person's is ignored.
  */
-session?: string, };
+session?: string, 
+/**
+ * That session's Claude Code conversation (Arugula #1933), over
+ * [`AGENT_PROJECT_DOCS`]: kept with the Doc, so a comment on it reaches
+ * the pane holding that conversation whatever its session is called by
+ * then, as a board's lead is reached (Arugula #1563). A person's is
+ * ignored.
+ */
+conversation?: string, };
 
 /**
  * A new Doc's section: a heading, and its Markdown now or an intent for
@@ -6031,7 +7357,12 @@ status: string, add: number, del: number,
 /**
  * The forge sent no patch: binary, or too big.
  */
-big?: boolean, hunks: Array<PrHunk>, };
+big?: boolean, hunks: Array<PrHunk>, 
+/**
+ * Its blob at the head (Arugula #1789): a push that changes the file
+ * changes it, so Viewed lets go.
+ */
+sha?: string, };
 
 /**
  * `files`: what the pull request changes, at its head.
@@ -6137,6 +7468,60 @@ source?: BoardSource,
  * reaches it. Absent when no session does.
  */
 lead?: BoardLead, };
+
+/**
+ * One member character of a project: its row as the owner's machine knows
+ * it from `AGENT_CHARACTERS` (Arugula #1907), the same fields by the same
+ * names, and whose it is. Never its home room: that's a DM of its owner's.
+ */
+export type ProjectCharacter = { 
+/**
+ * `chr_…`, to its owner alone (`mine`); empty to anyone else, as a
+ * project's Access view keeps a character's id from a viewer. Key a
+ * row by its `session`.
+ */
+id: string, 
+/**
+ * Its template's word (`cos`): its title is the template's.
+ */
+template: string, 
+/**
+ * The zone its session for this project serves: the project's owner,
+ * `team:…` or `account:…`.
+ */
+zone: string, 
+/**
+ * The project asked about.
+ */
+project: string, 
+/**
+ * Its session's name for this zone, as stored: `Chief of staff ·
+ * prj_…` for a chief of staff from before rows.
+ */
+session: string, 
+/**
+ * Its owner: `account:…` or `team:…`.
+ */
+owner: string, 
+/**
+ * Its owner's name as people read it: a person's, or a team's.
+ */
+owner_name: string, 
+/**
+ * Whether it's the reader's own.
+ */
+mine: boolean, 
+/**
+ * Its owner's pick of its voice ([`CHARACTER_VOICE`], Arugula #2008),
+ * a voice id (`kokoro:af_heart`); none for its template's.
+ */
+voice?: string, };
+
+/**
+ * [`PROJECT_CHARACTERS`]' answer: the reader's own first, then by
+ * template and owner.
+ */
+export type ProjectCharacters = { characters: Array<ProjectCharacter>, };
 
 /**
  * `POST /api/projects` (Arugula #892): a new project. Only a team's owners
@@ -6455,9 +7840,20 @@ why?: string, };
  */
 export type ProposalIssue = { 
 /**
- * `iss_…`.
+ * `iss_…`; a Plane item's (`ident`) is its mirror's `fi_…`.
  */
-id: string, number: number, title: string, };
+id: string, 
+/**
+ * The native issue's number; a Plane item's is its sequence number
+ * in its Plane project (2212 of `ALL-2212`).
+ */
+number: number, title: string, 
+/**
+ * A Plane item (Arugula #1857): its `IDENT-N`, such as `ALL-2212`,
+ * which the card shows and the started agent works on. None: a
+ * native issue.
+ */
+ident?: string, };
 
 /**
  * A "Lead this board" card's lines ([`ChatProposal::run`]).
@@ -6494,9 +7890,10 @@ cap: number,
  */
 lapse_days?: number, 
 /**
- * The board's repo (Arugula #1458): the first of the project's linked
- * repos, the board's own first. None: the project links none, and
- * agents start in their machine's home.
+ * The board's repo (Arugula #1458, #2274): the one its lead works in,
+ * the card's own or the first its rows are in, else the project's only
+ * linked repo. None: the project links none, and agents start in their
+ * machine's home.
  */
 repo?: string, 
 /**
@@ -6763,9 +8160,42 @@ export type Review = { id: string, author: string | null, state: ReviewState, co
  */
 stale: boolean, at: number | null, body: string | null, url: string | null, };
 
+/**
+ * A comment in a pull request's review threads (Arugula #1789): on a line
+ * of its diff, or replying to one that is.
+ */
+export type ReviewComment = { id: number, path: string, 
+/**
+ * Its line on `side` at the head; None when a later push moved the
+ * line away (outdated).
+ */
+line: number | null, side: Side, author: string | null, body: string, 
+/**
+ * When it was written (ms).
+ */
+at: number, 
+/**
+ * The thread's first comment, for a reply.
+ */
+reply_to?: number, url: string, };
+
+/**
+ * GitHub's `reviewDecision` on a pull request.
+ */
+export type ReviewDecision = "approved" | "changes_requested" | "review_required";
+
 export type ReviewEvent = "approve" | "request_changes" | "comment";
 
 export type ReviewState = "approved" | "changes_requested" | "commented" | "dismissed" | "pending";
+
+/**
+ * `threads`: a pull request's review comments, oldest first.
+ */
+export type ReviewThreads = { comments: Array<ReviewComment>, 
+/**
+ * The forge lists at most this many: older ones weren't shown.
+ */
+truncated: boolean, };
 
 /**
  * Who a review request is for: a person, or a team (`Org/Name`, or just
@@ -6996,6 +8426,11 @@ deploy?: RunDeployView,
  * Its timeline, oldest first (left out of a list).
  */
 events?: Array<RunEventView>, artifacts?: Array<RunArtifactView>, };
+
+/**
+ * What kind of runner.
+ */
+export type RunnerKind = "chief_of_staff" | "lead";
 
 export type SendDraft = { 
 /**
@@ -7810,6 +9245,28 @@ presence?: Array<Presence>,
  */
 notices?: Array<Notice>, };
 
+/**
+ * Where a step is.
+ */
+export type StepState = "open" | "passed" | "snagged" | "skipped";
+
+/**
+ * One decision or open question in a [`ChatCallSummary`].
+ */
+export type SummaryPoint = { text: string, 
+/**
+ * When it was said, in ms since the epoch: the line it came from.
+ */
+at?: number, 
+/**
+ * An open question that something done during the call answered
+ * (Arugula #2060), or a decision recorded on an issue or an ask
+ * (Arugula #2127): that, for a link. An open question already asked
+ * on a row links that ask. Control keeps it only when it's one of its
+ * [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`].
+ */
+answered?: CallMade, };
+
 export type TabView = { id: number, name: string | null, root: Node, cols: number, rows: number, owner: number | null, zoom: number | null, 
 /**
  * The pane filling the tab (focus mode, M109), if any: its holder's
@@ -8156,6 +9613,29 @@ state: string,
 fields: string, };
 
 /**
+ * One thing in a call's transcript ([`CallTranscript`]).
+ */
+export type TranscriptItem = { "kind": "line" } & TranscriptLine | { "kind": "paused" } & CallPause | { "kind": "resumed" } & CallPause;
+
+/**
+ * A turn on a call ([`TranscriptItem::Line`]).
+ */
+export type TranscriptLine = { speaker: CallSpeaker, 
+/**
+ * The name their join was shown by.
+ */
+name: string, text: string, 
+/**
+ * When the turn started and ended, in ms since the epoch.
+ */
+at: number, end: number, };
+
+/**
+ * A file of a PR marked viewed (Arugula #1789), at the blob it was.
+ */
+export type Viewed = { path: string, sha: string, };
+
+/**
  * One watch as a teammate sees it (Arugula #1036): whose agent waits, on
  * what, and until when. The session's name only as its owner's
  * `agent_sessions` setting shows it, asked of its machine (aru-133).
@@ -8334,6 +9814,31 @@ decisions: Array<string>,
  */
 pane: number | null, };
 
+/**
+ * Whether the reader's approval counts toward a PR's merge (Arugula #1789).
+ */
+export type YourApproval = "counts" | "not_owner" | "given" | "author" | "cant_write" | "unknown";
+
+/**
+ * A project a zone read covered (Arugula #1912): its id and name, so each
+ * line can say whose it is, and in a digest what runs in its
+ * environments.
+ */
+export type ZoneProject = { 
+/**
+ * `prj_…`.
+ */
+id: string, 
+/**
+ * Its name as people read it.
+ */
+name: string, 
+/**
+ * In a digest: what runs in each of its environments now, as
+ * [`Digest::live`] says for one project's read.
+ */
+live?: Array<LiveEnvironment>, };
+
 /** Each operation's method and path (`arugula_proto::op`), by name. */
 export const OPS = {
   "access.get": { method: "GET", path: "/api/access" },
@@ -8347,10 +9852,15 @@ export const OPS = {
   "agent_can.get": { method: "GET", path: "/api/agent-can" },
   "agents.get": { method: "GET", path: "/api/hosts/self/agents" },
   "agents.refresh": { method: "POST", path: "/api/hosts/self/agents/refresh" },
+  "calls.summarise": { method: "POST", path: "/api/calls/summary" },
+  "claude_login.cancel": { method: "DELETE", path: "/api/hosted/claude-login" },
+  "claude_login.finish": { method: "POST", path: "/api/hosted/claude-login/code" },
+  "claude_login.start": { method: "POST", path: "/api/hosted/claude-login" },
   "conversation.continue": { method: "POST", path: "/api/conversations/continue" },
   "conversation.open": { method: "POST", path: "/api/conversations/open" },
   "conversation.session_signal": { method: "POST", path: "/api/conversations/session-signal" },
   "conversations.list": { method: "GET", path: "/api/conversations" },
+  "conversations.view": { method: "POST", path: "/api/conversations/view" },
   "doc.asset": { method: "GET", path: "/api/docs/{id}/assets/{name}" },
   "doc.delete": { method: "DELETE", path: "/api/docs/{id}" },
   "doc.move": { method: "POST", path: "/api/docs/{id}/move" },
@@ -8416,6 +9926,7 @@ export const OPS = {
   "pane.ports": { method: "GET", path: "/api/panes/{id}/ports" },
   "pane.process": { method: "GET", path: "/api/panes/{id}/process" },
   "pane.prompt": { method: "POST", path: "/api/panes/{id}/prompt" },
+  "pane.restart_agent": { method: "POST", path: "/api/panes/{id}/restart-agent" },
   "pane.send": { method: "POST", path: "/api/panes/{id}/send" },
   "pane.session_signal": { method: "POST", path: "/api/panes/{id}/session-signal" },
   "pane.wait": { method: "GET", path: "/api/panes/{id}/wait" },
@@ -8463,6 +9974,7 @@ export const FLAGS = [
   { name: "studio", title: "Studio apps", about: "Studio app blocks. Needs a linked studio.", default: false, local_only: false },
   { name: "chant-workspaces", title: "Chant workspaces", about: "Chant workspace blocks: a workspace's members, relationships and gates.", default: false, local_only: false },
   { name: "agent-delegation", title: "Local agent delegation", about: "Agent recipes, offering them from this machine, your team's agent catalog and tasks between machines.", default: false, local_only: true },
+  { name: "call-transcriber", title: "Call transcriber", about: "Transcribe the voice calls you join, on this machine, with local Whisper. Needs uv; the first call downloads the model.", default: false, local_only: true },
 ] as const;
 
 /** Renamed Labs flags (`arugula_proto::flags::ALIASES`, aru-117): the old
@@ -8494,6 +10006,45 @@ export const KINDS = {
   "board": { word: "board", glyph: "board", work: "shell", view: true, closes_with_agent: false, only_shown: true, flag: null, place: "block" },
   "embed": { word: "embed", glyph: "embed", work: "shell", view: true, closes_with_agent: false, only_shown: false, flag: null, place: "block" },
 } as const satisfies Record<BlockType, { word: string; glyph: string; work: WorkKind; view: boolean; closes_with_agent: boolean; only_shown: boolean; flag: string | null; place: LayoutPaneKind | null }>;
+
+/** What each character template is (`arugula_proto::characters`): its title, its
+ * `@handle`, what it does, who may own one, what a machine needs to run it, its voice, and the grants it needs (Arugula #2189). */
+export const CHARACTERS = {
+  "cos": { title: "Chief of staff", handle: "cos", about: "Watches the project and tells you what matters.", owner: ["person"], speaks_for_owner: true, features: ["chief_of_staff"], voice: "kokoro:af_heart", grants: { project: ["threads.read", "threads.post", "issues.write", "docs.write", "boards.read", "boards.write"], dms: ["threads.read", "threads.post"] } },
+  "lead": { title: "Board lead", handle: "lead", about: "Leads one of your boards, and answers for it on a call.", owner: ["person"], speaks_for_owner: false, features: [], voice: "kokoro:am_michael", grants: { project: [], dms: [] } },
+} as const satisfies Record<string, { title: string; handle: string; about: string; owner: readonly ("person" | "team")[]; speaks_for_owner: boolean; features: readonly string[]; voice: string; grants: { project: readonly string[]; dms: readonly string[] } }>;
+
+/** The voices an owner picks a character's from (`arugula_proto::characters::KOKORO_VOICES`, Arugula #2008): each id, and how it reads. */
+export const VOICES = [
+  { id: "kokoro:af_alloy", label: "Alloy · American, female" },
+  { id: "kokoro:af_aoede", label: "Aoede · American, female" },
+  { id: "kokoro:af_bella", label: "Bella · American, female" },
+  { id: "kokoro:af_heart", label: "Heart · American, female" },
+  { id: "kokoro:af_jessica", label: "Jessica · American, female" },
+  { id: "kokoro:af_kore", label: "Kore · American, female" },
+  { id: "kokoro:af_nicole", label: "Nicole · American, female" },
+  { id: "kokoro:af_nova", label: "Nova · American, female" },
+  { id: "kokoro:af_river", label: "River · American, female" },
+  { id: "kokoro:af_sarah", label: "Sarah · American, female" },
+  { id: "kokoro:af_sky", label: "Sky · American, female" },
+  { id: "kokoro:am_adam", label: "Adam · American, male" },
+  { id: "kokoro:am_echo", label: "Echo · American, male" },
+  { id: "kokoro:am_eric", label: "Eric · American, male" },
+  { id: "kokoro:am_fenrir", label: "Fenrir · American, male" },
+  { id: "kokoro:am_liam", label: "Liam · American, male" },
+  { id: "kokoro:am_michael", label: "Michael · American, male" },
+  { id: "kokoro:am_onyx", label: "Onyx · American, male" },
+  { id: "kokoro:am_puck", label: "Puck · American, male" },
+  { id: "kokoro:am_santa", label: "Santa · American, male" },
+  { id: "kokoro:bf_alice", label: "Alice · British, female" },
+  { id: "kokoro:bf_emma", label: "Emma · British, female" },
+  { id: "kokoro:bf_isabella", label: "Isabella · British, female" },
+  { id: "kokoro:bf_lily", label: "Lily · British, female" },
+  { id: "kokoro:bm_daniel", label: "Daniel · British, male" },
+  { id: "kokoro:bm_fable", label: "Fable · British, male" },
+  { id: "kokoro:bm_george", label: "George · British, male" },
+  { id: "kokoro:bm_lewis", label: "Lewis · British, male" },
+] as const satisfies readonly { id: string; label: string }[];
 
 /** Each typed block type's config, state and calls (`arugula_proto::block_wire`), by
  * its wire name. */

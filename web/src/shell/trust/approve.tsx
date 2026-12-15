@@ -9,11 +9,12 @@
 import { useEffect, useState } from "preact/hooks";
 import { CopyText } from "../../shared/ui/copy";
 import { Modal } from "../../shared/ui/modal";
-import { RefusedError, takesSecret, type ControlSession, type JoinRequest } from "../control";
+import { forgetSignInJoin, RefusedError, signedInForJoin, takesSecret, type ControlSession, type JoinRequest } from "../control";
 import { fingerprint, normalizeCode, normalizeSecret, splitJoinCode } from "../e2e/cert.ts";
 import { addsInOneClick, cantAdd } from "../../shared/team-adds.ts";
 import { WhosePicker } from "./whose";
 import { clearHash } from "./common";
+import { noteAdded } from "../ui/added-note";
 
 /** A machine's join, by its code: from its approval link, or typed in.
  *
@@ -66,6 +67,31 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       },
     );
   }, [code]);
+  // Arugula #2160: signed in from this link, with nothing to pick, the
+  // machine is added as the page comes back, and a line says so. If that
+  // fails, the dialog shows, with why.
+  const [quiet, setQuiet] = useState<"no" | "adding" | "failed">("no");
+  const askless = quiet !== "failed" && asksNothing(s, j, parts?.secret ?? null);
+  useEffect(() => {
+    if (!askless || quiet !== "no" || !j || !parts?.secret) return;
+    setQuiet("adding");
+    s.addJoin(j.code, j.cert, null, false, parts.secret).then(
+      () => {
+        forgetSignInJoin();
+        noteAdded(j.cert.name);
+        clearHash();
+      },
+      (e: unknown) => {
+        forgetSignInJoin();
+        setErr((e as Error).message);
+        if (e instanceof RefusedError) setRefused(true);
+        setQuiet("failed");
+      },
+    );
+  }, [askless]);
+  // Nothing to show while it's added, or while a join this tab signed in
+  // for is still being looked up.
+  if (askless || quiet === "adding" || (!j && !err && signedInForJoin(code))) return null;
   // A code control doesn't know says so, in words, with nothing to approve
   // (UI audit #179: it showed "no such code (expired?)" over Approve).
   if (unknown && !j)
@@ -245,6 +271,19 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       </div>
     </Modal>
   );
+}
+
+/** Arugula #2160: a join that needs no answer from the person. They
+ * signed in on this page from the machine's own link (the gate said "Sign
+ * in to add this machine."), it's a machine's join with its secret, added
+ * in one click (no device key here), it asks for no team, and there's no
+ * team to offer. Anything else asks, as before: a link opened by a browser
+ * already signed in, someone who can put it in a team, a team it asked
+ * for. */
+function asksNothing(s: ControlSession, j: JoinRequest | null, secret: string | null): boolean {
+  if (!j || !secret || j.cert.kind !== "daemon" || j.team || s.enrollment) return false;
+  if (!s.teamsLoaded || s.teams.some(addsInOneClick)) return false;
+  return signedInForJoin(j.code);
 }
 
 /** Letters people read for digits in a join code: its alphabet has no

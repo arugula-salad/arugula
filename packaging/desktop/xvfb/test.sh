@@ -7,10 +7,13 @@
 # 2. The machine joins control: the daemon's state directory gets what
 #    `arugulad join` writes (its key and control.json), and the daemon
 #    picks it up as it does after a real join. The window moves to the
-#    app's sign-in, which (ARUGULA_SIGNIN_AUTO) asks control for a ticket
-#    and opens control's page in the browser (ARUGULA_OPEN_LOG). Before
-#    #204 the window stayed on the local page until a restart.
-# 3. The machine leaves: the window goes back to the daemon's page.
+#    app's sign-in, which starts by itself for a join the app watched
+#    (#2161): it asks control for a ticket and opens control's page in the
+#    browser (ARUGULA_OPEN_LOG). Before #204 the window stayed on the local
+#    page until a restart; before #2161 it waited for Sign the app in.
+# 3. The browser hands the grant to the app's loopback port: its answer is
+#    the page that brings the app forward (`arugula://signed-in`).
+# 4. The machine leaves: the window goes back to the daemon's page.
 set -euo pipefail
 app=$1
 daemon=$2
@@ -50,7 +53,7 @@ wait_for 20 test -s "$state/listen" || fail "the daemon didn't start"
 
 # WebKitGTK's sandbox needs user namespaces a container doesn't give;
 # Xvfb has no GPU.
-ARUGULA_STATE_DIR=$state ARUGULA_OPEN_LOG=$work/opened ARUGULA_SIGNIN_AUTO=1 ARUGULA_NO_DAEMON_UPGRADE=1 \
+ARUGULA_STATE_DIR=$state ARUGULA_OPEN_LOG=$work/opened ARUGULA_NO_DAEMON_UPGRADE=1 \
   WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 \
   dbus-run-session -- "$app" >"$work/app.log" 2>&1 &
 pids+=($!)
@@ -80,7 +83,18 @@ wait_for 30 grep -q "^$control/#app=t1" "$work/opened" 2>/dev/null || fail "the 
 grep -q "^POST /auth/app " "$work/control.log" || fail "control wasn't asked for a ticket"
 echo "ok: joined; the window moved to the app's sign-in and opened control's page in $((SECONDS - joined))s"
 
-# 3. Left.
+# 3. Allowed: the browser brings the grant to the loopback port the app
+# asked with.
+# (The ask's JSON is pretty-printed, over several lines of the log.)
+port=$(grep -o '"port": *[0-9]*' "$work/control.log" | head -1 | grep -o '[0-9]*$')
+[ -n "$port" ] || fail "no loopback port in the ask"
+done_page=$(python3 -c 'import sys, urllib.request; print(urllib.request.urlopen(sys.argv[1]).read().decode())' \
+  "http://127.0.0.1:$port/arugula-signin?ticket=t1&grant=$zeros") || fail "the loopback port didn't take the grant"
+grep -q 'href="arugula://signed-in"' <<<"$done_page" || fail "the browser's last page doesn't lead back to the app: $done_page"
+grep -q "Head back to Arugula." <<<"$done_page" || fail "the browser's last page doesn't say so: $done_page"
+echo "ok: the grant's answer is the page back to the app"
+
+# 4. Left.
 before=$(clients)
 rm "$state/control.json"
 wait_for 30 more_clients_than "$before" || fail "the window didn't go back to the daemon's page after leaving (clients: $before, then $(clients))"

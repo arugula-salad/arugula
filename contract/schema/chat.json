@@ -33,6 +33,11 @@
         },
         "room": {
           "$ref": "#/$defs/AgentRoom"
+        },
+        "without_transcript": {
+          "default": false,
+          "description": "Control left the call's transcript out, as\n[`AgentMessagesQuery::without_transcript`] asked (Arugula #2128).\n`false` from a control that doesn't know to: the page may hold it.",
+          "type": "boolean"
         }
       },
       "required": [
@@ -82,6 +87,11 @@
             "integer",
             "null"
           ]
+        },
+        "without_transcript": {
+          "default": false,
+          "description": "Leave out a call's transcript posts ([`TRANSCRIPT_VIA`], Arugula\n#2128): `limit` counts only the rest, so a call's talker reads the\nroom's newest posts in one page however long the call has run. An\nolder control ignores it; [`AgentMessages::without_transcript`] says\nwhether it was done.",
+          "type": "boolean"
         }
       },
       "type": "object"
@@ -166,6 +176,17 @@
         "description": {
           "default": "",
           "type": "string"
+        },
+        "home": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomHome"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A character's room that isn't its home in its zone (Arugula #1914,\naru-145): the home, where the zone's notes Doc is pinned and whose\nlead keeps the zone's doorbells and rituals. None for the home\nitself, and for any room that isn't a character's."
         },
         "id": {
           "type": "string"
@@ -299,6 +320,632 @@
       ],
       "type": "object"
     },
+    "CallCharacter": {
+      "description": "A character that may be on a room's call (Arugula #2002).",
+      "properties": {
+        "cant": {
+          "description": "Why it can't join now (its machine is offline, or doesn't run\ntalkers); none when it can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Control's handle for it in this room, to add or remove it by. Don't\nparse it: to anyone but its owner it isn't the `chr_…`.",
+          "type": "string"
+        },
+        "mine": {
+          "default": false,
+          "description": "Whether it's the reader's own.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name it's shown and addressed by on the call (\"Chief\").",
+          "type": "string"
+        },
+        "on": {
+          "default": false,
+          "description": "Whether it's on the call now.",
+          "type": "boolean"
+        },
+        "owner_name": {
+          "description": "Its owner's name as people read it.",
+          "type": "string"
+        },
+        "template": {
+          "description": "Its template's word (`cos`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "template",
+        "owner_name"
+      ],
+      "type": "object"
+    },
+    "CallCharacterAdd": {
+      "description": "`POST` [`chat_room_call_characters`]: which character to add.",
+      "properties": {
+        "character": {
+          "description": "Its [`CallCharacter::key`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "character"
+      ],
+      "type": "object"
+    },
+    "CallCharacterOff": {
+      "description": "What a machine takes a character that couldn't join off the call with\n([`agent_room_call_character`]).",
+      "properties": {
+        "character": {
+          "description": "The character `calls.talk` asked on\n([`crate::forge::CallTalkAsk::character`]).",
+          "type": "string"
+        },
+        "lease": {
+          "description": "The call's lease, as `calls.talk` gave it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease",
+        "character"
+      ],
+      "type": "object"
+    },
+    "CallCharacters": {
+      "description": "[`chat_room_call_characters`]' answer: the reader's own first.",
+      "properties": {
+        "characters": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CallCharacter"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CallItemLink": {
+      "description": "An item a [`CallProposalDone`] links besides its own (Arugula #2248).",
+      "properties": {
+        "item": {
+          "description": "An issue's `#N`, or an ask's row's.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where it is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "type": "object"
+    },
+    "CallMade": {
+      "description": "One thing done while a call ran (Arugula #2060), in its room or its\nroom's project, as control saw it.",
+      "properties": {
+        "agent": {
+          "description": "The agent session that posted a post, by its name (Arugula #2150):\na board's lead, say, apart from the person it posts as.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "default": "",
+          "description": "Who did it, by name.",
+          "type": "string"
+        },
+        "closed": {
+          "description": "A tracked issue that's closed (Arugula #2127): done, lately.",
+          "type": "boolean"
+        },
+        "item": {
+          "description": "An issue's `#N`, or an ask's row's item. None for a post.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/CallMadeKind"
+        },
+        "named": {
+          "description": "A tracked issue that's there because the call named it, its `#N`\nsaid or posted in the room while it ran (Arugula #2248), though no\nboard row holds it.",
+          "type": "boolean"
+        },
+        "seq": {
+          "description": "A post's seq in the room.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "An issue's title, an ask's question (and its answer), or a post's\ntext, clipped.",
+          "type": "string"
+        },
+        "url": {
+          "description": "Where an issue or an ask is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallMadeKind": {
+      "description": "What a [`CallMade`] is.",
+      "oneOf": [
+        {
+          "const": "issue",
+          "description": "A native issue filed in the room's project.",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "An ask raised on a row of one of the project's boards.",
+          "type": "string"
+        },
+        {
+          "const": "answer",
+          "description": "An ask on one of them answered.",
+          "type": "string"
+        },
+        {
+          "const": "post",
+          "description": "A post in the room that isn't the transcript: a hand-off, or an\nagent saying what it did.",
+          "type": "string"
+        }
+      ]
+    },
+    "CallPause": {
+      "description": "Who paused or resumed a call's transcription, and when.",
+      "properties": {
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallProject": {
+      "description": "Where a call's issues go ([`ChatCallSummary::files_in`]).",
+      "properties": {
+        "id": {
+          "description": "The project's id, `prj_…`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "Its name, as it is when the summary is read.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CallProposal": {
+      "description": "Something said on a call that should be done (Arugula #1923): a\nperson makes it with one click, as themselves, or dismisses it.",
+      "properties": {
+        "at": {
+          "description": "When, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "body": {
+          "default": "",
+          "description": "An issue's body, or why the ask is asked.",
+          "type": "string"
+        },
+        "done": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallProposalDone"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Made or dismissed, and by whom: control's, never the machine's,\nsave that a machine may say it was done during the call (`already`,\none of its [`CallSummaryTicket::made`], or tracked before it, one of\nits [`CallSummaryTicket::tracked`]), which control checks."
+        },
+        "id": {
+          "description": "Its id within the summary: `p1`, `p2`…",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/CallProposalKind"
+        },
+        "makes": {
+          "description": "Whether the reader may make it (Arugula #2067): control's, worked\nout for each reader as they read it, never kept. An issue: there's a\n[`ChatCallSummary::files_in`] and they may file issues there. An\nask: the room is an issue's thread, that issue is on a board, and\nthey may write in its project. False: it can only be dismissed. None\nfrom a control older than this, which didn't say.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "options": {
+          "description": "An ask's answers, as the call put them (at most four).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "person": {
+          "description": "A to-do's person (Arugula #2133): the account on the call it's\nfor, the one speaker the machine found named `who`. Control keeps it\nonly when they spoke on the call; only they may make it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "said_by": {
+          "description": "Who said it should be done, by name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "An issue's title, or an ask's question.",
+          "type": "string"
+        },
+        "who": {
+          "description": "Whom an ask is for, as the call named them: a name, which the page\nmatches to a member.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CallProposalAct": {
+      "description": "A click on a [`CallProposal`].",
+      "properties": {
+        "make": {
+          "description": "Make it (`true`) or dismiss it.",
+          "type": "boolean"
+        },
+        "who": {
+          "description": "For an ask: the member it's for (an account), when the page matched\n`who` or the person picked one. Required to make an ask.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "make"
+      ],
+      "type": "object"
+    },
+    "CallProposalDone": {
+      "description": "What became of a [`CallProposal`].",
+      "properties": {
+        "already": {
+          "description": "It was there already (Arugula #2060), so nothing new was made:\ndone during the call (the summary came with it so), or found when\nsomeone clicked Make. `item` and `url` are what was there; `by` is\nempty when it was done during the call.",
+          "type": "boolean"
+        },
+        "also": {
+          "description": "The others that do it together with `item` (Arugula #2248): work\nseveral issues cover between them, each one of\n[`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as\n`item` is. With `already` and `item`.",
+          "items": {
+            "$ref": "#/$defs/CallItemLink"
+          },
+          "type": "array"
+        },
+        "at": {
+          "description": "In ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "by": {
+          "description": "The account that clicked, and its name.",
+          "type": "string"
+        },
+        "item": {
+          "description": "What it made: an issue's `#N`, or the ask's row's.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "made": {
+          "description": "Made, or dismissed.",
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "seq": {
+          "description": "What was there already was a post in the call's room (Arugula\n#2150), its seq: an agent saying it did the work while the call\nran. With `already`, and no `item`.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tracked": {
+          "description": "What was there already was tracked apart from the call (Arugula\n#2127): an issue or an ask of [`CallSummaryTicket::tracked`], not\none the call made. With `already`.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "Where that is, for a link.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "made",
+        "by",
+        "name",
+        "at"
+      ],
+      "type": "object"
+    },
+    "CallProposalKind": {
+      "description": "What a [`CallProposal`] would make.",
+      "oneOf": [
+        {
+          "const": "issue",
+          "description": "A native issue in [`ChatCallSummary::files_in`].",
+          "type": "string"
+        },
+        {
+          "const": "ask",
+          "description": "A board ask on the row of the issue whose thread the room is: a\ndecision put to a person.",
+          "type": "string"
+        },
+        {
+          "const": "todo",
+          "description": "Something only one person on the call can do, themselves, outside\nArugula (Arugula #2133): a to-do in their Needs you, which only\nthey make. Its [`CallProposal::person`] says whose. Control serves\nnone to a machine: an older one can't read the kind.",
+          "type": "string"
+        }
+      ]
+    },
+    "CallSpeaker": {
+      "description": "Whose a call's join is, as its token's metadata says (`kind` and `id`\nof [`ChatCallTicket`]'s metadata): `account` and the account, or\n`character` and the character. LiveKit vouches for it, since the token\nis control's.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "id"
+      ],
+      "type": "object"
+    },
+    "CallSummaries": {
+      "description": "Control's answer to a [`CallSummariesAsk`].",
+      "properties": {
+        "calls": {
+          "default": [],
+          "description": "A ticket for each call to summarise now, as an `ended` batch's.",
+          "items": {
+            "$ref": "#/$defs/CallSummaryDue"
+          },
+          "type": "array"
+        },
+        "waiting": {
+          "description": "Rooms whose call this machine transcribed last that's still on\n(a worker or somebody is on it): ask again later.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CallSummariesAsk": {
+      "description": "What [`agent_call_summaries`] asks for.",
+      "properties": {
+        "room": {
+          "description": "One room's call, by hand: its transcript posts after the room's\nlast summarised call, up to [`CallSummariesAsk::to`], and only for\na machine of the account that transcribed them. Without it, each\ncall this machine transcribed last that's over with no summary: no\nworker on it and nobody on it, its posts after the room's last\nsummarised call, lately; and each ticket of this machine's that ran\nout unused.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to": {
+          "description": "With `room`: its last transcript post to summarise. Without it, the\nroom's last.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "transcribing": {
+          "description": "The rooms whose calls this machine transcribes now. A lease of its\nin any other room, held for a while, is one it lost (it restarted,\nor its worker died unheard): control ends it, so that call is over\nonce nobody's on it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "CallSummary": {
+      "description": "A call's summary as its machine posts it.",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/ChatCallSummary"
+        },
+        "ticket": {
+          "description": "[`CallSummaryTicket::ticket`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "ticket",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "CallSummaryDue": {
+      "description": "One call of [`CallSummaries::calls`].",
+      "properties": {
+        "room": {
+          "type": "string"
+        },
+        "ticket": {
+          "$ref": "#/$defs/CallSummaryTicket"
+        }
+      },
+      "required": [
+        "room",
+        "ticket"
+      ],
+      "type": "object"
+    },
+    "CallSummaryTicket": {
+      "description": "What a machine summarises a call with: control's answer to the call's\n`last`, `ended` batch ([`CallTranscript::ended`]), carrying the\nwhole call's transcript, whichever machines posted it.",
+      "properties": {
+        "from": {
+          "description": "The call's first and last transcript posts.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "default": [],
+          "description": "What was said in them, oldest first, without deleted posts.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
+        "made": {
+          "description": "What was done while the call ran, oldest first (Arugula #2060), so\nthe summary marks a proposal that's already done, or a question\nthat's answered, instead of proposing it again.",
+          "items": {
+            "$ref": "#/$defs/CallMade"
+          },
+          "type": "array"
+        },
+        "ticket": {
+          "description": "Good for one [`CallSummary`] in the room, for a while. Opaque.",
+          "type": "string"
+        },
+        "to": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "todos": {
+          "description": "Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).\nWithout it (an older control, which refuses the kind), a machine\nsends none: what would be one goes as an open question.",
+          "type": "boolean"
+        },
+        "tracked": {
+          "description": "What was tracked already, apart from the call (Arugula #2127): the\nopen issues on the boards of the projects the call's work went to,\nthe open asks on their rows, and the issues closed there lately, so\nthe summary marks a proposal as already tracked instead of\nproposing it again. Only [`CallMadeKind::Issue`] and\n[`CallMadeKind::Ask`].",
+          "items": {
+            "$ref": "#/$defs/CallMade"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "ticket",
+        "from",
+        "to"
+      ],
+      "type": "object"
+    },
+    "CallTranscriberAsk": {
+      "description": "What a transcriber asks its token with ([`agent_room_call_transcriber`]).",
+      "properties": {
+        "lease": {
+          "description": "The call's lease, as `calls.transcribe` gave it: a machine whose\nlease has moved on (to a character's machine, or after the call\nended) is refused.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease"
+      ],
+      "type": "object"
+    },
+    "CallTranscript": {
+      "description": "A batch of a call's transcript, about 30 seconds of it, ended at a\npause in the talk; or sooner, when someone pauses or resumes, or the\ntranscriber leaves.",
+      "properties": {
+        "ended": {
+          "description": "With `last`: the call is over, since everyone left it (Arugula\n#1923), not only this machine's part of it (stopped, or its lease\nmoved to a character's machine). Control answers it with a\n[`CallSummaryTicket`] in [`ChatPosted::call_summary`] when there's a\ntranscript to summarise.",
+          "type": "boolean"
+        },
+        "items": {
+          "default": [],
+          "description": "What happened, oldest first. Control keeps the last pause or resume\nas the call's, so a later ticket says whether it's transcribed.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
+        "key": {
+          "description": "The batch's own name (Arugula #2152), at most [`POST_KEY_MAX`]\ncharacters: posted again with the same key in the same room, control\nanswers the post it made the first time (`again`) and keeps nothing\nnew, so a batch whose answer was lost (a timeout) can be posted again\nsafely, under any lease. The daemon names a batch by what's in it.\nWithout one (a daemon before it), every batch is kept.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last": {
+          "description": "The transcriber is leaving (everyone left, or it was stopped): the\nlease ends with this batch.",
+          "type": "boolean"
+        },
+        "lease": {
+          "description": "The call's lease ([`CallTranscriberAsk::lease`]).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "lease"
+      ],
+      "type": "object"
+    },
     "ChatAddMembers": {
       "description": "`POST /api/chat/rooms/{id}/members`: a channel's creator or its team's\nowners add people of the team.",
       "properties": {
@@ -367,6 +1014,164 @@
           "default": null
         }
       },
+      "type": "object"
+    },
+    "ChatCall": {
+      "description": "A call's item as a page draws it ([`ChatMessage::call`], Arugula\n#2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's\non.",
+      "properties": {
+        "ended_at": {
+          "description": "When everyone had left it, in ms since the epoch. `None` while it's\non.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "people": {
+          "default": [],
+          "description": "Everyone who was on it, people then characters, by their names now,\neach once, in the order they first joined.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "description": "When the first person joined it, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "summary": {
+          "description": "Its summary's number ([`SUMMARY_VIA`], in its thread), once it's\nposted: a proposal is made or dismissed through it.",
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "ChatCallSummary": {
+      "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same\nas Markdown, for agents and anything that doesn't draw it.",
+      "properties": {
+        "decisions": {
+          "default": [],
+          "description": "What was decided.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "ended_at": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "files_in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallProject"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The project its issues go in (Arugula #2067): control's, never the\nmachine's, set when it's posted. The room's project; in a room with\nnone (a DM), the home project of the character on the call, in the\nroom's zone, else the zone's owner's default project. None when\nthere's none of those."
+        },
+        "from": {
+          "default": 0,
+          "description": "The call's transcript posts, first and last\n([`CallSummaryTicket`]'s): control sets them from the ticket.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "people": {
+          "default": [],
+          "description": "Who spoke, by the names their joins were shown by, in the order\nthey first did.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proposals": {
+          "default": [],
+          "description": "What someone said should be done: each a write a person on the\npage may make with one click, or dismiss. Never made by itself.",
+          "items": {
+            "$ref": "#/$defs/CallProposal"
+          },
+          "type": "array"
+        },
+        "questions": {
+          "default": [],
+          "description": "What was asked and not settled.",
+          "items": {
+            "$ref": "#/$defs/SummaryPoint"
+          },
+          "type": "array"
+        },
+        "started_at": {
+          "description": "When its first line started and its last ended, in ms since the\nepoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "to": {
+          "default": 0,
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "started_at",
+        "ended_at"
+      ],
+      "type": "object"
+    },
+    "ChatCallTicket": {
+      "description": "What joins a room's call ([`chat_room_call`]): its LiveKit server and a\nshort-lived token for that one room, microphone only.",
+      "properties": {
+        "expires_at": {
+          "description": "When the token stops admitting a join, in ms since the epoch.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "identity": {
+          "description": "This join's identity in the call, a new one for each join\n(`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8\nhex>`), so a person on two tabs or devices is two joins and neither\ntakes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's\nlive test hit). Don't parse it: the token's metadata says whose it\nis, `{\"kind\": \"account\" | \"character\", \"id\": …}` (with `account`\nfor a person, `owner` for a character), and a page groups joins by\nthat.",
+          "type": "string"
+        },
+        "name": {
+          "description": "The name the join is shown by.",
+          "type": "string"
+        },
+        "room": {
+          "description": "The LiveKit room: one per chat room.",
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "transcribed": {
+          "description": "What's said on the call is transcribed into the room (aru-146): the\npage says so to everyone who joins.",
+          "type": "boolean"
+        },
+        "url": {
+          "description": "LiveKit's address, `wss://…`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "room",
+        "token",
+        "identity",
+        "name",
+        "expires_at",
+        "transcribed"
+      ],
       "type": "object"
     },
     "ChatChannel": {
@@ -1032,6 +1837,33 @@
           "type": "object"
         },
         {
+          "description": "Guided session `id` on `room`'s call changed (Arugula #2240): it\nstarted, moved or ended. Read it again\n([`crate::guided::chat_room_guided_one`], with `after` the last\nentry the page has) unless the page has `rev` already. Sent to the\nroom's readers.",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "rev": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "room": {
+              "type": "string"
+            },
+            "type": {
+              "const": "guided",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "room",
+            "id",
+            "rev"
+          ],
+          "type": "object"
+        },
+        {
           "properties": {
             "type": {
               "const": "resync",
@@ -1227,6 +2059,17 @@
           "description": "The author's account, and their name now. Both are empty for a\ndeleted account.",
           "type": "string"
         },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,\nwhether it ended, who was on it and its summary's place. With its\nsummary, once there is one, in `summary`. `None` for any other\nmessage."
+        },
         "deleted": {
           "description": "When it was deleted: its text, quote and pane are gone.",
           "format": "uint64",
@@ -1330,6 +2173,17 @@
           "format": "int64",
           "type": "integer"
         },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCallSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its\nproposals as they are now. `None` for any other message."
+        },
         "system": {
           "anyOf": [
             {
@@ -1362,8 +2216,15 @@
           ],
           "description": "The thread of replies this message starts, once it has any."
         },
+        "transcript": {
+          "description": "A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's\nlines by speaker, and its pauses, for a page to draw. `text` has the\nsame as Markdown. Empty for any other message.",
+          "items": {
+            "$ref": "#/$defs/TranscriptItem"
+          },
+          "type": "array"
+        },
         "via": {
-          "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text.",
+          "description": "Posted for the author by a product (M237): a hud box's name, for a\nreview written there. Shown as \"<name> via <via>\". [`SYSTEM_VIA`]\nwith no author: a line the platform wrote (#122), shown apart, as\nplain text; with an agent: its log line ([`ChatPost::line`],\nArugula #2091), shown apart likewise, under who wrote it.",
           "type": [
             "string",
             "null"
@@ -1613,6 +2474,17 @@
         "account": {
           "type": "string"
         },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatAgent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "In a thread's repliers: the agent that replied for `account`, so its\nface is the agent mark, not its person's picture (Arugula #2019). Its\nperson's own replies are a replier of their own. An older control\nleaves it out, and the replier reads as the person."
+        },
         "dnd": {
           "default": false,
           "description": "They've paused their notifications (do not disturb, #115): a moon\non their avatar. Only that it's on, never until when or why.",
@@ -1703,6 +2575,20 @@
             "null"
           ]
         },
+        "key": {
+          "description": "The poster's own name for this post (Arugula #2032), at most\n[`POST_KEY_MAX`] characters: sent again with the same key, by the\nsame poster in the same room, it answers the post already made\n(`again`) instead of making another. A post whose answer was lost (a\ntimeout) can be sent again safely.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "line": {
+          "description": "An agent's post as a log line (Arugula #2091): kept with `via`\n[`SYSTEM_VIA`], still its author's and agent's, so it's drawn small\nand centered, under who wrote it, and is never unread. The chief of\nstaff's \"Done alone\" lines. A person's post ignores it.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "notify_anyway": {
           "description": "\"Notify anyway\" (#115): in a DM, push the other person though they\nhave paused notifications. For this message only; anywhere else it\ndoes nothing.",
           "type": [
@@ -1790,6 +2676,21 @@
     },
     "ChatPosted": {
       "properties": {
+        "again": {
+          "description": "The post was made before, by a send with the same `key` whose answer\nwas lost (Arugula #2032): `seq` is that one's, and nobody was told\nagain. Only `seq` and `mention_status` are said then.",
+          "type": "boolean"
+        },
+        "call_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallSummaryTicket"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A call's `last`, `ended` transcript batch (Arugula #1923): what to\nsummarise it with, when there's a transcript. `None` anywhere else."
+        },
         "github": {
           "anyOf": [
             {
@@ -2225,6 +3126,17 @@
           "description": "A channel its team's owners archived: read, not written.",
           "type": "boolean"
         },
+        "call": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The room's voice call (Arugula #1921, aru-146): present where the\nreader may start or join one, so a page shows its call button only\nthen. Absent from a server without calls."
+        },
         "description": {
           "default": "",
           "type": "string"
@@ -2444,6 +3356,34 @@
       ],
       "type": "object"
     },
+    "ChatRoomCall": {
+      "description": "A room's voice call as the reader sees it ([`ChatRoom::call`]).",
+      "properties": {
+        "characters": {
+          "description": "The characters in it now (`chr_…`, Arugula #2002, #2016), each once.\nNever its transcriber. Empty from a server before it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "names": {
+          "description": "Their names, `people`'s then `characters`', in order, so the call\nbutton says who's on before you join. Empty from a server before it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "people": {
+          "default": [],
+          "description": "Who's in it now, by account, each once however many tabs or devices\nthey joined from (Arugula #2016). Empty: nobody's on a call here.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "ChatRoomChange": {
       "description": "`PATCH /api/chat/rooms/{id}`: a channel renamed or archived, by its\nteam's owners; a DM renamed (`name`).",
       "properties": {
@@ -2495,6 +3435,32 @@
       ],
       "type": "object"
     },
+    "ChatRoomHome": {
+      "description": "A character's home in its zone ([`AgentRoom::home`]): its room, its\nname and the session leading it, if one does.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "lead": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatRoomLead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
     "ChatRoomLead": {
       "description": "The session leading a room ([`ChatRoom::lead`]): its machine, the\nmachine's name (\"\" for one that's gone) and the session's name there.",
       "properties": {
@@ -2518,6 +3484,13 @@
     "ChatRooms": {
       "description": "`GET /api/chat`: every room the reader sees.",
       "properties": {
+        "chat_off": {
+          "description": "Chat is off for the reader (Arugula #1935): `rooms` are only those\nin their own scope, their personal projects' home, which needs no\nteam's chat. Only to a reader who asked with `?home=1`, whose\n`GET /api/chat/live?home=1` then streams those rooms; to the rest,\nand from a server from before, chat off is a 403 `chat_off`.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "rooms": {
           "items": {
             "$ref": "#/$defs/ChatRoom"
@@ -2659,6 +3632,35 @@
       },
       "type": "object"
     },
+    "ChatStaffCall": {
+      "description": "[`chat_staff_call`]'s answer.",
+      "properties": {
+        "chief": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallCharacter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The reader's chief of staff, as [`chat_room_call_characters`] shows\nit: `on` once it's on the call, else `cant` says why it couldn't\njoin (its machine is offline, or doesn't run talkers). None when the\nreader has no chief of staff whose session runs where the room is."
+        },
+        "room": {
+          "$ref": "#/$defs/ChatRoom",
+          "description": "The staff room, as [`chat_staff_room`] answers it."
+        },
+        "ticket": {
+          "$ref": "#/$defs/ChatCallTicket",
+          "description": "The token to join its call with."
+        }
+      },
+      "required": [
+        "room",
+        "ticket"
+      ],
+      "type": "object"
+    },
     "ChatStaffReach": {
       "description": "What a post in a staff room (Arugula #1784) did with the people it\nnamed: only the room's person and their agents read it.",
       "properties": {
@@ -2785,6 +3787,33 @@
             "kind",
             "board",
             "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`@<handle>`: a character (Arugula #1905, aru-145), the poster's\nthat's a member of the room's project; with `account`\n(`@<person>/<handle>`), that person's. `Cos` is its twin for the\nchief of staff, whose handle is `cos`.",
+          "properties": {
+            "account": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "handle": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "character",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text",
+            "handle"
           ],
           "type": "object"
         }
@@ -3674,6 +4703,38 @@
       ],
       "type": "object"
     },
+    "SummaryPoint": {
+      "description": "One decision or open question in a [`ChatCallSummary`].",
+      "properties": {
+        "answered": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallMade"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "An open question that something done during the call answered\n(Arugula #2060), or a decision recorded on an issue or an ask\n(Arugula #2127): that, for a link. An open question already asked\non a row links that ask. Control keeps it only when it's one of its\n[`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`]."
+        },
+        "at": {
+          "description": "When it was said, in ms since the epoch: the line it came from.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "ThreadsUnread": {
       "description": "A room's unread followed-thread replies, and how many mention the reader\n([`ChatRooms::threads_by_room`]).",
       "properties": {
@@ -3695,6 +4756,87 @@
         "room",
         "unread",
         "mentions"
+      ],
+      "type": "object"
+    },
+    "TranscriptItem": {
+      "description": "One thing in a call's transcript ([`CallTranscript`]).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/TranscriptLine",
+          "description": "Something one speaker said: one turn of theirs, transcribed from\ntheir own track.",
+          "properties": {
+            "kind": {
+              "const": "line",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone on the call paused transcription: from here until a\n`resumed`, nothing was heard.",
+          "properties": {
+            "kind": {
+              "const": "paused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "$ref": "#/$defs/CallPause",
+          "description": "Someone resumed it.",
+          "properties": {
+            "kind": {
+              "const": "resumed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "TranscriptLine": {
+      "description": "A turn on a call ([`TranscriptItem::Line`]).",
+      "properties": {
+        "at": {
+          "description": "When the turn started and ended, in ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "end": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The name their join was shown by.",
+          "type": "string"
+        },
+        "speaker": {
+          "$ref": "#/$defs/CallSpeaker"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "speaker",
+        "name",
+        "text",
+        "at",
+        "end"
       ],
       "type": "object"
     },

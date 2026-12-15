@@ -20,12 +20,22 @@ fn main() {
         "open_outside",
         // Every page with chat, for its unread on the badge (#498).
         "chat_badge",
+        // Every page with calls: macOS's word on the microphone, and its
+        // settings (mic.rs, Arugula #2045).
+        "mic_access",
+        "mic_settings",
         // Control's page, whose channel to this machine's daemon the app
         // carries, as one of its own windows (own_daemon.rs, Arugula #1861).
         "own_daemon",
         "own_open",
         "own_send",
         "own_close",
+        // Pages with calls: a guided session's screen recording on this Mac
+        // (screen.rs, Arugula #2261).
+        "screen_access",
+        "screen_start",
+        "screen_stop",
+        "screen_settings",
     ])))
     .expect("tauri-build");
 }

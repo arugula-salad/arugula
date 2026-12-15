@@ -24,6 +24,7 @@ pub mod moving;
 pub mod panel;
 pub mod signals;
 pub mod spend;
+pub mod view;
 
 use std::{
     collections::HashMap,
@@ -366,7 +367,9 @@ impl Index {
 
     /// Who holds this session now, if anyone.
     pub fn live_for(&self, session: &str) -> Option<Live> {
-        live(&self.dirs.claude.join("sessions"), &self.ours).remove(session)
+        live(&self.dirs.claude.join("sessions"), &self.ours)
+            .remove(session)
+            .or_else(|| codex::live(&self.dirs.codex, &self.ours, &codex::Os).remove(session))
     }
 }
 

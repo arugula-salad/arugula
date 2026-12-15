@@ -22,6 +22,8 @@ import { agentRooms, type AgentRooms, type BoardChannel } from "./agent-rooms";
 import { openRoomMenu, toggleGroup } from "./sections";
 import { useProjectBoards } from "./project-boards";
 import { IdChip } from "../kit/avatar";
+import { ChiefRowMark } from "./chief-live";
+import { CallLiveMark, callOn } from "./call-bar";
 
 export const AGENTS_GROUP = "agents";
 
@@ -101,6 +103,8 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
           </>
         }
         meta={[
+          // A call on now (Arugula #2216).
+          callOn(r?.call) > 0 && <CallLiveMark now={r?.call} />,
           n > 0 && <Count for={r?.mentions ? "mention" : "you"}>{n}</Count>,
           closed ? (
             "closed"
@@ -142,11 +146,11 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               data-agents-staff
               lead={
                 <span class="chat-sigil" aria-hidden="true">
-                  ✦
+                  <span class="k-chief">✦</span>
                 </span>
               }
               title={`${agentName({ role: "chief" })} · ${projectName}`}
-              meta={counted(rooms.staff) > 0 ? [<Count for="you">{counted(rooms.staff)}</Count>] : undefined}
+              meta={[<ChiefRowMark project={rooms.staff.project} />, ...(counted(rooms.staff) > 0 ? [<Count for="you">{counted(rooms.staff)}</Count>] : [])]}
               line={{ title: "Only you and your chief of staff", ...menu(rooms.staff) }}
               onClick={(e) => {
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -165,7 +169,10 @@ export function AgentsSection({ store, rooms, picked, projectName }: { store: Ch
               data-agents-room
               lead={<span class="chat-sigil">#</span>}
               title="agents"
-              meta={counted(rooms.agents) > 0 ? [<Count for={rooms.agents.mentions ? "mention" : "you"}>{counted(rooms.agents)}</Count>] : undefined}
+              meta={[
+                callOn(rooms.agents.call) > 0 && <CallLiveMark now={rooms.agents.call} />,
+                counted(rooms.agents) > 0 && <Count for={rooms.agents.mentions ? "mention" : "you"}>{counted(rooms.agents)}</Count>,
+              ].filter(Boolean)}
               line={{ title: "#agents: work across boards, such as deploys, merge order and holds", ...menu(rooms.agents) }}
               onClick={(e) => {
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

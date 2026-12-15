@@ -36,6 +36,7 @@ class App : Application() {
         // Android's trust store through it.
         Core.init(this)
         Push.setUp(this)
+        RoomsCache.shared = RoomsCache(File(cacheDir, "chat-rooms"))
         model = AppModel(this)
     }
 
@@ -91,8 +92,10 @@ class AppModel(private val context: Context) {
             // Only the session in use: an old one's late answer ends nothing.
             scope.launch {
                 if (control === api) {
+                    WebPane.end()
                     store.forget()
                     forgetWebCookies()
+                    RoomsCache.shared.forget()
                     control = null
                     notice = "Your sign-in has ended. Sign in again."
                 }
@@ -116,6 +119,9 @@ class AppModel(private val context: Context) {
         val stored = withContext(Dispatchers.IO) { s.finish(callback) }
         pending = null
         s.close()
+        // Another sign-in: nothing of the last one's web view or cookies is kept.
+        WebPane.end()
+        forgetWebCookies()
         store.save(stored)
         url = urlOf(stored) ?: url
         notice = null
@@ -148,8 +154,11 @@ class AppModel(private val context: Context) {
 
     fun signOut() {
         val c = control
+        // The web's pages' web session first: its end needs the cookies still there.
+        WebPane.end()
         store.forget()
         forgetWebCookies()
+        RoomsCache.shared.forget()
         control = null
         // This device hears nothing more for the account: unsubscribed while the session still works.
         if (c != null) scope.launch {

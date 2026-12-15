@@ -125,9 +125,22 @@ arugula-tools env "ARUGULA_SUITE_LOCK_FILE=$ARUGULA_SUITE_LOCK_FILE"
 
 # Swap, so a Rust build doesn't take the box down: with 2 GB, cargo's
 # rustc and linker ran the box out of memory and the OOM killer took the
-# daemon (2026-10-24: six boxes paused and never came back).
+# daemon (2026-10-24: six boxes paused and never came back). It's on the
+# box's disk, which its sessions' builds share (10 GiB on E2B's Hobby
+# plan, 25 GiB free on a large box made from a template since Arugula
+# #1899; Arugula #1879: a large box's 6 GiB swap left a daemon build
+# 940 MiB), so 8 GiB of memory and swap together: 6G on a small box, 2G
+# on a large one. One of another size is made again.
+mem_mb=$(($(awk '/MemTotal/ {print $2}' /proc/meminfo) / 1024))
+swap_mb=$((8192 - mem_mb))
+if [ "$swap_mb" -lt 2048 ]; then swap_mb=2048; fi
+if [ -f /swapfile ] && [ $(($(stat -c %s /swapfile) / 1048576)) -ne "$swap_mb" ]; then
+  echo "swap: /swapfile isn't ${swap_mb}M, making it again"
+  if swapon --show | grep -q /swapfile; then sudo -n swapoff /swapfile; fi
+  sudo -n rm -f /swapfile
+fi
 if ! swapon --show | grep -q /swapfile; then
-  [ -f /swapfile ] || { sudo -n fallocate -l 6G /swapfile && sudo -n chmod 600 /swapfile && sudo -n mkswap /swapfile >/dev/null; }
+  [ -f /swapfile ] || { sudo -n fallocate -l "${swap_mb}M" /swapfile && sudo -n chmod 600 /swapfile && sudo -n mkswap /swapfile >/dev/null; }
   sudo -n swapon /swapfile
 fi
 

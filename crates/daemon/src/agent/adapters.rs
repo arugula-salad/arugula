@@ -416,6 +416,9 @@ mod tests {
         // the adapter runs, so it leaves out the native copy it bundles.
         assert!(image.contains("--omit=optional --prefix /opt/arugula/agents/codex"));
         assert!(image.contains("npm install -g --no-fund --no-audit \"$CODEX\""));
+        // Arugula #2203: Claude Code's CLI on PATH, whose `setup-token` is
+        // Sign in with Claude (hosted/claude_login.rs).
+        assert!(image.contains("npm install -g --no-fund --no-audit \"$CLAUDE_CODE\""));
         assert!(image.contains("ln -s /opt/arugula/agents /home/user/.local/share/arugula/agents"));
         assert_eq!(major("v22.23.2"), Some(22));
         assert_eq!(major("v8.1.0"), Some(8));

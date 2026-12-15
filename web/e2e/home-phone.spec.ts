@@ -3,7 +3,7 @@
 // desktop's width nothing of it shows.
 
 import { expect, test } from "@playwright/test";
-import { addPaneAndBack, homeRows, newSheet, places, SIZES } from "./home-phone-steps";
+import { addPaneAndBack, collapsed, homeRows, newSheet, places, SIZES } from "./home-phone-steps";
 import { overview } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"], isMobile: true, hasTouch: true });
@@ -12,9 +12,14 @@ for (const size of SIZES)
   test.describe(size.name, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
-    test("Home lists the chief of staff, Needs you, Boards, what's placed and people, each one tap away", async ({ page }, info) => {
+    test("Home lists the chief of staff, Needs you, Boards and what's placed, each one tap away; people are Chat's", async ({ page }, info) => {
       test.setTimeout(90_000);
       await homeRows(page, size, info);
+    });
+
+    test("Home shows Needs you, New ideas and Boards cut short, each with its count; Show all opens the whole list", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await collapsed(page, size, info);
     });
 
     test("the places are Home, Boards, Chat and More; More's sheet has Docs, Machines, Running, Look and Settings, and Back closes it", async ({ page }, info) => {

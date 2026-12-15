@@ -154,6 +154,19 @@ pub fn fd_path(fd: RawFd) -> std::io::Result<PathBuf> {
     imp::fd_path(fd)
 }
 
+/// Every process's pid, someone else's included.
+#[cfg(unix)]
+pub fn pids() -> Vec<u32> {
+    imp::pids()
+}
+
+/// The files a process has open, by path (#2079: which Codex holds a
+/// thread). The user's own processes; none for anyone else's.
+#[cfg(unix)]
+pub fn open_files(pid: u32) -> Vec<PathBuf> {
+    imp::open_files(pid)
+}
+
 /// The entries of an open directory (`real` is the path it was opened by,
 /// already checked against the descriptor), without `.` and `..`, each with
 /// its own metadata (links not followed).
@@ -265,6 +278,16 @@ mod imp {
 
     pub fn fd_path(fd: RawFd) -> std::io::Result<PathBuf> {
         std::fs::read_link(format!("/proc/self/fd/{fd}"))
+    }
+
+    pub fn pids() -> Vec<u32> {
+        let all = std::fs::read_dir("/proc").into_iter().flatten().flatten();
+        all.filter_map(|p| p.file_name().to_str()?.parse().ok()).collect()
+    }
+
+    pub fn open_files(pid: u32) -> Vec<PathBuf> {
+        let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).into_iter().flatten().flatten();
+        fds.filter_map(|fd| std::fs::read_link(fd.path()).ok()).collect()
     }
 
     pub fn wait_gone(pid: u32) -> bool {
@@ -423,6 +446,81 @@ mod imp {
             return Err(std::io::Error::last_os_error());
         }
         c_path(&buf).ok_or_else(|| std::io::Error::other("F_GETPATH returned nothing"))
+    }
+
+    pub fn pids() -> Vec<u32> {
+        // SAFETY: a null buffer asks for the count only.
+        let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if n <= 0 {
+            return vec![];
+        }
+        // Room for some started since.
+        let mut buf = vec![0 as libc::pid_t; n as usize + 64];
+        let size = (buf.len() * size_of::<libc::pid_t>()) as libc::c_int;
+        // SAFETY: the kernel writes at most `size` bytes; it answers a count.
+        let n = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), size) };
+        buf.truncate(n.max(0) as usize);
+        buf.into_iter().filter(|p| *p > 0).map(|p| p as u32).collect()
+    }
+
+    /// `struct proc_fileinfo` in `<sys/proc_info.h>`; libc doesn't have it.
+    #[repr(C)]
+    struct ProcFileinfo {
+        fi_openflags: u32,
+        fi_status: u32,
+        fi_offset: libc::off_t,
+        fi_type: i32,
+        fi_guardflags: u32,
+    }
+
+    /// `struct vnode_fdinfowithpath`: what `PROC_PIDFDVNODEPATHINFO` answers.
+    #[repr(C)]
+    struct VnodeFdinfoWithPath {
+        pfi: ProcFileinfo,
+        pvip: libc::vnode_info_path,
+    }
+    const _: () = assert!(size_of::<VnodeFdinfoWithPath>() == 1200); // PROC_PIDFDVNODEPATHINFO_SIZE
+    const PROC_PIDFDVNODEPATHINFO: libc::c_int = 2;
+
+    /// Its descriptors (`PROC_PIDLISTFDS`), and each file's path
+    /// (`PROC_PIDFDVNODEPATHINFO`), as `lsof` reads them.
+    pub fn open_files(pid: u32) -> Vec<PathBuf> {
+        let ask = |buf: *mut libc::c_void, size: libc::c_int| {
+            // SAFETY: the kernel writes at most `size` bytes into `buf`.
+            unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDLISTFDS, 0, buf, size) }
+        };
+        let n = ask(std::ptr::null_mut(), 0);
+        if n <= 0 {
+            return vec![];
+        }
+        let mut fds =
+            vec![libc::proc_fdinfo { proc_fd: 0, proc_fdtype: 0 }; n as usize / size_of::<libc::proc_fdinfo>() + 16];
+        let n = ask(fds.as_mut_ptr().cast(), (fds.len() * size_of::<libc::proc_fdinfo>()) as libc::c_int);
+        fds.truncate(n.max(0) as usize / size_of::<libc::proc_fdinfo>());
+        let mut out = vec![];
+        for fd in fds.iter().filter(|f| f.proc_fdtype == libc::PROX_FDTYPE_VNODE as u32) {
+            let mut info = MaybeUninit::<VnodeFdinfoWithPath>::zeroed();
+            let size = size_of::<VnodeFdinfoWithPath>() as libc::c_int;
+            // SAFETY: the kernel writes at most `size` bytes into `info`.
+            let got = unsafe {
+                libc::proc_pidfdinfo(
+                    pid as libc::c_int,
+                    fd.proc_fd,
+                    PROC_PIDFDVNODEPATHINFO,
+                    info.as_mut_ptr().cast(),
+                    size,
+                )
+            };
+            if got != size {
+                continue;
+            }
+            // SAFETY: a full-size answer filled it (and it was zeroed).
+            let path = unsafe { info.assume_init() }.pvip.vip_path;
+            // SAFETY: [[c_char; 32]; 32] is MAXPATHLEN contiguous bytes.
+            let bytes: &[u8] = unsafe { std::slice::from_raw_parts(path.as_ptr().cast(), size_of_val(&path)) };
+            out.extend(c_path(bytes));
+        }
+        out
     }
 
     /// `SZOMB` in `<sys/proc.h>`: exited, not yet reaped.
@@ -996,6 +1094,26 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].0, "a");
         assert_eq!(entries[0].1.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_child_s_open_files() {
+        // #2079: a child holding a file open (its stdin), as Codex holds
+        // its thread's writer lock; and it's among every pid.
+        let dir = std::env::temp_dir().canonicalize().unwrap().join(format!("procinfo-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let held = dir.join("x.lock");
+        std::fs::write(&held, b"").unwrap();
+        let mut child =
+            std::process::Command::new("sleep").arg("30").stdin(std::fs::File::open(&held).unwrap()).spawn().unwrap();
+        let pid = child.id();
+        assert!(pids().contains(&pid));
+        assert!(pids().contains(&std::process::id()));
+        assert!(open_files(pid).contains(&held), "{:?}", open_files(pid));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert_eq!(open_files(pid), Vec::<PathBuf>::new());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

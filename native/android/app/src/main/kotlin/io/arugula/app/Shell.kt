@@ -135,6 +135,12 @@ sealed interface Dest {
     /** A room, or one message's thread in it. */
     data class Room(val room: ChatRoom, val thread: Long? = null, val title: String? = null) : Dest
 
+    /** Home's Needs you, whole: its Show all (Arugula #2115). */
+    data object Needs : Dest
+
+    /** The New ideas, whole: their Show all. */
+    data object Ideas : Dest
+
     /** A thread found by its object (a New idea's issue). */
     data class ObjectThread(val target: String, val title: String) : Dest
 
@@ -149,6 +155,12 @@ sealed interface Dest {
 
     /** The web's Settings, in a web view the app's sign-in is handed to (Arugula #1420). */
     data object Settings : Dest
+
+    /** Acknowledgements: the app's third-party notices (Arugula #2193). */
+    data object Notices : Dest
+
+    /** One of them, its licence's text. */
+    data class NoticeText(val notice: Notice) : Dest
 
     /** The web's Running, a project's, in the same web view (More, Arugula #1814). */
     data class Running(val project: String) : Dest
@@ -451,6 +463,8 @@ fun Shell(api: Api, model: AppModel) {
         }
         if (inbox) InboxSheet(heading) { inbox = false }
         if (more) {
+            // Settings' web view warms and signs in while More is open (Arugula #2121).
+            LaunchedEffect(Unit) { WebPane.warm(api, context) }
             MoreSheet(tab, onDismiss = { more = false }) { item ->
                 more = false
                 when (item) {
@@ -601,10 +615,14 @@ private fun Destination(api: Api, d: Dest, home: HomeModel, fleet: HomeFleet, li
         is Dest.Lanes -> BoardScreen(api, d.board, d.row)
         is Dest.Room -> ChatRoomScreen(api, d.room, live, title = d.title, thread = d.thread)
         is Dest.ObjectThread -> ObjectThreadScreen(api, d.target, d.title, live)
+        Dest.Needs -> NeedsScreen(api, home, fleet)
+        Dest.Ideas -> IdeasScreen(home)
         is Dest.IssueRef -> IssueScreen(api, d.id, d.project)
         is Dest.Doc -> DocScreen(api, d.ref)
         Dest.Issues -> IssuesScreen(api)
         Dest.Settings -> SettingsScreen(api)
+        Dest.Notices -> NoticesScreen()
+        is Dest.NoticeText -> NoticeTextScreen(d.notice)
         is Dest.Running -> WebPageScreen(api, "Running", runningPath(d.project), "running")
         is Dest.MachineD -> MachineScreen(api, d.machine, fleet)
         is Dest.Terminal -> TerminalScreen(api, d, fleet)

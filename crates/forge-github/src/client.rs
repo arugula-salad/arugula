@@ -28,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use arugula_proto::forge::{LineComment, PrFiles, RateLimit, ReviewEvent, Side};
+use arugula_proto::forge::{LineComment, MergeGate, PrFiles, RateLimit, ReviewEvent, ReviewThreads, Side};
 use serde_json::{Value, json};
 
 use crate::{
@@ -631,6 +631,38 @@ impl<T: TokenSource> Github<T> {
         Ok(PrFiles { files, truncated: true })
     }
 
+    /// What changed from `from` to `to`, file by file (Arugula #1789: a
+    /// PR's changes since a review): `compare/FROM...TO`, whose files are
+    /// `pulls/N/files`' shape. GitHub lists at most 300 of them.
+    pub async fn compare_files(&self, repo: &str, from: &str, to: &str) -> Result<PrFiles, Error> {
+        let v = self.get(repo, &format!("repos/{repo}/compare/{from}...{to}")).await?;
+        let list = v["files"].as_array().cloned().unwrap_or_default();
+        Ok(PrFiles { truncated: list.len() >= FILES_MAX, files: list.iter().map(crate::parse::pr_file).collect() })
+    }
+
+    /// A pull request's review comments, oldest first (Arugula #1789):
+    /// `pulls/N/comments`, at most [`FILES_MAX`] of them.
+    pub async fn review_comments(&self, repo: &str, number: u64) -> Result<ReviewThreads, Error> {
+        let mut comments = Vec::new();
+        for page in 1..=FILES_MAX / 100 {
+            let v = self.get(repo, &format!("repos/{repo}/pulls/{number}/comments?per_page=100&page={page}")).await?;
+            let list = v.as_array().cloned().unwrap_or_default();
+            let full = list.len() == 100;
+            comments.extend(list.iter().filter_map(crate::parse::review_comment));
+            if !full {
+                return Ok(ReviewThreads { comments, truncated: false });
+            }
+        }
+        Ok(ReviewThreads { comments, truncated: true })
+    }
+
+    /// Reply in a review comment's thread (Arugula #1789).
+    pub async fn reply(&self, repo: &str, number: u64, to: u64, body: &str) -> Result<Sent, Error> {
+        let path = format!("repos/{repo}/pulls/{number}/comments/{to}/replies");
+        let (v, _) = self.send(reqwest::Method::POST, repo, &path, Some(&json!({ "body": body }))).await?;
+        Ok(Sent { url: v["html_url"].as_str().map(str::to_owned), said: "replied".into() })
+    }
+
     /// Merge a pull request: `merge` (the default), `squash` or `rebase`.
     ///
     /// Whether the PR's branch has a merge queue, and whether the PR is in
@@ -645,6 +677,33 @@ impl<T: TokenSource> Github<T> {
         let data = self.graphql(repo, READ, json!({ "owner": owner, "name": name, "number": number })).await?;
         let pr = &data["repository"]["pullRequest"];
         Ok(pr["isMergeQueueEnabled"].as_bool().zip(pr["isInMergeQueue"].as_bool()))
+    }
+
+    /// What stands between an open pull request and its merge, and whether
+    /// `me`'s approval would count (Arugula #1789): one GraphQL read of its
+    /// review decision, merge state, the base branch's rules, the code
+    /// owners still asked and the writers' latest reviews. `None` when
+    /// GitHub didn't say.
+    pub async fn merge_gate(&self, repo: &str, number: u64, me: Option<&Me>) -> Result<Option<MergeGate>, Error> {
+        const READ: &str = "query($owner: String!, $name: String!, $number: Int!) {
+            viewer { login }
+            repository(owner: $owner, name: $name) {
+                viewerPermission
+                pullRequest(number: $number) {
+                    reviewDecision mergeStateStatus
+                    author { login }
+                    baseRef {
+                        branchProtectionRule { requiresApprovingReviews requiredApprovingReviewCount requiresCodeOwnerReviews }
+                        rules(first: 50) { nodes { type parameters { ... on PullRequestParameters { requiredApprovingReviewCount requireCodeOwnerReview } } } }
+                    }
+                    reviewRequests(first: 50) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { combinedSlug } } } }
+                    latestOpinionatedReviews(first: 50, writersOnly: true) { nodes { state author { login } } }
+                }
+            }
+        }";
+        let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+        let data = self.graphql(repo, READ, json!({ "owner": owner, "name": name, "number": number })).await?;
+        Ok(crate::parse::merge_gate(&data, me))
     }
 
     /// A branch with a merge queue is asked about first and never merged

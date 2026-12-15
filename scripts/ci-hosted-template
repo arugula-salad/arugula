@@ -3,9 +3,9 @@
 # around a release's static arugulad and arugula. release.yml's `template`
 # job publishes it as E2B's templates, one per workspace size (M266), each
 # tagged with the release's tag: `arugula-workspace` (small: 2 vCPU, 2 GiB)
-# and `arugula-workspace-large` (8 vCPU, 8 GiB), as E2B fixes a box's size
-# when its template is built. The platform makes a workspace's box from
-# `<its size's name>:vX.Y.Z` for its own version
+# and `arugula-workspace-large` (8 vCPU, 8 GiB, 25 GiB free disk), as E2B
+# fixes a box's size when its template is built. The platform makes a
+# workspace's box from `<its size's name>:vX.Y.Z` for its own version
 # (crates/platform/src/compute/template.rs), so the tag is the record.
 #
 #   ci-hosted-template context DIR OUT   OUT: the build context, DIR's
@@ -44,12 +44,24 @@ size_of() {
   esac
 }
 
-# Each of $sizes, checked before anything is built: "SIZE CPUS MIB NAME".
+# A size's free disk after the build in MiB (E2B's minFreeDiskMb), or
+# nothing for the team's default (10 GiB on Hobby). 25 GiB is the most
+# Hobby gives (Arugula #1899), for an open build beside a cloud one. Apart
+# from size_of, whose lines the platform's test reads: the platform
+# doesn't meter disk.
+disk_of() {
+  case $1 in
+  large) echo 25600 ;;
+  esac
+}
+
+# Each of $sizes, checked before anything is built:
+# "SIZE CPUS MIB NAME [DISK_MIB]".
 plan() {
   local size cpus mib suffix
   for size in $sizes; do
     read -r cpus mib suffix < <(size_of "$size") || return 1
-    echo "$size $cpus $mib $name$suffix"
+    echo "$size $cpus $mib $name$suffix $(disk_of "$size")"
   done
 }
 
@@ -78,7 +90,7 @@ sdk() {
 }
 
 publish() {
-  local tag=${1:?usage: ci-hosted-template publish TAG DIR} dir=${2:?usage: ci-hosted-template publish TAG DIR} ctx out todo size cpus mib as
+  local tag=${1:?usage: ci-hosted-template publish TAG DIR} dir=${2:?usage: ci-hosted-template publish TAG DIR} ctx out todo size cpus mib as disk
   [ -n "${E2B_API_KEY:-}" ] || { echo "::error::E2B_API_KEY isn't set: the templates for $tag weren't built. Set the repository secret E2B_API_KEY and re-run this job." >&2; return 1; }
   todo=$(plan)
   ctx=$(mktemp -d)
@@ -86,9 +98,9 @@ publish() {
   trap "rm -rf '$ctx'" EXIT
   context "$dir" "$ctx"
   sdk
-  while read -r size cpus mib as; do
-    echo "building $as:$tag ($size: $cpus vCPU, $mib MiB)" >&2
-    out=$(node "$here/template.mjs" "$ctx" "$as" "$tag" --cpus "$cpus" --memory-mb "$mib" ${ARUGULA_TEMPLATE_START:+--start "$ARUGULA_TEMPLATE_START"})
+  while read -r size cpus mib as disk; do
+    echo "building $as:$tag ($size: $cpus vCPU, $mib MiB${disk:+, $disk MiB free disk})" >&2
+    out=$(node "$here/template.mjs" "$ctx" "$as" "$tag" --cpus "$cpus" --memory-mb "$mib" ${disk:+--min-free-disk-mb "$disk"} ${ARUGULA_TEMPLATE_START:+--start "$ARUGULA_TEMPLATE_START"})
     echo "$out"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       jq -r --arg size "$size" '"E2B template `\(.template)` (\($size)): id \(.templateId), build \(.buildId)"' <<<"$out" >>"$GITHUB_STEP_SUMMARY"
@@ -97,16 +109,16 @@ publish() {
 }
 
 dry_run() {
-  local tag=${1:?usage: ci-hosted-template dry-run TAG DIR} dir=${2:?usage: ci-hosted-template dry-run TAG DIR} ctx todo size cpus mib as
+  local tag=${1:?usage: ci-hosted-template dry-run TAG DIR} dir=${2:?usage: ci-hosted-template dry-run TAG DIR} ctx todo size cpus mib as disk
   todo=$(plan)
   ctx=$(mktemp -d)
   # shellcheck disable=SC2064 # $ctx now, not at exit
   trap "rm -rf '$ctx'" EXIT
   context "$dir" "$ctx"
   sdk
-  while read -r size cpus mib as; do
-    echo "would build $as:$tag ($size: $cpus vCPU, $mib MiB) from:" >&2
-    env -u E2B_API_KEY node "$here/template.mjs" "$ctx" "$as" "$tag" --cpus "$cpus" --memory-mb "$mib" --dry-run ${ARUGULA_TEMPLATE_START:+--start "$ARUGULA_TEMPLATE_START"}
+  while read -r size cpus mib as disk; do
+    echo "would build $as:$tag ($size: $cpus vCPU, $mib MiB${disk:+, $disk MiB free disk}) from:" >&2
+    env -u E2B_API_KEY node "$here/template.mjs" "$ctx" "$as" "$tag" --cpus "$cpus" --memory-mb "$mib" ${disk:+--min-free-disk-mb "$disk"} --dry-run ${ARUGULA_TEMPLATE_START:+--start "$ARUGULA_TEMPLATE_START"}
   done <<<"$todo"
 }
 

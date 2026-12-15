@@ -90,6 +90,9 @@ pub const CHANT_WORKSPACES: &str = "chant-workspaces";
 /// Agent recipes offered from this machine, the team's agent catalog and
 /// A2A tasks. Was `agents`.
 pub const AGENT_DELEGATION: &str = "agent-delegation";
+/// This machine transcribes the voice calls its owner joins (Arugula
+/// #1922): a Python worker under `uv`, with local Whisper.
+pub const CALL_TRANSCRIBER: &str = "call-transcriber";
 
 /// What every agent is told about Docs (#1486), in one wording: the MCP
 /// server's instructions carry it, and so does the context `arugula hook`
@@ -173,6 +176,11 @@ pub const FLAGS: &[Flag] = &[
         AGENT_DELEGATION,
         "Local agent delegation",
         "Agent recipes, offering them from this machine, your team's agent catalog and tasks between machines.",
+    ),
+    local_row(
+        CALL_TRANSCRIBER,
+        "Call transcriber",
+        "Transcribe the voice calls you join, on this machine, with local Whisper. Needs uv; the first call downloads the model.",
     ),
 ];
 
@@ -862,7 +870,7 @@ mod tests {
     #[test]
     fn control_has_no_say_in_a_local_only_flag() {
         let local: Vec<_> = FLAGS.iter().filter(|f| f.local_only).map(|f| f.name).collect();
-        assert_eq!(local, [AGENT_DELEGATION]);
+        assert_eq!(local, [AGENT_DELEGATION, CALL_TRANSCRIBER]);
         let d = dir("local-only");
         write_control(&d, &pushed(&[(AGENT_DELEGATION, true)], &[(AGENT_DELEGATION, true), (CHANT_WORKSPACES, true)]))
             .unwrap();

@@ -19,7 +19,8 @@ use serde::{Deserialize, Serialize};
 pub const CHAT_READERS: &str = "/api/daemon/chat/readers";
 
 /// The `via` of a line the platform wrote in a room, with no author (#122:
-/// an agent grant reached the room).
+/// an agent grant reached the room), or of an agent's log line
+/// ([`ChatPost::line`], Arugula #2091).
 pub const SYSTEM_VIA: &str = "system";
 
 /// The most text a message carries, and the most of a pane it quotes.
@@ -76,6 +77,30 @@ pub enum ChatTag {
     },
     /// `@<board>`: that board's lead, by the board's id.
     Board { board: String, text: String },
+    /// `@<handle>`: a character (Arugula #1905, aru-145), the poster's
+    /// that's a member of the room's project; with `account`
+    /// (`@<person>/<handle>`), that person's. `Cos` is its twin for the
+    /// chief of staff, whose handle is `cos`.
+    Character {
+        text: String,
+        handle: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        account: Option<String>,
+    },
+}
+
+impl ChatTag {
+    /// The character this tag names, as its handle and whose it is
+    /// (`None`: the poster's). `Cos` names the one with handle `cos`
+    /// (`characters/cos.md`).
+    pub fn character(&self) -> Option<(&str, Option<&str>)> {
+        match self {
+            ChatTag::Cos { account, .. } => Some(("cos", account.as_deref())),
+            ChatTag::Character { handle, account, .. } => Some((handle, account.as_deref())),
+            _ => None,
+        }
+    }
 }
 
 /// Who a post in #agents or a board's channel reached (Arugula #1536), as
@@ -145,6 +170,13 @@ pub struct ChatPerson {
     /// on their avatar. Only that it's on, never until when or why.
     #[serde(default)]
     pub dnd: bool,
+    /// In a thread's repliers: the agent that replied for `account`, so its
+    /// face is the agent mark, not its person's picture (Arugula #2019). Its
+    /// person's own replies are a replier of their own. An older control
+    /// leaves it out, and the replier reads as the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent: Option<ChatAgent>,
 }
 
 /// A room as one person sees it.
@@ -234,6 +266,872 @@ pub struct ChatRoom {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
     pub tag_projects: Vec<String>,
+    /// The room's voice call (Arugula #1921, aru-146): present where the
+    /// reader may start or join one, so a page shows its call button only
+    /// then. Absent from a server without calls.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call: Option<ChatRoomCall>,
+}
+
+/// A room's voice call as the reader sees it ([`ChatRoom::call`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatRoomCall {
+    /// Who's in it now, by account, each once however many tabs or devices
+    /// they joined from (Arugula #2016). Empty: nobody's on a call here.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// The characters in it now (`chr_…`, Arugula #2002, #2016), each once.
+    /// Never its transcriber. Empty from a server before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub characters: Vec<String>,
+    /// Their names, `people`'s then `characters`', in order, so the call
+    /// button says who's on before you join. Empty from a server before it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub names: Vec<String>,
+}
+
+/// `POST`, no body: a token for `room`'s call (Arugula #1920), answered a
+/// [`ChatCallTicket`]. Only a reader of the room gets one (403 otherwise),
+/// and the call's limits answer 429.
+/// A page or a native app asks it (Arugula #2179).
+pub fn chat_room_call(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/call")
+}
+
+/// What joins a room's call ([`chat_room_call`]): its LiveKit server and a
+/// short-lived token for that one room, microphone only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatCallTicket {
+    /// LiveKit's address, `wss://…`.
+    pub url: String,
+    /// The LiveKit room: one per chat room.
+    pub room: String,
+    pub token: String,
+    /// This join's identity in the call, a new one for each join
+    /// (`account:<account>:<8 hex>`, a character's `character:<chr_…>:<8
+    /// hex>`), so a person on two tabs or devices is two joins and neither
+    /// takes the other's place (LiveKit's DUPLICATE_IDENTITY, which #1900's
+    /// live test hit). Don't parse it: the token's metadata says whose it
+    /// is, `{"kind": "account" | "character", "id": …}` (with `account`
+    /// for a person, `owner` for a character), and a page groups joins by
+    /// that.
+    pub identity: String,
+    /// The name the join is shown by.
+    pub name: String,
+    /// When the token stops admitting a join, in ms since the epoch.
+    pub expires_at: i64,
+    /// What's said on the call is transcribed into the room (aru-146): the
+    /// page says so to everyone who joins.
+    pub transcribed: bool,
+}
+
+/// The `via` of a call's transcript in its room (Arugula #1922, aru-146):
+/// a batch of what was said, by speaker, posted for the machine whose
+/// worker transcribes the call. Its `text` is the batch as Markdown, and
+/// [`ChatMessage::transcript`] the same lines for a page to draw. Unread
+/// like any post, but it pushes nobody and tells no agent or lead: a call
+/// posts one about every 30 seconds.
+pub const TRANSCRIPT_VIA: &str = "transcript";
+
+/// `POST` a [`CallTranscriberAsk`]: the token a machine's call transcriber
+/// joins `room`'s call with (Arugula #1922), answered a
+/// [`ChatCallTicket`]. Signed by the machine, and only the one holding the
+/// call's lease (`calls.transcribe`, [`crate::forge::CallTranscribeAsk`])
+/// gets one. Its identity is `transcriber:<machine>:<8 hex>`, its metadata
+/// `{"kind": "transcriber", "id": <machine>, "owner": <account>}`: it
+/// hears every track and may send data and set its own attributes, but
+/// publishes no audio. The daemon asks for it and hands the worker the
+/// token alone; nothing on the machine holds LiveKit's secret.
+pub fn agent_room_call_transcriber(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/transcriber")
+}
+
+/// What a transcriber asks its token with ([`agent_room_call_transcriber`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallTranscriberAsk {
+    /// The call's lease, as `calls.transcribe` gave it: a machine whose
+    /// lease has moved on (to a character's machine, or after the call
+    /// ended) is refused.
+    pub lease: String,
+}
+
+/// `DELETE` with a [`CallCharacterOff`]: the character control has on
+/// `room`'s call couldn't join it after all (Arugula #2090), so the call
+/// bar shows it off and offers Add again. Signed by the machine holding the
+/// call's lease, which `calls.talk` gave it; answered 204. A character the
+/// call no longer has on (taken off, or another added since) stays as it is.
+pub fn agent_room_call_character(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/character")
+}
+
+/// What a machine takes a character that couldn't join off the call with
+/// ([`agent_room_call_character`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacterOff {
+    /// The call's lease, as `calls.talk` gave it.
+    pub lease: String,
+    /// The character `calls.talk` asked on
+    /// ([`crate::forge::CallTalkAsk::character`]).
+    pub character: String,
+}
+
+/// `POST` a [`CallTranscript`]: a batch of `room`'s call transcript
+/// (Arugula #1922), posted as a [`TRANSCRIPT_VIA`] message and answered
+/// [`ChatPosted`]. Signed by the machine holding the call's lease.
+pub fn agent_room_call_transcript(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/transcript")
+}
+
+/// A batch of a call's transcript, about 30 seconds of it, ended at a
+/// pause in the talk; or sooner, when someone pauses or resumes, or the
+/// transcriber leaves.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallTranscript {
+    /// The call's lease ([`CallTranscriberAsk::lease`]).
+    pub lease: String,
+    /// What happened, oldest first. Control keeps the last pause or resume
+    /// as the call's, so a later ticket says whether it's transcribed.
+    #[serde(default)]
+    pub items: Vec<TranscriptItem>,
+    /// The transcriber is leaving (everyone left, or it was stopped): the
+    /// lease ends with this batch.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub last: bool,
+    /// With `last`: the call is over, since everyone left it (Arugula
+    /// #1923), not only this machine's part of it (stopped, or its lease
+    /// moved to a character's machine). Control answers it with a
+    /// [`CallSummaryTicket`] in [`ChatPosted::call_summary`] when there's a
+    /// transcript to summarise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub ended: bool,
+    /// The batch's own name (Arugula #2152), at most [`POST_KEY_MAX`]
+    /// characters: posted again with the same key in the same room, control
+    /// answers the post it made the first time (`again`) and keeps nothing
+    /// new, so a batch whose answer was lost (a timeout) can be posted again
+    /// safely, under any lease. The daemon names a batch by what's in it.
+    /// Without one (a daemon before it), every batch is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key: Option<String>,
+}
+
+/// The `via` of a call's summary in its room (Arugula #1923): what was
+/// decided, what's still open and what to do next, written from the
+/// call's transcript by the machine that transcribed its end, with
+/// [`ChatMessage::summary`] for a page to draw. Like a transcript batch
+/// it pushes nobody and wakes no agent; unlike one, the retention sweep
+/// (Arugula #1924) keeps it.
+pub const SUMMARY_VIA: &str = "summary";
+
+/// The `via` of a call's item in its room (Arugula #2219): one message
+/// per call, which Arugula writes (no author) when someone joins a call
+/// nobody is on, with [`ChatMessage::call`] for a page to draw. What the
+/// call posts goes in its thread: its transcript batches, its talker's
+/// posts and its summary, whichever machine posts them and however old
+/// its daemon, since control sets their `parent`. A reply there to one of
+/// them (a hand-off's answer) is a reply in the call's thread. Its `text`
+/// says the call in words, for a client that doesn't draw it. It pushes
+/// nobody and wakes no agent.
+pub const CALL_ITEM_VIA: &str = "call";
+
+/// A call's item as a page draws it ([`ChatMessage::call`], Arugula
+/// #2219). Who's on it now is the room's ([`ChatRoom::call`]) while it's
+/// on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatCall {
+    /// When the first person joined it, in ms since the epoch.
+    pub started_at: u64,
+    /// When everyone had left it, in ms since the epoch. `None` while it's
+    /// on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub ended_at: Option<u64>,
+    /// Everyone who was on it, people then characters, by their names now,
+    /// each once, in the order they first joined.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// Its summary's number ([`SUMMARY_VIA`], in its thread), once it's
+    /// posted: a proposal is made or dismissed through it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub summary: Option<i64>,
+}
+
+/// The `via` control gives a post made with a call's talker's credential
+/// (Arugula #2006), before its character's `chr_…` ([`talker_via`]): a
+/// request heard on the call, handed to the character's session in the
+/// call's room. No poster can set it ([`ChatPost`] has no `via`), and the
+/// character is the credential's, so it's how a session knows a hand-off
+/// is its own character's talker's, not another's nor text made to look
+/// like one.
+pub const TALKER_VIA: &str = "talker";
+
+/// The `via` of a post by `character`'s talker: `talker:chr_…`.
+pub fn talker_via(character: &str) -> String {
+    format!("{TALKER_VIA}:{character}")
+}
+
+/// The character whose talker posted a message `via` this, if one did.
+pub fn talker_of(via: &str) -> Option<&str> {
+    via.strip_prefix(TALKER_VIA)?.strip_prefix(':').filter(|c| !c.is_empty())
+}
+
+/// What a machine summarises a call with: control's answer to the call's
+/// `last`, `ended` batch ([`CallTranscript::ended`]), carrying the
+/// whole call's transcript, whichever machines posted it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummaryTicket {
+    /// Good for one [`CallSummary`] in the room, for a while. Opaque.
+    pub ticket: String,
+    /// The call's first and last transcript posts.
+    pub from: i64,
+    pub to: i64,
+    /// What was said in them, oldest first, without deleted posts.
+    #[serde(default)]
+    pub items: Vec<TranscriptItem>,
+    /// What was done while the call ran, oldest first (Arugula #2060), so
+    /// the summary marks a proposal that's already done, or a question
+    /// that's answered, instead of proposing it again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
+    pub made: Vec<CallMade>,
+    /// What was tracked already, apart from the call (Arugula #2127): the
+    /// open issues on the boards of the projects the call's work went to,
+    /// the open asks on their rows, and the issues closed there lately, so
+    /// the summary marks a proposal as already tracked instead of
+    /// proposing it again. Only [`CallMadeKind::Issue`] and
+    /// [`CallMadeKind::Ask`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallMade>>"))]
+    pub tracked: Vec<CallMade>,
+    /// Control takes [`CallProposalKind::Todo`] proposals (Arugula #2133).
+    /// Without it (an older control, which refuses the kind), a machine
+    /// sends none: what would be one goes as an open question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub todos: bool,
+}
+
+/// What a [`CallMade`] is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CallMadeKind {
+    /// A native issue filed in the room's project.
+    #[default]
+    Issue,
+    /// An ask raised on a row of one of the project's boards.
+    Ask,
+    /// An ask on one of them answered.
+    Answer,
+    /// A post in the room that isn't the transcript: a hand-off, or an
+    /// agent saying what it did.
+    Post,
+}
+
+/// One thing done while a call ran (Arugula #2060), in its room or its
+/// room's project, as control saw it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallMade {
+    pub kind: CallMadeKind,
+    /// An issue's `#N`, or an ask's row's item. None for a post.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub item: Option<String>,
+    /// A post's seq in the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<i64>,
+    /// Where an issue or an ask is, for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    /// An issue's title, an ask's question (and its answer), or a post's
+    /// text, clipped.
+    pub title: String,
+    /// Who did it, by name.
+    #[serde(default)]
+    pub by: String,
+    /// The agent session that posted a post, by its name (Arugula #2150):
+    /// a board's lead, say, apart from the person it posts as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub agent: Option<String>,
+    /// In ms since the epoch.
+    pub at: u64,
+    /// A tracked issue that's closed (Arugula #2127): done, lately.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub closed: bool,
+    /// A tracked issue that's there because the call named it, its `#N`
+    /// said or posted in the room while it ran (Arugula #2248), though no
+    /// board row holds it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub named: bool,
+}
+
+/// `POST` a [`CallSummary`]: `room`'s call's summary (Arugula #1923),
+/// posted as a [`SUMMARY_VIA`] message and answered [`ChatPosted`]. Signed
+/// by the machine the [`CallSummaryTicket`] went to.
+pub fn agent_room_call_summary(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/summary")
+}
+
+/// A call's summary as its machine posts it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummary {
+    /// [`CallSummaryTicket::ticket`].
+    pub ticket: String,
+    pub summary: ChatCallSummary,
+}
+
+/// `POST` a [`CallSummariesAsk`] (Arugula #2173): tickets for the calls
+/// that ended with no summary, because their machine restarted, their
+/// worker died or the machine updated mid-call, and so never sent an
+/// `ended` batch. Answered [`CallSummaries`]. Signed by the machine with
+/// its own credential.
+pub fn agent_call_summaries() -> String {
+    "/api/daemon/chat/call/summaries".to_owned()
+}
+
+/// What [`agent_call_summaries`] asks for.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummariesAsk {
+    /// One room's call, by hand: its transcript posts after the room's
+    /// last summarised call, up to [`CallSummariesAsk::to`], and only for
+    /// a machine of the account that transcribed them. Without it, each
+    /// call this machine transcribed last that's over with no summary: no
+    /// worker on it and nobody on it, its posts after the room's last
+    /// summarised call, lately; and each ticket of this machine's that ran
+    /// out unused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub room: Option<String>,
+    /// With `room`: its last transcript post to summarise. Without it, the
+    /// room's last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub to: Option<i64>,
+    /// The rooms whose calls this machine transcribes now. A lease of its
+    /// in any other room, held for a while, is one it lost (it restarted,
+    /// or its worker died unheard): control ends it, so that call is over
+    /// once nobody's on it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub transcribing: Vec<String>,
+}
+
+/// Control's answer to a [`CallSummariesAsk`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummaries {
+    /// A ticket for each call to summarise now, as an `ended` batch's.
+    #[serde(default)]
+    pub calls: Vec<CallSummaryDue>,
+    /// Rooms whose call this machine transcribed last that's still on
+    /// (a worker or somebody is on it): ask again later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub waiting: Vec<String>,
+}
+
+/// One call of [`CallSummaries::calls`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSummaryDue {
+    pub room: String,
+    pub ticket: CallSummaryTicket,
+}
+
+/// A call's summary ([`SUMMARY_VIA`], Arugula #1923): `text` has the same
+/// as Markdown, for agents and anything that doesn't draw it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatCallSummary {
+    /// The call's transcript posts, first and last
+    /// ([`CallSummaryTicket`]'s): control sets them from the ticket.
+    #[serde(default)]
+    pub from: i64,
+    #[serde(default)]
+    pub to: i64,
+    /// When its first line started and its last ended, in ms since the
+    /// epoch.
+    pub started_at: u64,
+    pub ended_at: u64,
+    /// Who spoke, by the names their joins were shown by, in the order
+    /// they first did.
+    #[serde(default)]
+    pub people: Vec<String>,
+    /// What was decided.
+    #[serde(default)]
+    pub decisions: Vec<SummaryPoint>,
+    /// What was asked and not settled.
+    #[serde(default)]
+    pub questions: Vec<SummaryPoint>,
+    /// What someone said should be done: each a write a person on the
+    /// page may make with one click, or dismiss. Never made by itself.
+    #[serde(default)]
+    pub proposals: Vec<CallProposal>,
+    /// The project its issues go in (Arugula #2067): control's, never the
+    /// machine's, set when it's posted. The room's project; in a room with
+    /// none (a DM), the home project of the character on the call, in the
+    /// room's zone, else the zone's owner's default project. None when
+    /// there's none of those.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub files_in: Option<CallProject>,
+}
+
+/// Where a call's issues go ([`ChatCallSummary::files_in`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallProject {
+    /// The project's id, `prj_…`.
+    pub id: String,
+    /// Its name, as it is when the summary is read.
+    pub name: String,
+}
+
+/// One decision or open question in a [`ChatCallSummary`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct SummaryPoint {
+    pub text: String,
+    /// When it was said, in ms since the epoch: the line it came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at: Option<u64>,
+    /// An open question that something done during the call answered
+    /// (Arugula #2060), or a decision recorded on an issue or an ask
+    /// (Arugula #2127): that, for a link. An open question already asked
+    /// on a row links that ask. Control keeps it only when it's one of its
+    /// [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub answered: Option<CallMade>,
+}
+
+/// What a [`CallProposal`] would make.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum CallProposalKind {
+    /// A native issue in [`ChatCallSummary::files_in`].
+    #[default]
+    Issue,
+    /// A board ask on the row of the issue whose thread the room is: a
+    /// decision put to a person.
+    Ask,
+    /// Something only one person on the call can do, themselves, outside
+    /// Arugula (Arugula #2133): a to-do in their Needs you, which only
+    /// they make. Its [`CallProposal::person`] says whose. Control serves
+    /// none to a machine: an older one can't read the kind.
+    Todo,
+}
+
+/// Something said on a call that should be done (Arugula #1923): a
+/// person makes it with one click, as themselves, or dismisses it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallProposal {
+    /// Its id within the summary: `p1`, `p2`…
+    pub id: String,
+    pub kind: CallProposalKind,
+    /// An issue's title, or an ask's question.
+    pub title: String,
+    /// An issue's body, or why the ask is asked.
+    #[serde(default)]
+    pub body: String,
+    /// An ask's answers, as the call put them (at most four).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    pub options: Vec<String>,
+    /// Whom an ask is for, as the call named them: a name, which the page
+    /// matches to a member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub who: Option<String>,
+    /// Who said it should be done, by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub said_by: Option<String>,
+    /// A to-do's person (Arugula #2133): the account on the call it's
+    /// for, the one speaker the machine found named `who`. Control keeps it
+    /// only when they spoke on the call; only they may make it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub person: Option<String>,
+    /// When, in ms since the epoch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub at: Option<u64>,
+    /// Made or dismissed, and by whom: control's, never the machine's,
+    /// save that a machine may say it was done during the call (`already`,
+    /// one of its [`CallSummaryTicket::made`], or tracked before it, one of
+    /// its [`CallSummaryTicket::tracked`]), which control checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub done: Option<CallProposalDone>,
+    /// Whether the reader may make it (Arugula #2067): control's, worked
+    /// out for each reader as they read it, never kept. An issue: there's a
+    /// [`ChatCallSummary::files_in`] and they may file issues there. An
+    /// ask: the room is an issue's thread, that issue is on a board, and
+    /// they may write in its project. False: it can only be dismissed. None
+    /// from a control older than this, which didn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub makes: Option<bool>,
+}
+
+/// What became of a [`CallProposal`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallProposalDone {
+    /// Made, or dismissed.
+    pub made: bool,
+    /// The account that clicked, and its name.
+    pub by: String,
+    pub name: String,
+    /// In ms since the epoch.
+    pub at: u64,
+    /// What it made: an issue's `#N`, or the ask's row's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub item: Option<String>,
+    /// Where that is, for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+    /// It was there already (Arugula #2060), so nothing new was made:
+    /// done during the call (the summary came with it so), or found when
+    /// someone clicked Make. `item` and `url` are what was there; `by` is
+    /// empty when it was done during the call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub already: bool,
+    /// What was there already was tracked apart from the call (Arugula
+    /// #2127): an issue or an ask of [`CallSummaryTicket::tracked`], not
+    /// one the call made. With `already`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub tracked: bool,
+    /// What was there already was a post in the call's room (Arugula
+    /// #2150), its seq: an agent saying it did the work while the call
+    /// ran. With `already`, and no `item`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub seq: Option<i64>,
+    /// The others that do it together with `item` (Arugula #2248): work
+    /// several issues cover between them, each one of
+    /// [`CallSummaryTicket::made`] or [`CallSummaryTicket::tracked`] as
+    /// `item` is. With `already` and `item`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<CallItemLink>>"))]
+    pub also: Vec<CallItemLink>,
+}
+
+/// An item a [`CallProposalDone`] links besides its own (Arugula #2248).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallItemLink {
+    /// An issue's `#N`, or an ask's row's.
+    pub item: String,
+    /// Where it is, for a link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub url: Option<String>,
+}
+
+impl CallProposalDone {
+    /// Its items, `item` then `also`, as a list: "#2099, #2108, #2110".
+    pub fn items(&self) -> Option<String> {
+        let first = self.item.as_deref()?;
+        Some(std::iter::once(first).chain(self.also.iter().map(|l| l.item.as_str())).collect::<Vec<_>>().join(", "))
+    }
+
+    /// Done only by a post in the call's room (Arugula #2150): the
+    /// model's judgment, not an item's match, so a person may still make
+    /// it anyway.
+    pub fn by_post(&self) -> bool {
+        self.already && self.made && self.seq.is_some() && self.item.is_none()
+    }
+}
+
+/// `POST` a [`CallProposalAct`]: make or dismiss proposal `id` of the
+/// summary at `seq` in `room` (Arugula #1923), as the person signed in.
+/// Making it writes as them, with what they may write: a native issue in
+/// the summary's [`ChatCallSummary::files_in`] (the room's project, or for
+/// a DM's call the character's home or the default project, Arugula
+/// #2067), or an ask on the row of the issue whose thread the room is. The write and its mark go together: a second Make, even one
+/// racing the first, is answered what the first made, and any other second
+/// click finds it done (409). A Make that finds the same issue (or ask)
+/// made since the call started, by its normalised title, links that one
+/// as `already` instead (Arugula #2060). One done only by a post in the
+/// room ([`CallProposalDone::by_post`], Arugula #2150) may still be made
+/// anyway. Answered the [`CallProposal`] as
+/// it is now; the room hears [`ChatLive::Changed`].
+pub fn chat_room_summary_proposal(room: &str, seq: i64, id: &str) -> String {
+    format!("/api/chat/rooms/{room}/summaries/{seq}/proposals/{id}")
+}
+
+/// A click on a [`CallProposal`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallProposalAct {
+    /// Make it (`true`) or dismiss it.
+    pub make: bool,
+    /// For an ask: the member it's for (an account), when the page matched
+    /// `who` or the person picked one. Required to make an ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub who: Option<String>,
+}
+
+/// A [`ChatCallSummary`] as Markdown: the [`SUMMARY_VIA`] message's
+/// `text`, the same wherever it's written.
+pub fn summary_text(s: &ChatCallSummary) -> String {
+    let mut out = String::from("**Call summary**");
+    if !s.people.is_empty() {
+        out.push_str(" · ");
+        out.push_str(&s.people.join(", "));
+    }
+    let mut section = |title: &str, items: Vec<String>| {
+        if !items.is_empty() {
+            out.push_str(&format!("\n\n**{title}**\n"));
+            for i in items {
+                out.push_str(&format!("\n- {i}"));
+            }
+        }
+    };
+    section(
+        "Decided",
+        s.decisions
+            .iter()
+            .map(|p| match &p.answered {
+                Some(CallMade { item: Some(item), .. }) => format!("{} ({item})", p.text.trim()),
+                _ => p.text.trim().to_owned(),
+            })
+            .collect(),
+    );
+    section(
+        "Open questions",
+        s.questions
+            .iter()
+            .map(|p| match &p.answered {
+                Some(CallMade { kind: CallMadeKind::Ask, item: Some(item), .. }) => {
+                    format!("{} (asked on {item})", p.text.trim())
+                }
+                Some(CallMade { item: Some(item), .. }) => format!("{} (answered: {item})", p.text.trim()),
+                Some(_) => format!("{} (answered in this room)", p.text.trim()),
+                None => p.text.trim().to_owned(),
+            })
+            .collect(),
+    );
+    section(
+        "Proposed",
+        s.proposals
+            .iter()
+            .map(|p| {
+                let kind = match (p.kind, p.who.as_deref()) {
+                    (CallProposalKind::Issue, _) => "Issue".to_owned(),
+                    (CallProposalKind::Ask, _) => "Ask".to_owned(),
+                    (CallProposalKind::Todo, Some(who)) => format!("To-do for {}", who.trim()),
+                    (CallProposalKind::Todo, None) => "To-do".to_owned(),
+                };
+                match p.done.as_ref().filter(|d| d.already) {
+                    Some(_) if p.kind == CallProposalKind::Todo => {
+                        format!("{kind}: {} (already a to-do)", p.title.trim())
+                    }
+                    Some(d @ CallProposalDone { item: Some(_), tracked: true, .. }) => {
+                        format!("{kind}: {} (already tracked: {})", p.title.trim(), d.items().unwrap_or_default())
+                    }
+                    Some(d @ CallProposalDone { item: Some(_), .. }) => {
+                        format!(
+                            "{kind}: {} ({} {})",
+                            p.title.trim(),
+                            already_word(p.kind),
+                            d.items().unwrap_or_default()
+                        )
+                    }
+                    Some(CallProposalDone { seq: Some(_), .. }) => {
+                        format!("{kind}: {} (done in this room)", p.title.trim())
+                    }
+                    _ => format!("{kind}: {}", p.title.trim()),
+                }
+            })
+            .collect(),
+    );
+    out
+}
+
+/// What a proposal that was there already says before its item: "filed
+/// as #2058", "asked on #2057" (Arugula #2060).
+pub fn already_word(kind: CallProposalKind) -> &'static str {
+    match kind {
+        CallProposalKind::Issue => "filed as",
+        CallProposalKind::Ask => "asked on",
+        CallProposalKind::Todo => "added as",
+    }
+}
+
+/// Whose a call's join is, as its token's metadata says (`kind` and `id`
+/// of [`ChatCallTicket`]'s metadata): `account` and the account, or
+/// `character` and the character. LiveKit vouches for it, since the token
+/// is control's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallSpeaker {
+    pub kind: String,
+    pub id: String,
+}
+
+/// One thing in a call's transcript ([`CallTranscript`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TranscriptItem {
+    /// Something one speaker said: one turn of theirs, transcribed from
+    /// their own track.
+    Line(TranscriptLine),
+    /// Someone on the call paused transcription: from here until a
+    /// `resumed`, nothing was heard.
+    Paused(CallPause),
+    /// Someone resumed it.
+    Resumed(CallPause),
+}
+
+/// A turn on a call ([`TranscriptItem::Line`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct TranscriptLine {
+    pub speaker: CallSpeaker,
+    /// The name their join was shown by.
+    pub name: String,
+    pub text: String,
+    /// When the turn started and ended, in ms since the epoch.
+    pub at: u64,
+    pub end: u64,
+}
+
+/// Who paused or resumed a call's transcription, and when.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallPause {
+    pub by: CallSpeaker,
+    pub name: String,
+    /// In ms since the epoch.
+    pub at: u64,
+}
+
+/// `POST`, no body: a character's token for `room`'s call (Arugula #1920,
+/// cloud#521), answered a [`ChatCallTicket`] under the character's name.
+/// Asked with the character's credential: its talker's, for the call
+/// (#2002, #2003), which reads `room`.
+pub fn agent_room_call(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call")
+}
+
+/// The characters a reader may bring onto `room`'s call (Arugula #2002):
+/// `GET` answers [`CallCharacters`]; `POST` a [`CallCharacterAdd`] adds one,
+/// answered the [`CallCharacter`] as it is now (409 with why when it can't
+/// join: its machine is offline, or doesn't run talkers). The call's lease
+/// moves to the machine running the character's session in the room's
+/// zone, whose worker then both transcribes and speaks as it.
+pub fn chat_room_call_characters(room: &str) -> String {
+    format!("/api/chat/rooms/{room}/call/characters")
+}
+
+/// `DELETE`: take character `key` ([`CallCharacter::key`]) off `room`'s
+/// call (Arugula #2002). Its talker leaves, and the call goes on being
+/// transcribed. Answered the [`CallCharacter`] as it is now.
+pub fn chat_room_call_character(room: &str, key: &str) -> String {
+    format!("/api/chat/rooms/{room}/call/characters/{key}")
+}
+
+/// [`chat_room_call_characters`]' answer: the reader's own first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacters {
+    #[serde(default)]
+    pub characters: Vec<CallCharacter>,
+}
+
+/// A character that may be on a room's call (Arugula #2002).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacter {
+    /// Control's handle for it in this room, to add or remove it by. Don't
+    /// parse it: to anyone but its owner it isn't the `chr_…`.
+    pub key: String,
+    /// The name it's shown and addressed by on the call ("Chief").
+    pub name: String,
+    /// Its template's word (`cos`).
+    pub template: String,
+    /// Its owner's name as people read it.
+    pub owner_name: String,
+    /// Whether it's the reader's own.
+    #[serde(default)]
+    pub mine: bool,
+    /// Whether it's on the call now.
+    #[serde(default)]
+    pub on: bool,
+    /// Why it can't join now (its machine is offline, or doesn't run
+    /// talkers); none when it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub cant: Option<String>,
+}
+
+/// `POST` [`chat_room_call_characters`]: which character to add.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacterAdd {
+    /// Its [`CallCharacter::key`].
+    pub character: String,
 }
 
 /// The session leading a room ([`ChatRoom::lead`]): its machine, the
@@ -247,11 +1145,54 @@ pub struct ChatRoomLead {
     pub session: String,
 }
 
+/// A character's home in its zone ([`AgentRoom::home`]): its room, its
+/// name and the session leading it, if one does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChatRoomHome {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<ChatRoomLead>,
+}
+
 /// `POST`, no body: the reader's staff room in `project` (Arugula #1275),
 /// made the first time, answered a [`ChatRoom`]. A team's project only:
 /// chat is a team's.
 pub fn chat_staff_room(project: &str) -> String {
     format!("/api/chat/projects/{project}/staff")
+}
+
+/// `POST`, no body: join the call in the reader's staff room in `project`
+/// with their chief of staff on it (Arugula #2180), answered a
+/// [`ChatStaffCall`]. One request for what's otherwise three: the staff
+/// room ([`chat_staff_room`], made the first time), a token for its call
+/// ([`chat_room_call`], which starts it when nobody's on), and the chief
+/// of staff added ([`chat_room_call_characters`]) when it isn't on. Asked
+/// again, it's the same room and call, with a new token (each join is its
+/// own identity) and the chief of staff left as it is. Refused as
+/// [`chat_room_call`] is (403, 429, 503); a chief of staff that can't join
+/// doesn't refuse it.
+pub fn chat_staff_call(project: &str) -> String {
+    format!("/api/chat/projects/{project}/staff/call")
+}
+
+/// [`chat_staff_call`]'s answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatStaffCall {
+    /// The staff room, as [`chat_staff_room`] answers it.
+    pub room: ChatRoom,
+    /// The token to join its call with.
+    pub ticket: ChatCallTicket,
+    /// The reader's chief of staff, as [`chat_room_call_characters`] shows
+    /// it: `on` once it's on the call, else `cant` says why it couldn't
+    /// join (its machine is offline, or doesn't run talkers). None when the
+    /// reader has no chief of staff whose session runs where the room is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chief: Option<CallCharacter>,
 }
 
 /// `GET /api/chat`: every room the reader sees.
@@ -273,6 +1214,14 @@ pub struct ChatRooms {
     /// say; then the two totals are all there is.
     #[serde(default)]
     pub threads_by_room: Vec<ThreadsUnread>,
+    /// Chat is off for the reader (Arugula #1935): `rooms` are only those
+    /// in their own scope, their personal projects' home, which needs no
+    /// team's chat. Only to a reader who asked with `?home=1`, whose
+    /// `GET /api/chat/live?home=1` then streams those rooms; to the rest,
+    /// and from a server from before, chat off is a 403 `chat_off`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub chat_off: Option<bool>,
 }
 
 /// A room's unread followed-thread replies, and how many mention the reader
@@ -406,7 +1355,8 @@ pub struct ChatMessage {
     /// Posted for the author by a product (M237): a hud box's name, for a
     /// review written there. Shown as "<name> via <via>". [`SYSTEM_VIA`]
     /// with no author: a line the platform wrote (#122), shown apart, as
-    /// plain text.
+    /// plain text; with an agent: its log line ([`ChatPost::line`],
+    /// Arugula #2091), shown apart likewise, under who wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub via: Option<String>,
@@ -426,6 +1376,24 @@ pub struct ChatMessage {
     /// Pinned (#119).
     #[serde(default)]
     pub pinned: bool,
+    /// A call's transcript ([`TRANSCRIPT_VIA`], Arugula #1922): the batch's
+    /// lines by speaker, and its pauses, for a page to draw. `text` has the
+    /// same as Markdown. Empty for any other message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<TranscriptItem>>"))]
+    pub transcript: Vec<TranscriptItem>,
+    /// A call's summary ([`SUMMARY_VIA`], Arugula #1923), with its
+    /// proposals as they are now. `None` for any other message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub summary: Option<ChatCallSummary>,
+    /// A call's item ([`CALL_ITEM_VIA`], Arugula #2219): when it started,
+    /// whether it ended, who was on it and its summary's place. With its
+    /// summary, once there is one, in `summary`. `None` for any other
+    /// message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call: Option<ChatCall>,
     /// Not something said but something that happened (#119): `author` set
     /// the topic or pinned a message. Drawn dim and centered; never
     /// counted unread, pushed, edited or reacted to.
@@ -979,7 +1947,25 @@ pub struct ChatPost {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<ChatTag>>"))]
     pub tags: Vec<ChatTag>,
+    /// The poster's own name for this post (Arugula #2032), at most
+    /// [`POST_KEY_MAX`] characters: sent again with the same key, by the
+    /// same poster in the same room, it answers the post already made
+    /// (`again`) instead of making another. A post whose answer was lost (a
+    /// timeout) can be sent again safely.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub key: Option<String>,
+    /// An agent's post as a log line (Arugula #2091): kept with `via`
+    /// [`SYSTEM_VIA`], still its author's and agent's, so it's drawn small
+    /// and centered, under who wrote it, and is never unread. The chief of
+    /// staff's "Done alone" lines. A person's post ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub line: Option<bool>,
 }
+
+/// The longest [`ChatPost::key`].
+pub const POST_KEY_MAX: usize = 64;
 
 /// Why control pushed someone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1085,6 +2071,17 @@ pub struct ChatPosted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub staff: Option<ChatStaffReach>,
+    /// A call's `last`, `ended` transcript batch (Arugula #1923): what to
+    /// summarise it with, when there's a transcript. `None` anywhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub call_summary: Option<CallSummaryTicket>,
+    /// The post was made before, by a send with the same `key` whose answer
+    /// was lost (Arugula #2032): `seq` is that one's, and nobody was told
+    /// again. Only `seq` and `mention_status` are said then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
+    pub again: bool,
 }
 
 /// A comment on an exported native issue, on its way to GitHub (M205): a
@@ -1699,6 +2696,16 @@ pub enum ChatLive {
         place: String,
         rev: u64,
     },
+    /// Guided session `id` on `room`'s call changed (Arugula #2240): it
+    /// started, moved or ended. Read it again
+    /// ([`crate::guided::chat_room_guided_one`], with `after` the last
+    /// entry the page has) unless the page has `rev` already. Sent to the
+    /// room's readers.
+    Guided {
+        room: String,
+        id: String,
+        rev: u64,
+    },
     Resync {},
 }
 
@@ -1872,7 +2879,8 @@ pub const AGENT_SEARCH: &str = "/api/daemon/chat/search";
 /// [`AgentMessagesQuery`], answered [`AgentMessages`]), and an agent's
 /// post there (`POST` a [`ChatPost`], answered [`ChatPosted`]). `room` is
 /// a room's id, or an object's global id (`iss_…`, `fi_…`, `hw_…`) for its
-/// thread, made the first time.
+/// thread, made the first time. `without_transcript` leaves a call's
+/// transcript out of the page (Arugula #2128).
 pub fn agent_messages(room: &str) -> String {
     format!("{AGENT_ROOMS}/{room}/messages")
 }
@@ -2016,6 +3024,12 @@ pub struct AgentRoom {
     /// The session leading a staff room or an issue's thread (Arugula #1439).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<ChatRoomLead>,
+    /// A character's room that isn't its home in its zone (Arugula #1914,
+    /// aru-145): the home, where the zone's notes Doc is pinned and whose
+    /// lead keeps the zone's doorbells and rituals. None for the home
+    /// itself, and for any room that isn't a character's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<ChatRoomHome>,
 }
 
 /// A scope a machine's agent grants reach.
@@ -2153,6 +3167,13 @@ pub struct AgentMessagesQuery {
     /// list (#106); a reply's seq reads the thread it's in (#1763).
     #[serde(default)]
     pub thread: Option<i64>,
+    /// Leave out a call's transcript posts ([`TRANSCRIPT_VIA`], Arugula
+    /// #2128): `limit` counts only the rest, so a call's talker reads the
+    /// room's newest posts in one page however long the call has run. An
+    /// older control ignores it; [`AgentMessages::without_transcript`] says
+    /// whether it was done.
+    #[serde(default)]
+    pub without_transcript: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2167,6 +3188,11 @@ pub struct AgentMessages {
     /// With `thread`: the message that starts it.
     #[serde(default)]
     pub parent: Option<ChatMessage>,
+    /// Control left the call's transcript out, as
+    /// [`AgentMessagesQuery::without_transcript`] asked (Arugula #2128).
+    /// `false` from a control that doesn't know to: the page may hold it.
+    #[serde(default)]
+    pub without_transcript: bool,
 }
 
 /// A signal's slug (Arugula #1538): a word a watcher matches on, so one
@@ -2187,8 +3213,359 @@ pub const SIGNAL_MAX: usize = 40;
 
 #[cfg(test)]
 mod tests {
+
+    /// A talker's via names its character, and only that reads back.
+    #[test]
+    fn a_talkers_via_names_its_character() {
+        use super::{talker_of, talker_via};
+        assert_eq!(talker_via("chr_1"), "talker:chr_1");
+        assert_eq!(talker_of(&talker_via("chr_1")), Some("chr_1"));
+        for not in ["talker", "talker:", "talkers:chr_1", "summary", "github:talker:chr_1"] {
+            assert_eq!(talker_of(not), None, "{not}");
+        }
+    }
+
     use super::GrantScope;
     use serde_json::json;
+
+    /// A call's transcript batch goes as the daemon posts it (Arugula
+    /// #1922): its lines by speaker and its pauses, tagged by `kind`, and
+    /// `last` only when the transcriber leaves.
+    #[test]
+    fn a_transcript_batch_on_the_wire() {
+        use super::{CallPause, CallSpeaker, CallTranscript, TranscriptItem, TranscriptLine};
+        let jake = CallSpeaker { kind: "account".into(), id: "acc_j".into() };
+        let batch = CallTranscript {
+            lease: "cwk_1".into(),
+            items: vec![
+                TranscriptItem::Line(TranscriptLine {
+                    speaker: jake.clone(),
+                    name: "Jake".into(),
+                    text: "Ship it Thursday.".into(),
+                    at: 1000,
+                    end: 2500,
+                }),
+                TranscriptItem::Paused(CallPause { by: jake, name: "Jake".into(), at: 3000 }),
+            ],
+            last: false,
+            ended: false,
+            key: None,
+        };
+        let v = serde_json::to_value(&batch).unwrap();
+        assert_eq!(
+            v,
+            json!({ "lease": "cwk_1", "items": [
+                { "kind": "line", "speaker": { "kind": "account", "id": "acc_j" }, "name": "Jake",
+                  "text": "Ship it Thursday.", "at": 1000, "end": 2500 },
+                { "kind": "paused", "by": { "kind": "account", "id": "acc_j" }, "name": "Jake", "at": 3000 },
+            ] })
+        );
+        assert_eq!(serde_json::from_value::<CallTranscript>(v).unwrap(), batch);
+        let last: CallTranscript = serde_json::from_value(json!({ "lease": "cwk_1", "last": true })).unwrap();
+        assert!(last.last && !last.ended && last.items.is_empty() && last.key.is_none());
+        // A keyed batch (Arugula #2152) says its key; one without stays as before.
+        let keyed = CallTranscript { key: Some("k1".into()), ..batch };
+        assert_eq!(serde_json::to_value(&keyed).unwrap()["key"], "k1");
+    }
+
+    /// A call's summary (Arugula #1923): its proposals go by kind, and its
+    /// Markdown says what a page draws, under the same headings.
+    #[test]
+    fn a_call_summary_on_the_wire() {
+        use super::{
+            CallProposal, CallProposalAct, CallProposalKind, ChatCallSummary, ChatPosted, SummaryPoint, summary_text,
+        };
+        let s = ChatCallSummary {
+            started_at: 1000,
+            ended_at: 61_000,
+            people: vec!["Ada".into(), "Bo".into()],
+            decisions: vec![SummaryPoint { text: "Ship it Thursday.".into(), at: Some(2000), ..Default::default() }],
+            questions: vec![SummaryPoint { text: "Who tells support?".into(), ..Default::default() }],
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Release notes for Thursday".into(),
+                said_by: Some("Bo".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(
+            v["proposals"][0],
+            json!({ "id": "p1", "kind": "issue", "title": "Release notes for Thursday", "body": "", "said_by": "Bo" })
+        );
+        assert_eq!(serde_json::from_value::<ChatCallSummary>(v).unwrap(), s);
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary** · Ada, Bo\n\n**Decided**\n\n- Ship it Thursday.\n\n**Open questions**\n\n- Who tells support?\n\n**Proposed**\n\n- Issue: Release notes for Thursday"
+        );
+        let act: CallProposalAct = serde_json::from_value(json!({ "make": true })).unwrap();
+        assert!(act.make && act.who.is_none());
+        // An older control's answer to a batch reads with no ticket.
+        let posted: ChatPosted =
+            serde_json::from_value(json!({ "seq": 4, "mentions": [], "unreached": [], "pushed": [] })).unwrap();
+        assert!(posted.call_summary.is_none());
+    }
+
+    /// What was done during a call (Arugula #2060) rides on its ticket, and
+    /// a summary says what was there already and what was answered.
+    #[test]
+    fn a_call_summary_knows_what_was_done() {
+        use super::{
+            CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket,
+            ChatCallSummary, SummaryPoint, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(t.made.is_empty(), "an older control's ticket reads with nothing made");
+        let filed = CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some("#2058".into()),
+            url: Some("/issues/iss_1".into()),
+            title: "Play a tone when Chief joins".into(),
+            by: "Chief".into(),
+            at: 5000,
+            ..Default::default()
+        };
+        let t = CallSummaryTicket { made: vec![filed.clone()], ..t };
+        let v = serde_json::to_value(&t).unwrap();
+        assert_eq!(
+            v["made"][0],
+            json!({ "kind": "issue", "item": "#2058", "url": "/issues/iss_1", "title": "Play a tone when Chief joins", "by": "Chief", "at": 5000 })
+        );
+        let s = ChatCallSummary {
+            questions: vec![SummaryPoint {
+                text: "How long a window?".into(),
+                answered: Some(filed.clone()),
+                ..Default::default()
+            }],
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Play a tone".into(),
+                done: Some(CallProposalDone {
+                    made: true,
+                    name: "Chief".into(),
+                    at: 5000,
+                    item: Some("#2058".into()),
+                    url: Some("/issues/iss_1".into()),
+                    already: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&s).unwrap()["proposals"][0]["done"]["already"], true);
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Open questions**\n\n- How long a window? (answered: #2058)\n\n**Proposed**\n\n- Issue: Play a tone (filed as #2058)"
+        );
+    }
+
+    /// What was tracked before a call (Arugula #2127) rides on its ticket
+    /// apart from what it made; a summary says a proposal is already
+    /// tracked, a question already asked on a row, and links a decision.
+    #[test]
+    fn a_call_summary_knows_what_was_tracked() {
+        use super::{
+            CallMade, CallMadeKind, CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket,
+            ChatCallSummary, SummaryPoint, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(t.tracked.is_empty(), "an older control's ticket reads with nothing tracked");
+        let spike = CallMade {
+            kind: CallMadeKind::Issue,
+            item: Some("#224".into()),
+            url: Some("/issues/iss_224".into()),
+            title: "Spike: freight gantries".into(),
+            at: 900,
+            closed: true,
+            ..Default::default()
+        };
+        let asked = CallMade {
+            kind: CallMadeKind::Ask,
+            item: Some("#230".into()),
+            url: Some("/boards/brd_1".into()),
+            title: "Gantry drills on Fulgora too?".into(),
+            at: 800,
+            ..Default::default()
+        };
+        let t = CallSummaryTicket { tracked: vec![spike.clone(), asked.clone()], ..t };
+        let v = serde_json::to_value(&t).unwrap();
+        assert!(v.get("made").is_none());
+        assert_eq!(v["tracked"][0]["closed"], true);
+        assert!(v["tracked"][1].get("closed").is_none(), "an open one says nothing");
+        assert_eq!(serde_json::from_value::<CallSummaryTicket>(v).unwrap(), t);
+        let s = ChatCallSummary {
+            decisions: vec![SummaryPoint {
+                text: "Gantries stay their own mod.".into(),
+                answered: Some(spike.clone()),
+                ..Default::default()
+            }],
+            questions: vec![SummaryPoint {
+                text: "Gantry drills on Fulgora?".into(),
+                answered: Some(asked),
+                ..Default::default()
+            }],
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Research freight gantries".into(),
+                done: Some(CallProposalDone {
+                    made: true,
+                    at: 900,
+                    item: Some("#224".into()),
+                    already: true,
+                    tracked: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(serde_json::to_value(&s).unwrap()["proposals"][0]["done"]["tracked"], true);
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Decided**\n\n- Gantries stay their own mod. (#224)\n\n**Open questions**\n\n- Gantry drills on Fulgora? (asked on #230)\n\n**Proposed**\n\n- Issue: Research freight gantries (already tracked: #224)"
+        );
+    }
+
+    /// A post in the call's room by another agent (Arugula #2150) names its
+    /// session, and a proposal it did says so by its seq; an older
+    /// control's say neither.
+    #[test]
+    fn a_call_summary_knows_what_a_post_did() {
+        use super::{CallMade, CallProposal, CallProposalDone, CallProposalKind, ChatCallSummary, summary_text};
+        let m: CallMade = serde_json::from_value(json!({ "kind": "post", "seq": 82, "title": "t", "at": 1 })).unwrap();
+        assert!(m.agent.is_none(), "an older control's post names no session");
+        let m = CallMade { agent: Some("Lead · Freight gantries".into()), ..m };
+        assert_eq!(serde_json::to_value(&m).unwrap()["agent"], "Lead · Freight gantries");
+        let done = CallProposalDone { made: true, at: 1, already: true, seq: Some(82), ..Default::default() };
+        let v = serde_json::to_value(&done).unwrap();
+        assert!(v["seq"] == 82 && v.get("item").is_none(), "{v}");
+        assert!(done.by_post(), "a post's mark may be made anyway");
+        let filed = CallProposalDone { item: Some("#2058".into()), seq: None, ..done.clone() };
+        assert!(!filed.by_post(), "an item's mark may not");
+        let s = ChatCallSummary {
+            proposals: vec![CallProposal {
+                id: "p1".into(),
+                kind: CallProposalKind::Issue,
+                title: "Research the loader-to-bay joint".into(),
+                done: Some(done),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- Issue: Research the loader-to-bay joint (done in this room)"
+        );
+    }
+
+    /// Work several tracked issues cover between them (Arugula #2248): the
+    /// mark names each, `item` first, and an older reader still sees the
+    /// first; a tracked issue there only because the call named it says so.
+    #[test]
+    fn a_call_summary_marks_work_several_issues_cover() {
+        use super::{
+            CallItemLink, CallMade, CallProposal, CallProposalDone, CallProposalKind, ChatCallSummary, summary_text,
+        };
+        let m: CallMade =
+            serde_json::from_value(json!({ "kind": "issue", "item": "#2108", "title": "t", "at": 1 })).unwrap();
+        assert!(!m.named, "an older control names none");
+        assert_eq!(serde_json::to_value(CallMade { named: true, ..m }).unwrap()["named"], true);
+        let link = |n: &str| CallItemLink { item: n.into(), url: Some(format!("/issues/iss_{n}")) };
+        let done = CallProposalDone {
+            made: true,
+            at: 1,
+            item: Some("#2099".into()),
+            already: true,
+            tracked: true,
+            also: vec![link("#2108"), link("#2110")],
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&done).unwrap();
+        assert_eq!((&v["item"], &v["also"][1]["item"]), (&json!("#2099"), &json!("#2110")));
+        assert!(!done.by_post());
+        let one: CallProposalDone =
+            serde_json::from_value(json!({ "made": true, "by": "", "name": "", "at": 1 })).unwrap();
+        assert!(one.also.is_empty() && one.items().is_none());
+        let p = |done: CallProposalDone| CallProposal {
+            id: "p1".into(),
+            kind: CallProposalKind::Issue,
+            title: "Overview: stop hammering control".into(),
+            done: Some(done),
+            ..Default::default()
+        };
+        let s = ChatCallSummary { proposals: vec![p(done.clone())], ..Default::default() };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- Issue: Overview: stop hammering control (already tracked: #2099, #2108, #2110)"
+        );
+        let s =
+            ChatCallSummary { proposals: vec![p(CallProposalDone { tracked: false, ..done })], ..Default::default() };
+        assert!(summary_text(&s).ends_with("(filed as #2099, #2108, #2110)"));
+    }
+
+    /// A to-do for one person on the call (Arugula #2133) goes by its kind,
+    /// with its person's account, and a ticket says whether control takes
+    /// one; an older control's says nothing.
+    #[test]
+    fn a_call_summary_proposes_a_to_do() {
+        use super::{
+            CallProposal, CallProposalDone, CallProposalKind, CallSummaryTicket, ChatCallSummary, summary_text,
+        };
+        let t: CallSummaryTicket = serde_json::from_value(json!({ "ticket": "cst_1", "from": 1, "to": 2 })).unwrap();
+        assert!(!t.todos, "an older control takes none");
+        let v = serde_json::to_value(CallSummaryTicket { todos: true, ..t }).unwrap();
+        assert_eq!(v["todos"], true);
+        let todo = CallProposal {
+            id: "p1".into(),
+            kind: CallProposalKind::Todo,
+            title: "Share the design docs".into(),
+            who: Some("Aaron".into()),
+            person: Some("acct_a".into()),
+            ..Default::default()
+        };
+        let v = serde_json::to_value(&todo).unwrap();
+        assert_eq!((&v["kind"], &v["person"]), (&json!("todo"), &json!("acct_a")));
+        assert_eq!(serde_json::from_value::<CallProposal>(v).unwrap(), todo);
+        let done = CallProposalDone { made: true, already: true, ..Default::default() };
+        let s = ChatCallSummary {
+            proposals: vec![todo.clone(), CallProposal { id: "p2".into(), done: Some(done), ..todo }],
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&s),
+            "**Call summary**\n\n**Proposed**\n\n- To-do for Aaron: Share the design docs\n- To-do for Aaron: Share the design docs (already a to-do)"
+        );
+    }
+
+    /// Where a call's issues go and whether the reader may make one
+    /// (Arugula #2067) are control's: an older control's summary reads with
+    /// neither, and a machine's has neither to send.
+    #[test]
+    fn a_call_summary_says_where_its_issues_go() {
+        use super::{CallProject, CallProposal, ChatCallSummary};
+        let old: ChatCallSummary = serde_json::from_value(json!({
+            "started_at": 1, "ended_at": 2,
+            "proposals": [{ "id": "p1", "kind": "issue", "title": "A toggle" }],
+        }))
+        .unwrap();
+        assert!(old.files_in.is_none() && old.proposals[0].makes.is_none());
+        let v = serde_json::to_value(&old).unwrap();
+        assert!(v.get("files_in").is_none() && v["proposals"][0].get("makes").is_none());
+        let s = ChatCallSummary {
+            files_in: Some(CallProject { id: "prj_1".into(), name: "Arugula".into() }),
+            proposals: vec![CallProposal { makes: Some(false), ..old.proposals[0].clone() }],
+            ..old
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["files_in"], json!({ "id": "prj_1", "name": "Arugula" }));
+        assert_eq!(v["proposals"][0]["makes"], false);
+        assert_eq!(serde_json::from_value::<ChatCallSummary>(v).unwrap(), s);
+    }
 
     /// Tags go as the web types them (Arugula #1536): `kind`, `text`, and a
     /// board's id; a post and a message without them read as before, and a
@@ -2226,6 +3603,14 @@ mod tests {
             ]
         );
         assert_eq!(serde_json::to_value(&cos.tags[1]).unwrap(), json!({ "kind": "cos", "text": "cos" }));
+        // A character by its handle (Arugula #1905); `cos` is its twin.
+        let chr: ChatTag = serde_json::from_value(
+            json!({ "kind": "character", "text": "jake/cos", "handle": "cos", "account": "acc_j" }),
+        )
+        .unwrap();
+        assert_eq!(chr.character(), cos.tags[0].character());
+        assert_eq!(cos.tags[1].character(), Some(("cos", None)));
+        assert_eq!(ChatTag::Here { text: "here".into() }.character(), None);
         let r = ChatReached { leads: vec!["brd_1".into()], all: Some(true), ..Default::default() };
         assert_eq!(serde_json::to_value(&r).unwrap(), json!({ "leads": ["brd_1"], "all": true }));
     }

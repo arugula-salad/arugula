@@ -14,12 +14,13 @@ use arugula_proto::{
     PaneId,
     api::{
         ContinueConversationRequest, ContinueConversationResponse, ConversationList, ConversationRow,
-        ConversationSignal, ConversationsQuery, OpenConversationRequest, OpenConversationResponse, PaneConversation,
-        PaneConversationQuery, SessionSignal, SessionSignaled,
+        ConversationSignal, ConversationsQuery, ConversationsView, ConversationsViewRequest, Empty,
+        OpenConversationRequest, OpenConversationResponse, PaneConversation, PaneConversationQuery, SessionSignal,
+        SessionSignaled,
     },
     op::ops::{
-        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, PaneConversationOf,
-        PaneSessionSignal,
+        ConversationContinue, ConversationOpen, ConversationSessionSignal, ConversationsList, ConversationsViewSet,
+        PaneConversationOf, PaneRestartAgent, PaneSessionSignal,
     },
 };
 use axum::http::StatusCode;
@@ -102,6 +103,16 @@ impl Handle<AgentBlock> for ConversationsList {
     }
 }
 
+impl Handle<AgentBlock> for ConversationsViewSet {
+    async fn handle(cx: &Cx<'_>, _: (), req: ConversationsViewRequest) -> Result<ConversationsView, OpError> {
+        let dir = cx.app.control.state_dir().to_owned();
+        crate::task::spawn_blocking(move || crate::conversations::view::change(&dir, &req))
+            .await
+            .map_err(|e| OpError::Failed(e.to_string()))?
+            .map_err(|e| OpError::Failed(format!("couldn't keep it: {e}")))
+    }
+}
+
 impl Handle<AgentBlock> for ConversationOpen {
     async fn handle(cx: &Cx<'_>, _: (), req: OpenConversationRequest) -> Result<OpenConversationResponse, OpError> {
         let who = match &cx.via {
@@ -119,6 +130,12 @@ impl Handle<AgentBlock> for ConversationContinue {
         req: ContinueConversationRequest,
     ) -> Result<ContinueConversationResponse, OpError> {
         Ok(continue_conversation(cx.app, req).await?)
+    }
+}
+
+impl Handle<AgentBlock> for PaneRestartAgent {
+    async fn handle(cx: &Cx<'_>, id: PaneId, _: Empty) -> Result<Empty, OpError> {
+        Ok(restart_agent(cx.app, id).await?)
     }
 }
 
@@ -390,7 +407,9 @@ async fn list_conversations(app: &App, q: ConversationsQuery) -> Result<Conversa
             ConversationRow { conversation: serde_json::to_value(&c).unwrap_or_default(), block }
         })
         .collect();
-    Ok(ConversationList { conversations: out, total })
+    // How the owner keeps Your work here (Arugula #2135).
+    let view = crate::conversations::view::read(app.control.state_dir());
+    Ok(ConversationList { conversations: out, total, folded: view.folded, hidden: view.hidden })
 }
 
 async fn open_conversation_as(
@@ -554,8 +573,8 @@ fn resume_here(
 /// block if one of ours has it, else a new tab in its folder running its
 /// agent's resume command ([`resume_in_pane`]). One that's open outside
 /// Arugula is refused: two agents on one conversation write over each
-/// other. With `move_here`, a Claude Code one running in a terminal is
-/// stopped there first ([`move_here`]).
+/// other. With `move_here`, a Claude Code or Codex one running in a
+/// terminal is stopped there first ([`move_here`]).
 async fn continue_conversation(
     app: &App,
     req: ContinueConversationRequest,
@@ -584,20 +603,25 @@ async fn continue_conversation(
     if let Some(p) = there {
         return Ok(answer(Some(p), false, c.cwd.clone(), false));
     }
-    if let Some(l) = &live {
-        if req.move_here && movable(c.agent, l) {
-            move_here(&c.id, l).await?;
-        } else {
-            let or = if c.agent == "claude" { ", or open it as an agent block and fork it" } else { "" };
-            return Err(ApiError(StatusCode::CONFLICT, format!("it's {}: go on there{or}", l.place)));
-        }
+    if let Some(l) = &live
+        && !(req.move_here && movable(c.agent, l))
+    {
+        let or = if c.agent == "claude" { ", or open it as an agent block and fork it" } else { "" };
+        return Err(ApiError(StatusCode::CONFLICT, format!("it's {}: go on there{or}", l.place)));
     }
-    let home = if req.home {
-        Some(app.mux.api(Api::AgentEnv).await.map(|(h, _)| h).unwrap_or_else(crate::home))
-    } else {
-        None
-    };
-    let (dir, command) = resume_here(c.agent, &c.id, &c.cwd, c.cwd_exists, home.as_deref()).map_err(bad)?;
+    let agent_home = app.mux.api(Api::AgentEnv).await.map(|(h, _)| h).unwrap_or_else(crate::home);
+    let home = req.home.then_some(agent_home.as_path());
+    let (dir, command) = resume_here(c.agent, &c.id, &c.cwd, c.cwd_exists, home).map_err(bad)?;
+    // Before Move here stops it anywhere: a program this machine's shell
+    // can't find would leave a dead tab (`command not found`, 127).
+    let program = command.split(' ').next().unwrap_or_default();
+    let cwd = dir.as_deref().map_or(agent_home.as_path(), std::path::Path::new);
+    if app.mux.shell_env.finds(program, cwd).await == Some(false) {
+        return Err(ApiError(StatusCode::CONFLICT, not_installed(c.agent)));
+    }
+    if let Some(l) = &live {
+        move_here(&c.id, l).await?;
+    }
     let Some(dir) = dir else {
         return Ok(answer(None, false, c.cwd.clone(), true));
     };
@@ -605,17 +629,100 @@ async fn continue_conversation(
     Ok(answer(Some(pane), true, dir, false))
 }
 
-/// Whether Move here can take it: Claude Code at a terminal's prompt,
-/// in none of our panes or blocks (the desktop app and an SDK run aren't
-/// stopped from here).
-fn movable(agent: &str, l: &crate::conversations::Live) -> bool {
-    agent == "claude" && l.entrypoint == "cli" && l.pane.is_none() && l.block.is_none()
+/// Arugula #2164: Claude Code at a terminal pane's prompt, started again
+/// there so it loads hooks installed since it started (Claude Code reads
+/// its hooks once, as it starts). It's stopped gently, as Move here stops
+/// one in another terminal, and once the pane's shell is back in front, the
+/// shell runs `claude --resume <id>`, typed as the person would, so it's
+/// found where their own terminal finds it (Arugula #2075). A pane whose own program is Claude
+/// Code has no shell to start it again, and is refused.
+/// With no transcript yet (nothing said), it's a plain `claude`.
+async fn restart_agent(app: &App, pane: PaneId) -> Result<Empty, ApiError> {
+    use std::time::{Duration, Instant};
+    let conflict = |why: &str| ApiError(StatusCode::CONFLICT, why.to_owned());
+    let h = app
+        .mux
+        .api(|r| Api::Pane(pane, r))
+        .await
+        .flatten()
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, format!("no pane {pane}")))?;
+    let front = |h: &arugula_mux::pane::PaneHandle| h.command();
+    if front(&h).as_deref().and_then(arugula_mux::classify::agent) != Some("claude") {
+        return Err(conflict("Claude Code isn't running at this pane's prompt"));
+    }
+    let id = app.mux.api(|r| Api::Conversation(pane, r)).await.flatten();
+    let pids = our_pids(app).await;
+    let (live, resumable) = {
+        let id = id.clone();
+        crate::task::spawn_blocking(move || {
+            let Some(id) = id else { return (None, false) };
+            let mut ix = crate::conversations::Index::global().lock().unwrap();
+            ix.set_ours(pids);
+            (ix.live_for(&id), ix.find(&id).is_ok_and(|c| c.id == id && c.agent == "claude"))
+        })
+        .await
+        .map_err(|e| bad(e.to_string()))?
+    };
+    let id = id.filter(|i| arugula_mux::resume::valid_id(i));
+    let (Some(id), Some(live)) = (id, live.filter(|l| l.pane == Some(pane))) else {
+        return Err(conflict("couldn't tell which conversation the Claude Code in this pane holds"));
+    };
+    {
+        use crate::conversations::{Index, moving};
+        let (id, pid) = (id.clone(), live.pid);
+        let gone = move || Index::global().lock().unwrap().live_for(&id).is_none_or(|l| l.pid != pid);
+        crate::task::spawn_blocking(move || moving::stop(pid, gone, moving::Waits::DEFAULT))
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .map_err(|r| conflict(&format!("Quit it in the pane, then start it again ({})", r.why())))?;
+    }
+    // Its shell back in front: what's typed goes to the shell, not to a
+    // Claude Code on its way out.
+    let until = Instant::now() + Duration::from_secs(5);
+    while front(&h).is_some() {
+        if Instant::now() >= until {
+            return Err(conflict(
+                "Claude Code stopped, but this pane's shell isn't back yet: run claude --resume there",
+            ));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let command = match resumable.then(|| arugula_mux::resume::command("claude", &id)).flatten() {
+        Some(argv) => argv.join(" "),
+        None => "claude".into(),
+    };
+    let (data, enter) = arugula_proto::keys::send_text(&command, true, h.status().modes);
+    h.mark_input();
+    app.mux.send(crate::mux::Cmd::Input { client: None, pane, data });
+    if let Some(data) = enter {
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        app.mux.send(crate::mux::Cmd::Input { client: None, pane, data });
+    }
+    Ok(Empty {})
 }
 
-/// Move here: stop the Claude Code holding conversation `id` in a
-/// terminal, gently ([`crate::conversations::moving::stop`]), and wait
-/// until its session file says it has let go. If it won't, it's still
-/// running there, and the person is asked to quit it.
+/// #2080: Continue here's answer when the shell a resume runs in
+/// ([`resume_in_pane`]) can't find `agent`'s program, with how to get it.
+fn not_installed(agent: &str) -> String {
+    match agent {
+        "codex" => "Codex isn't installed on this machine. Install it with \"npm install -g @openai/codex\", then continue here.".into(),
+        "claude" => "Claude Code isn't installed on this machine. Install it with \"curl -fsSL https://claude.ai/install.sh | bash\", then continue here.".into(),
+        a => format!("{} isn't installed on this machine.", arugula_mux::resume::name(a)),
+    }
+}
+
+/// Whether Move here can take it: Claude Code or Codex at a terminal's
+/// prompt, in none of our panes or blocks (the desktop apps, an editor and
+/// an SDK run or `codex exec` aren't stopped from here).
+fn movable(agent: &str, l: &crate::conversations::Live) -> bool {
+    matches!(agent, "claude" | "codex") && l.entrypoint == "cli" && l.pane.is_none() && l.block.is_none()
+}
+
+/// Move here: stop the Claude Code or Codex holding conversation `id` in
+/// a terminal, gently ([`crate::conversations::moving::stop`]), and wait
+/// until it has let go (its session file says so, or for Codex its open
+/// files). If it won't, it's still running there, and the person is asked
+/// to quit it.
 async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiError> {
     use crate::conversations::{Index, moving};
     let (id, pid) = (id.to_owned(), l.pid);
@@ -631,7 +738,9 @@ async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiEr
 }
 
 /// A new tab in `dir` whose pane's shell runs `command` (a resume, checked
-/// by [`resume_here`]), named after the conversation's `title`.
+/// by [`resume_here`]), named after the conversation's `title`. The shell
+/// is interactive, so the agent is found where the person's own terminal
+/// finds it (Arugula #2075).
 async fn resume_in_pane(
     app: &App,
     title: &str,
@@ -647,7 +756,7 @@ async fn resume_in_pane(
         from_pane,
         ..Default::default()
     };
-    let pane = match app.mux.api(|r| Api::Run(run, r)).await {
+    let pane = match app.mux.api(|r| Api::RunAgent(run, r)).await {
         Some(Ok(p)) => p,
         Some(Err(e)) => return Err(bad(e)),
         None => return Err(ApiError(StatusCode::SERVICE_UNAVAILABLE, "daemon is shutting down".into())),
@@ -662,7 +771,7 @@ async fn resume_in_pane(
 
 #[cfg(test)]
 mod tests {
-    use super::resume_here;
+    use super::{movable, resume_here};
 
     /// Continue here runs the person's own `claude --resume <id>` in the
     /// conversation's folder; with the folder gone, nowhere until home is
@@ -699,5 +808,32 @@ mod tests {
             Ok((Some("/home/sam".into()), want))
         );
         assert!(resume_here("codex", "x; rm -rf ~", "/tmp", true, None).is_err());
+    }
+
+    /// Move here takes Claude Code or Codex at a terminal's prompt (#2079),
+    /// never one in our own pane or block, the Codex app's or an editor's
+    /// `app-server`, a `codex exec` run or the Claude desktop app.
+    #[test]
+    fn move_here_takes_a_terminal_s_claude_code_or_codex() {
+        let live = |entrypoint: &str, pane| crate::conversations::Live {
+            pid: 4242,
+            kind: "interactive".into(),
+            entrypoint: entrypoint.into(),
+            status: String::new(),
+            pane,
+            block: None,
+            place: String::new(),
+            terminal: Some("iTerm".into()),
+            cwd: None,
+            started: 0,
+        };
+        assert!(movable("claude", &live("cli", None)));
+        assert!(movable("codex", &live("cli", None)));
+        assert!(!movable("codex", &live("cli", Some(3))));
+        for other in ["app-server", "exec", "mcp-server", "codex"] {
+            assert!(!movable("codex", &live(other, None)), "{other}");
+        }
+        assert!(!movable("claude", &live("claude-desktop", None)));
+        assert!(!movable("aider", &live("cli", None)));
     }
 }

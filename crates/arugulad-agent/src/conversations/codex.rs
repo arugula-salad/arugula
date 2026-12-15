@@ -14,10 +14,11 @@
 //!   user's `message` items.
 //! - **A name** given with `/rename` is in `session_index.jsonl`, appended
 //!   to: the last line for an id wins.
-//! - **Liveness** (Linux): the `codex` process that has a thread holds its
-//!   rollout and `thread-writer-locks/<id>.lock` open, so `/proc/*/fd` says
-//!   who. Elsewhere it isn't knowable without taking that lock, which we
-//!   don't.
+//! - **Liveness**: the `codex` process that has a thread holds its rollout
+//!   and `thread-writer-locks/<id>.lock` open, so its open files say who:
+//!   `/proc/*/fd` on Linux, libproc on macOS (#2079). Not on Windows. A TUI
+//!   at a terminal can be moved here as Claude Code's can; the Codex app's
+//!   or an editor's `app-server` can't.
 //!
 //! Continue here runs `codex resume <id>` in a terminal pane in its folder
 //! ([`arugula_mux::resume::command`], as a restart of a pane that ran it
@@ -267,7 +268,7 @@ pub(super) fn scan(home: &Path, cache: &mut HashMap<PathBuf, (u64, u64, Rollout)
     rollouts(&home.join("sessions"), 0, &mut files);
     cache.retain(|p, _| files.iter().any(|(f, ..)| f == p));
     let names = names(home);
-    let live = live(home, ours);
+    let live = live(home, ours, &Os);
     // A thread can have more than one rollout (a revert starts another):
     // its newest stands for it.
     let mut by_id: HashMap<String, Conversation> = HashMap::new();
@@ -320,36 +321,87 @@ pub(super) fn scan(home: &Path, cache: &mut HashMap<PathBuf, (u64, u64, Rollout)
     by_id.into_values().collect()
 }
 
+/// What [`live`] asks of the OS about processes: this machine's ([`Os`]),
+/// or a test's.
+pub(super) trait Procs {
+    fn pids(&self) -> Vec<u32>;
+    fn comm(&self, pid: u32) -> Option<String>;
+    fn argv(&self, pid: u32) -> Option<Vec<String>>;
+    fn open_files(&self, pid: u32) -> Vec<PathBuf>;
+}
+
+/// This machine's processes: `/proc` on Linux, libproc on macOS (what
+/// `lsof` reads; the user's own processes need no permission). None on
+/// Windows, where it isn't known.
+pub(super) struct Os;
+
+impl Procs for Os {
+    #[cfg(unix)]
+    fn pids(&self) -> Vec<u32> {
+        crate::procinfo::pids()
+    }
+    #[cfg(not(unix))]
+    fn pids(&self) -> Vec<u32> {
+        vec![]
+    }
+    fn comm(&self, pid: u32) -> Option<String> {
+        crate::procinfo::comm(pid)
+    }
+    fn argv(&self, pid: u32) -> Option<Vec<String>> {
+        crate::procinfo::argv(pid)
+    }
+    #[cfg(unix)]
+    fn open_files(&self, pid: u32) -> Vec<PathBuf> {
+        crate::procinfo::open_files(pid)
+    }
+    #[cfg(not(unix))]
+    fn open_files(&self, _: u32) -> Vec<PathBuf> {
+        vec![]
+    }
+}
+
 /// The running Codex processes, by thread: whoever holds its writer lock or
 /// its rollout open under `home`.
-#[cfg(target_os = "linux")]
-fn live(home: &Path, ours: &Ours) -> HashMap<String, Live> {
+pub(super) fn live(home: &Path, ours: &Ours, procs: &impl Procs) -> HashMap<String, Live> {
     let home = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
     let mut out = HashMap::new();
-    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
-        let Some(pid) = p.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+    for pid in procs.pids() {
         // The native binary; npm's `codex` is node, which runs it.
-        if !crate::procinfo::comm(pid).is_some_and(|c| c.starts_with("codex")) {
+        if !procs.comm(pid).is_some_and(|c| c.starts_with("codex")) {
             continue;
         }
-        for fd in std::fs::read_dir(p.path().join("fd")).into_iter().flatten().flatten() {
-            let Ok(target) = std::fs::read_link(fd.path()) else { continue };
-            if let Some(id) = held(&home, &target) {
-                out.entry(id).or_insert_with(|| holder(pid, ours));
-            }
+        let ids: Vec<String> = procs.open_files(pid).iter().filter_map(|f| held(&home, f)).collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let l = holder(pid, ours, procs.argv(pid).as_deref().map_or("codex", entrypoint));
+        for id in ids {
+            out.entry(id).or_insert_with(|| l.clone());
         }
     }
     out
 }
 
-#[cfg(not(target_os = "linux"))]
-fn live(_: &Path, _: &Ours) -> HashMap<String, Live> {
-    HashMap::new()
+/// What a `codex` process is, by its command line: `cli` for the TUI at a
+/// terminal's prompt (`codex`, `codex resume`, `codex fork`), as Claude
+/// Code's is, which Move here may stop; else its subcommand: `app-server`
+/// (the Codex app, an editor), `exec`, `mcp-server`, never stopped from
+/// here. Any of those words anywhere counts, so a TUI is never mistaken
+/// for one when a flag's value comes first.
+fn entrypoint(argv: &[String]) -> &'static str {
+    for a in argv.iter().skip(1) {
+        match a.as_str() {
+            "app-server" => return "app-server",
+            "exec" | "e" => return "exec",
+            "mcp-server" | "mcp" => return "mcp-server",
+            _ => {}
+        }
+    }
+    "cli"
 }
 
 /// The thread an open file under `home` belongs to: its writer lock, or
-/// one of its rollouts. Only Linux's `live` asks.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+/// one of its rollouts.
 fn held(home: &Path, file: &Path) -> Option<String> {
     let rest = file.strip_prefix(home).ok()?;
     let name = rest.file_name()?.to_str()?;
@@ -362,13 +414,12 @@ fn held(home: &Path, file: &Path) -> Option<String> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn holder(pid: u32, ours: &Ours) -> Live {
+fn holder(pid: u32, ours: &Ours, entrypoint: &str) -> Live {
     let (pane, block) = ours.holder(pid).unwrap_or_else(|| super::scope_of(pid));
     let mut l = Live {
         pid,
         kind: "interactive".into(),
-        entrypoint: "codex".into(),
+        entrypoint: entrypoint.into(),
         status: String::new(),
         pane,
         block,
@@ -377,6 +428,9 @@ fn holder(pid: u32, ours: &Ours) -> Live {
         cwd: crate::procinfo::cwd(pid).map(|d| d.display().to_string()),
         started: 0,
     };
+    if l.pane.is_none() && l.block.is_none() && l.entrypoint == "cli" {
+        l.terminal = super::moving::terminal_of(pid).map(str::to_owned);
+    }
     l.place = l.place();
     l
 }
@@ -547,11 +601,102 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
+    /// A process table to ask: pid → (comm, argv, open files).
+    #[derive(Default)]
+    struct Fake(HashMap<u32, (&'static str, Vec<&'static str>, Vec<PathBuf>)>);
+
+    impl Procs for Fake {
+        fn pids(&self) -> Vec<u32> {
+            self.0.keys().copied().collect()
+        }
+        fn comm(&self, pid: u32) -> Option<String> {
+            self.0.get(&pid).map(|p| p.0.to_owned())
+        }
+        fn argv(&self, pid: u32) -> Option<Vec<String>> {
+            self.0.get(&pid).map(|p| p.1.iter().map(|a| a.to_string()).collect())
+        }
+        fn open_files(&self, pid: u32) -> Vec<PathBuf> {
+            self.0.get(&pid).map(|p| p.2.clone()).unwrap_or_default()
+        }
+    }
+
+    /// #2079, the same on every OS: whichever `codex` holds a thread's
+    /// writer lock or rollout open has it; what it is says whether Move
+    /// here may stop it.
+    #[test]
+    fn whoever_holds_a_thread_has_it() {
+        let root = tmp("fake");
+        let home = root.join("codex");
+        std::fs::create_dir_all(&home).unwrap();
+        let real = std::fs::canonicalize(&home).unwrap();
+        let lock = |id: &str| real.join(format!("thread-writer-locks/{id}.lock"));
+        let (a, b, c, d) = ("0aaa", "0bbb", "0ccc", "0ddd");
+        let rollout = real.join(format!("sessions/2026/12/09/rollout-2026-12-09T10-00-00-{b}.jsonl"));
+        // Pids no OS hands out, so asking about their parents finds none.
+        const P: u32 = 999_000_000;
+        let mut procs = Fake::default();
+        // The TUI, resumed, with flags before the subcommand.
+        procs.0.insert(
+            P + 10,
+            (
+                "codex",
+                vec!["codex", "-m", "gpt-6.1-sol", "resume", a],
+                vec![lock(a), real.join("thread-writer-locks/.coordination.lock")],
+            ),
+        );
+        // The TUI from npm: node runs the native binary, which holds it.
+        procs
+            .0
+            .insert(P + 11, ("node", vec!["node", "/usr/lib/node_modules/@openai/codex/bin/codex.js"], vec![lock(b)]));
+        procs.0.insert(P + 12, ("codex", vec!["/usr/lib/node_modules/@openai/codex/vendor/codex"], vec![rollout]));
+        // The Codex app's (or an editor's) server, and an exec run.
+        procs.0.insert(
+            P + 20,
+            ("codex", vec!["/Applications/Codex.app/Contents/Resources/codex", "app-server"], vec![lock(c)]),
+        );
+        procs.0.insert(P + 30, ("codex", vec!["codex", "exec", "--json", "fix it"], vec![lock(d)]));
+        // Not Codex, holding one anyway; and a Codex with another home's.
+        procs.0.insert(P + 40, ("vim", vec!["vim"], vec![lock("0eee")]));
+        procs.0.insert(
+            P + 50,
+            ("codex", vec!["codex"], vec![PathBuf::from("/elsewhere/.codex/thread-writer-locks/0fff.lock")]),
+        );
+
+        let mut ours = Ours::default();
+        ours.panes.insert(P + 12, 7);
+        let live = live(&home, &ours, &procs);
+        let mut ids: Vec<_> = live.keys().map(String::as_str).collect();
+        ids.sort();
+        assert_eq!(ids, [a, b, c, d]);
+        let (la, lb, lc, ld) = (&live[a], &live[b], &live[c], &live[d]);
+        assert_eq!((la.pid, la.entrypoint.as_str(), la.pane), (P + 10, "cli", None));
+        assert_eq!(la.place, format!("open in a terminal (pid {})", P + 10));
+        assert_eq!((lb.pid, lb.entrypoint.as_str(), lb.pane), (P + 12, "cli", Some(7)));
+        assert_eq!(lb.place, "open in pane %7");
+        assert_eq!(lc.entrypoint, "app-server");
+        assert_eq!(ld.entrypoint, "exec");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn what_a_codex_process_is() {
+        let e = |a: &[&str]| entrypoint(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(e(&["codex"]), "cli");
+        assert_eq!(e(&["codex", "resume", "0aaa"]), "cli");
+        assert_eq!(e(&["codex", "fork", "0aaa"]), "cli");
+        assert_eq!(e(&["codex", "-c", "model=x", "write a test"]), "cli");
+        assert_eq!(e(&["codex", "app-server", "--listen", "stdio://"]), "app-server");
+        assert_eq!(e(&["codex", "-c", "x=1", "exec", "go"]), "exec");
+        assert_eq!(e(&["codex", "e", "go"]), "exec");
+        assert_eq!(e(&["codex", "mcp-server"]), "mcp-server");
+    }
+
+    /// And with this machine's own process table: a stand-in named codex
+    /// holding the thread's writer lock open, as Codex does (Linux's
+    /// `/proc`, macOS's libproc).
+    #[cfg(unix)]
     #[test]
     fn a_process_holding_its_lock_is_live() {
-        // A stand-in named codex, holding the thread's writer lock open as
-        // Codex does.
         let root = tmp("live");
         let work = root.join("work");
         std::fs::create_dir_all(&work).unwrap();
@@ -581,10 +726,23 @@ mod tests {
                 })
             })
             .expect("live");
+        // Not ours: a terminal's, which Move here may stop.
+        let theirs = (0..50)
+            .find_map(|_| {
+                scan(&home, &mut HashMap::new(), &Ours::default()).remove(0).live.or_else(|| {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    None
+                })
+            })
+            .expect("live");
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!((live.pid, live.pane), (pid, Some(7)));
         assert_eq!(live.place, "open in pane %7");
+        assert_eq!((theirs.pid, theirs.entrypoint.as_str(), theirs.pane), (pid, "cli", None));
+        assert_eq!(theirs.cwd.map(|d| std::fs::canonicalize(d).unwrap()), Some(std::fs::canonicalize(&work).unwrap()));
+        // Gone: not live any more.
+        assert_eq!(scan(&home, &mut HashMap::new(), &Ours::default())[0].live, None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

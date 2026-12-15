@@ -19,3 +19,11 @@ export const HOSTED_MEANS =
 export function directUrls(d: { urls?: string[]; hosted?: unknown }): string[] {
   return d.hosted ? [] : (d.urls ?? []);
 }
+
+/** Whether control's rename (`/api/daemons/{id}/name`) takes the machine
+ * `id` among the directory's `daemons`: not a hosted one, which control
+ * keeps out of its machines (Arugula #2204: it answers "no such
+ * machine"). One it doesn't list is taken for a joined one. */
+export function renamesOnControl(daemons: { id: string; hosted?: unknown }[], id: string): boolean {
+  return !daemons.find((d) => d.id === id)?.hosted;
+}

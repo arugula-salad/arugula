@@ -1,12 +1,14 @@
 // Needs you, the one list (Arugula #1654; Lift 4, #1480): the project's
 // Inbox, the same rows and the same count on every page that draws it (the
-// Overview, a board, a Doc, Chat, Machines). Its asks, then To do (counted
-// too), then a teammate's asks folded into one line each ("2 asks for Jake
+// Overview, a board, a Doc, Chat, Machines). Its asks, then the reviews
+// asked of you (Arugula #1789), then To do (counted too), then a teammate's asks folded into one line each ("2 asks for Jake
 // ›"). A page's own rows (`here`: this board's) come first under its label;
 // the rest follow, never hidden. Each is the Inbox's row (./needs), answered
 // in place, with its keys; what an agent put in a tab on this page (Lift 9)
 // says which and opens it. Its keys are the Overview's alone (`keyed`): elsewhere `j` `k` are the page's. Alerts (checks or a run failed) aren't here:
-// they're the board's and Running's, and the Inbox's. Cleared to zero, the
+// they're the board's and Running's, and the Inbox's. Invites to a team
+// (Arugula #1830) come first, counted, on every project's list: they're the
+// account's, not a project's (./team-invite-needs). Cleared to zero, the
 // section wins (kit/win.ts).
 
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -25,14 +27,17 @@ import { session as platform } from "../platform/session";
 import { useSubscribe } from "../shared/ui/hooks";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
+import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
+import { ShowAll } from "./home";
 
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
 
-export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean }) {
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false, cap }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; cap?: { rows: number; all: () => void } }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
+  const invites = useTeamInvites();
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
   // Folded to its line until it's clicked open, where the page asks (a Doc's, for reading).
@@ -51,14 +56,24 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const isHere = (i: InboxItem) => !!here?.has(i);
   const first = (l: InboxItem[]) => [...l.filter(isHere), ...l.filter((i) => !isHere(i))];
   const mine = all.filter((i) => !forTeammate(i, me));
-  const asks = first(mine.filter((i) => i.kind !== "todo"));
+  // Arugula #1789: the reviews asked of you are their own group, after the asks and before To do, and only there.
+  const isReview = (i: InboxItem) => i.kind === "review_request";
+  const asks = first(mine.filter((i) => i.kind !== "todo" && !isReview(i)));
+  const toReview = first(mine.filter(isReview));
   const todos = first(mine.filter((i) => i.kind === "todo"));
-  const theirs = byTeammate(all, me);
-  const shownAsks = more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
-  const folded = asks.length - shownAsks.length;
-  needs.order([...shownAsks, ...todos, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+  const everyones = byTeammate(all, me);
+  // Cut short (a phone's Home, Arugula #2115): its first `cap.rows` rows, then "Show all".
+  const kept = cap && new Set([...asks, ...toReview, ...todos].slice(0, cap.rows));
+  const keep = (l: InboxItem[]) => (kept ? l.filter((i) => kept.has(i)) : l);
+  const theirs = kept ? [] : everyones;
+  const hidden = kept ? asks.length + toReview.length + todos.length - kept.size + everyones.length : 0;
+  const shownAsks = kept ? keep(asks) : more ? asks : asks.slice(0, Math.max(SHOWN, asks.filter(isHere).length));
+  const folded = kept ? 0 : asks.length - shownAsks.length;
+  const reviews = keep(toReview);
+  const todo = keep(todos);
+  needs.order([...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
-  const count = needsCount(live, me);
+  const count = needsCount(live, me) + invites.length;
   // The count going from some to none, in this project, is a win; an ask
   // that comes in once it's read slides in (kit/news.ts).
   const box = useRef<HTMLDivElement>(null);
@@ -82,7 +97,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             <span class="m-meta" data-needs-count>
               {count || ""}
             </span>
-            <span class="k-needs-top">{top?.title ?? "Nothing needs you."}</span>
+            <span class="k-needs-top">{invites[0] ? `Join ${invites[0].name}` : (top?.title ?? "Nothing needs you.")}</span>
             <ChevronIcon dir="down" size="xs" />
           </button>
         </Surface>
@@ -103,11 +118,14 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </button>
           )}
         </header>
-        {asks.length === 0 && todos.length === 0 ? (
-          <p class="k-needs-quiet" data-needs-none>
-            <Shapes />
-            Nothing needs you.
-          </p>
+        <TeamInviteNeeds invites={invites} toast={toast} />
+        {asks.length === 0 && todo.length === 0 && reviews.length === 0 ? (
+          invites.length === 0 && (
+            <p class="k-needs-quiet" data-needs-none>
+              <Shapes />
+              Nothing needs you.
+            </p>
+          )
         ) : hereAsks.length > 0 ? (
           <>
             <p class="k-needs-sub m-meta" data-needs-here>
@@ -125,12 +143,20 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             {folded} more <ChevronIcon dir="right" size="xs" />
           </button>
         )}
-        {todos.length > 0 && (
+        {reviews.length > 0 && (
+          <>
+            <header class="k-needs-head" data-needs-reviews>
+              <h3>Needs your review</h3>
+            </header>
+            <NeedList label="Needs your review">{reviews.map((i) => row(i))}</NeedList>
+          </>
+        )}
+        {todo.length > 0 && (
           <>
             <header class="k-needs-head" data-needs-todo>
               <h3>To do</h3>
             </header>
-            <NeedList label="To do">{todos.map((i) => row(i))}</NeedList>
+            <NeedList label="To do">{todo.map((i) => row(i))}</NeedList>
           </>
         )}
         {theirs.map(([who, list]) => (
@@ -145,6 +171,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             </Row>
           </div>
         ))}
+        {cap && hidden > 0 && <ShowAll hook="needs" open={cap.all} />}
       </Surface>
     </div>
   );

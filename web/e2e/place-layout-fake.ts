@@ -18,6 +18,8 @@ export interface FakeLayouts {
   lead(pane: Partial<LayoutNewPane> & Pick<LayoutNewPane, "kind" | "ref" | "title">, intent?: "beside" | "for_you", inPlaceOf?: string): Promise<{ pane: string; tab: string }>;
   /** Say the record changed, without changing it (the stream again). */
   say(): Promise<void>;
+  /** Refuse the page's next change it matches, with this reason (409), leaving the record as it is. */
+  refuse?: (c: LayoutChange) => string | null;
 }
 
 /** `pins: false`: a platform from before pins (Arugula #1607), whose record has no `pinned`. */
@@ -178,6 +180,8 @@ export async function fakeLayouts(page: Page, place: string, { pins = true }: { 
     if (r.request().method() === "GET") return r.fulfill({ json: f.layout });
     const c = r.request().postDataJSON() as LayoutChange;
     f.posted.push(c);
+    const no = f.refuse?.(c);
+    if (no) return r.fulfill({ status: 409, json: { error: no } });
     const out = apply(c, false);
     // As control does: a tab that waits no more is no longer an Inbox item, and the stream says so.
     if (c.op === "seen")

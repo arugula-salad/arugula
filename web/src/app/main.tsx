@@ -37,7 +37,7 @@ import { go, pathOf } from "../platform/router";
 import { controlOrigin, session } from "../platform/session";
 import { fromControl } from "../shared/machine-paths";
 import type { PlatformApi } from "../shared/platform-api";
-import { appAgentPanel, appNeedsYou, appDocLinks, appInbox, appInboxPane, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appOpenForge, appRunning } from "./machines";
+import { appAgentPanel, appChiefLive, appNeedsYou, appDocLinks, appInbox, appInboxPane, appMachineDocs, appMachines, appOverview, appOwnPane, appMachinePanes, appOpenForge, appRunning } from "./machines";
 import { appLive } from "./live";
 import { appMachineSettings } from "./settings";
 import { AppSession } from "./session";
@@ -87,6 +87,8 @@ const api: PlatformApi = {
   Inbox: appInbox(appSession),
   InboxPane: appInboxPane(appSession),
   AgentPanel: appAgentPanel(appSession),
+  // How the chief of staff stands, for its room in chat (Arugula #1880).
+  chiefLive: appChiefLive(appSession),
   NeedsYou: appNeedsYou(appSession),
   Running: appRunning(appSession),
   machineDocs: appMachineDocs(appSession),

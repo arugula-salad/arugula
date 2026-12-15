@@ -3,6 +3,7 @@
 //! terminals; clients attach over WebSocket.
 
 mod access;
+pub mod acting;
 mod acl {
     pub(crate) use crate::acl_api as api;
     pub use arugula_mux::acl::*;
@@ -21,8 +22,11 @@ mod block_calls;
 mod block_channel;
 pub mod browser;
 mod callers;
+pub mod calls;
+pub mod characters;
 mod chat_readers;
 pub mod chief;
+pub mod chief_recipe;
 use arugula_mux::classify;
 pub mod control;
 // Windows panes on a pseudoconsole (M56).
@@ -37,6 +41,7 @@ pub mod forge_wait;
 pub mod forges;
 pub mod fs;
 pub mod git_remote;
+pub mod guided_clips;
 // The gates a forge block and Labs' blocks raise.
 pub mod gate;
 mod hand;
@@ -68,6 +73,7 @@ mod machine_token;
 pub mod mcp;
 mod remote_log;
 pub mod schedules;
+pub mod watch_owners;
 use arugula_mux::mux;
 pub mod ops;
 use arugula_mux::osc;
@@ -244,6 +250,11 @@ impl mux::PaneGone for NoUploads {
 fn start_background(app: &std::sync::Arc<server::App>) {
     // Control hears what the agent blocks' rows on a board should say.
     crate::task::spawn(board_state::keep_reporting(app.clone()));
+    // Arugula #2173: a call this machine transcribed that ended with no
+    // summary (it restarted or updated mid-call) gets one.
+    if calls::can(app.control.state_dir()) {
+        calls::catch_up_summaries(app, calls::summaries_first());
+    }
     // M70: uploads older than a day go, from now.
     #[cfg(unix)]
     crate::task::spawn(upload::keep_sweeping());
@@ -1282,6 +1293,8 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     crate::task::spawn(turn_failures::keep_posting(app.clone(), failed_rx));
     // The watches it holds itself, on its own panes and blocks.
     crate::task::spawn(local_watches::keep(app.clone()));
+    // A conversation's watches end with it (Arugula #1925).
+    crate::task::spawn(watch_owners::keep(app.clone()));
     // Its schedules, on a clock (Arugula #1768).
     crate::task::spawn(schedules::keep(app.clone()));
     // What the inbox still holds from before a restart is a card again (#551).
@@ -1301,8 +1314,10 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     // (Arugula #1284).
     let first_dial = args.hosted.then(|| control.hold_dial());
     control.start(app.clone());
+    acting::start(control.clone());
     session_project::start(app.clone());
     session_holds::start(app.clone());
+    guided_clips::start(control.clone());
     if let Some(first_dial) = first_dial {
         hosted::start(&app, state_dir.clone(), args.control_url.clone(), first_dial);
     }
@@ -1342,6 +1357,9 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         let _ = tcp.set_nodelay(true);
     });
     info!(addr = %args.listen, "listening");
+    // Listened for before anything answers (#2034): a SIGTERM once the
+    // socket answers saves, even before the last select first polls.
+    let signalled = signalled()?;
     #[cfg(unix)]
     {
         // The CLI's socket: replace a stale one from a previous run.
@@ -1372,10 +1390,17 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         crate::task::spawn(axum::serve(local, server::local_router(app.clone())).into_future());
     }
     info!(socket = %socket.display(), "listening");
+    // In a debug build, `ARUGULA_SERVE_PAUSE_MS` holds it here, answering
+    // on its socket before the select below (for tests: a stop then, #2034).
+    if cfg!(debug_assertions)
+        && let Some(ms) = std::env::var("ARUGULA_SERVE_PAUSE_MS").ok().and_then(|v| v.parse::<u64>().ok())
+    {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
     sys::notify("READY=1");
     tokio::select! {
         r = axum::serve(listener, server::router(app).into_make_service_with_connect_info::<SocketAddr>()) => r?,
-        _ = signalled() => {
+        _ = signalled => {
             sys::notify("STOPPING=1");
             info!("shutting down: saving every pane");
             mux.shutdown().await;
@@ -1390,32 +1415,37 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
 /// `POST /api/daemon/stop` (on the local socket): stop as on a signal.
 static STOP: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-/// Windows: Ctrl-C, the console closing, logoff or shutdown.
+/// Windows: Ctrl-C, the console closing, logoff or shutdown. Listened
+/// for from the call; the future waits for one.
 #[cfg(windows)]
-async fn signalled() {
+fn signalled() -> std::io::Result<impl std::future::Future<Output = ()>> {
     use tokio::signal::windows;
-    let (mut close, mut shutdown, mut logoff) = (
-        windows::ctrl_close().expect("ctrl_close"),
-        windows::ctrl_shutdown().expect("ctrl_shutdown"),
-        windows::ctrl_logoff().expect("ctrl_logoff"),
-    );
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = STOP.notified() => {}
-        _ = close.recv() => {}
-        _ = shutdown.recv() => {}
-        _ = logoff.recv() => {}
-    }
+    let (mut c, mut close, mut shutdown, mut logoff) =
+        (windows::ctrl_c()?, windows::ctrl_close()?, windows::ctrl_shutdown()?, windows::ctrl_logoff()?);
+    Ok(async move {
+        tokio::select! {
+            _ = c.recv() => {}
+            _ = STOP.notified() => {}
+            _ = close.recv() => {}
+            _ = shutdown.recv() => {}
+            _ = logoff.recv() => {}
+        }
+    })
 }
 
+/// SIGTERM or SIGINT, handled from the call (their default kills the
+/// daemon unsaved); the future waits for one.
 #[cfg(unix)]
-async fn signalled() {
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM");
-    tokio::select! {
-        _ = tokio::signal::ctrl_c() => {}
-        _ = STOP.notified() => {}
-        _ = term.recv() => {}
-    }
+fn signalled() -> std::io::Result<impl std::future::Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (mut term, mut int) = (signal(SignalKind::terminate())?, signal(SignalKind::interrupt())?);
+    Ok(async move {
+        tokio::select! {
+            _ = int.recv() => {}
+            _ = STOP.notified() => {}
+            _ = term.recv() => {}
+        }
+    })
 }
 
 /// Checks of the whole daemon, with every feature crate registered: the

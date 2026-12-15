@@ -9,9 +9,7 @@
 use crate::agentd;
 
 use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -24,12 +22,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 /// Built once per run: `ls` is polled, and a `cargo build` per poll (each
 /// waiting on cargo's lock under a full test run) made a poll take seconds.
 fn cli_bin() -> &'static Path {
-    static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| {
-        let status = Command::new(env!("CARGO")).args(["build", "-q", "-p", "arugula"]).status().unwrap();
-        assert!(status.success(), "building the CLI");
-        Path::new(env!("CARGO_BIN_EXE_arugulad")).with_file_name("arugula")
-    })
+    arugula_testkit::arugula_cli!()
 }
 
 fn ls(d: &Daemon) -> Vec<Value> {

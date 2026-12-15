@@ -80,6 +80,95 @@ fn an_agent_with_no_account_is_woken_when_another_goes_idle() {
     assert_eq!(mcp.call("watch", json!({ "kind": "list" })).unwrap()["watches"], json!([]));
 }
 
+/// How long a conversation is in no pane before it's over, here.
+const GRACE_MS: &str = "1500";
+
+fn grace_daemon() -> Daemon {
+    Daemon::child_env(&[], &[("ARUGULA_WATCH_OWNER_GRACE_MS", GRACE_MS)])
+}
+
+/// Arugula #1925: a session's watches end with it. The watching block's
+/// conversation is over when its pane closes, so its watch is gone, and
+/// nothing is left that no session could take or cancel.
+#[test]
+fn a_closed_sessions_watches_end_with_it() {
+    let d = grace_daemon();
+    let watcher = d.open("hello");
+    d.wait(watcher, "idle");
+    let worker = d.open("hello");
+    let mcp = Mcp::bridge(&d, Some(watcher));
+    // What the worker never does here, so it stays live.
+    let made = mcp
+        .call("watch", json!({ "kind": "create", "event": "agent.needs_input", "match": { "pane": worker } }))
+        .unwrap();
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    drop(mcp);
+    let anyone = Mcp::bridge(&d, None);
+    let live = || anyone.call("watch", json!({ "kind": "list", "all": true })).unwrap()["watches"].clone();
+    assert_eq!(live()[0]["id"], id);
+
+    d.post(&format!("/api/panes/{watcher}/close"), json!({}));
+    d.wait_for("its watch to end", || live() == json!([]));
+    let kept = std::fs::read_to_string(d.state.join("local-watches.json")).unwrap_or_default();
+    assert!(!kept.contains(&id), "{kept}");
+}
+
+/// A `claude` in front of a new terminal, as the daemon names its
+/// process: it reads what's typed, and does nothing else.
+#[cfg(unix)]
+fn terminal_with_claude(d: &Daemon) -> u64 {
+    let root = d.state.join("fake-claude");
+    std::fs::create_dir_all(&root).unwrap();
+    let script = root.join("claude");
+    std::fs::write(&script, "#!/bin/bash\nwhile IFS= read -r l; do :; done\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let pane = d.post("/api/run", json!({ "command": "exec bash --norc" }))["pane"].as_u64().unwrap();
+    let info = || d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == pane).cloned().unwrap_or_default();
+    d.wait_for("the shell", || info()["running"] == true);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    d.post(&format!("/api/panes/{pane}/send"), json!({ "text": script.display().to_string(), "enter": true }));
+    d.wait_for("claude in front", || info()["unhooked"] == true);
+    pane
+}
+
+/// Claude Code's hooks in `pane` say it holds conversation `id`, and a
+/// prompt starts its turn, as `arugula hook` would.
+#[cfg(unix)]
+fn claude_turn(d: &Daemon, pane: u64, id: &str) {
+    for event in ["SessionStart", "UserPromptSubmit"] {
+        d.post(&format!("/api/panes/{pane}/hook"), json!({ "hook_event_name": event, "session_id": id }));
+    }
+}
+
+/// Arugula #1925, in a terminal: Claude Code there, known by its hooks,
+/// holds its conversation, so its watch stays past the grace. A new
+/// conversation in the same pane (a takeover, `/clear`) ends it.
+#[cfg(unix)]
+#[test]
+fn a_terminals_conversation_keeps_its_watches_until_another_takes_its_pane() {
+    let d = grace_daemon();
+    let term = terminal_with_claude(&d);
+    let target = d.open("hello");
+    claude_turn(&d, term, "conv-a");
+    let mcp = Mcp::bridge(&d, Some(term));
+    let made = mcp
+        .call("watch", json!({ "kind": "create", "event": "agent.needs_input", "match": { "pane": target } }))
+        .unwrap();
+    let id = made["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    assert_eq!(mcp.call("watch", json!({ "kind": "list" })).unwrap()["watches"][0]["id"], id);
+    let anyone = Mcp::bridge(&d, None);
+    let live = || anyone.call("watch", json!({ "kind": "list", "all": true })).unwrap()["watches"].clone();
+
+    // Past the grace, with its turn seen: still its.
+    std::thread::sleep(std::time::Duration::from_millis(4_000));
+    claude_turn(&d, term, "conv-a");
+    std::thread::sleep(std::time::Duration::from_millis(2_000));
+    assert_eq!(live()[0]["id"], id, "the terminal holds its conversation");
+
+    claude_turn(&d, term, "conv-b");
+    d.wait_for("the old conversation's watch to end", || live() == json!([]));
+}
+
 /// `wait` with one of this machine's events
 /// (https://app.arugula.io/issues/iss_1545620a176cab44b21084c27493241e): a
 /// short-lived watch, answered "still running" at its time with the watch

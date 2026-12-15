@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { acceptHosted, acceptHostedHolding, closedBody, delegationId } from "../src/shell/e2e/hosted.ts";
 import { ClosureStore, HELD_CLOSURES } from "../src/shell/team-rosters.ts";
-import { directUrls } from "../src/shared/hosted.ts";
+import { directUrls, renamesOnControl } from "../src/shared/hosted.ts";
 
 const f = JSON.parse(readFileSync(new URL("./hosted.fixture.json", import.meta.url), "utf8"));
 const mine = { account: { account: "acct1", root: f.root.device }, certs: [f.root], revocations: [] };
@@ -169,4 +169,14 @@ test("a hosted machine has no direct URLs to try; a joined one keeps its own", (
   assert.deepEqual(directUrls(hosted), []);
   assert.deepEqual(directUrls({ urls: ["http://geek:7681"] }), ["http://geek:7681"]);
   assert.deepEqual(directUrls({ urls: ["http://geek:7681"], hosted: undefined }), ["http://geek:7681"]);
+});
+
+test("control renames a joined machine, never a hosted one (Arugula #2204)", () => {
+  const daemons = [
+    { id: "geek0000", urls: [] },
+    { id: "box00000", urls: [], hosted: { project: "prj_1", workspace: "hw_1", role: "owner" } },
+  ];
+  assert.equal(renamesOnControl(daemons, "geek0000"), true);
+  assert.equal(renamesOnControl(daemons, "box00000"), false);
+  assert.equal(renamesOnControl(daemons, "other000"), true);
 });

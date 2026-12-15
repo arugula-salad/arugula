@@ -11,6 +11,9 @@ inputs:
   cache-key:
     description: The build, Ghostty and Playwright caches' key; jobs that build different things keep different caches
     required: true
+  workspaces:
+    description: rust-cache's workspaces (its "DIR -> TARGET" lines); a job building another workspace, such as native/core, names its own
+    default: ". -> target"
 runs:
   using: composite
   steps:
@@ -118,6 +121,7 @@ runs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         key: ${{ inputs.cache-key }}
+        workspaces: ${{ inputs.workspaces }}
     # Ghostty's checkout and Zig's caches (.github/actions/setup's, #868).
     - name: Ghostty's cache
       shell: bash

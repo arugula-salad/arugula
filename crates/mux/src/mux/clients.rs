@@ -435,6 +435,7 @@ impl Daemon {
                     self.queued.gone(pane);
                     self.midturn_told.remove(&pane);
                     self.last_tools.remove(&pane);
+                    self.turn_heard.remove(&pane);
                     self.live.remove(&pane);
                     self.live_pid.remove(&pane);
                     self.links.remove(&pane);

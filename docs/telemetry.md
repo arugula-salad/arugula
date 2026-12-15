@@ -24,10 +24,14 @@ They work with the daemon stopped. A running daemon follows within a minute.
 daemon, and on the file when no daemon runs.
 
 The web client and the desktop app ask the machine's owner once, with a card
-in the corner (M103), and the `arugula` CLI asks once (below). Both write the
+above the panes (M103), and the `arugula` CLI asks once (below). Both write the
 same file, through the `telemetry.get` and `telemetry.set` operations (`GET`
 and `PUT /api/telemetry`, owner only). The card's *What's sent* shows the
-preview below. Closing it without answering asks again on the next load.
+preview below. The card never comes before your own work has run: on every
+launch it waits until an agent's turn (Claude Code's, say) has ended in a
+pane there, so the first screen never asks, and it sits above the panes,
+which make room for it, never over one. Closing it without answering
+asks again on a later launch, after work has run again.
 Control's page asks about the account first (M104). Once that's answered (or
 from a control that doesn't ask), each machine the person owns asks once, as
 it's shown there. A read-only link never asks. *Usage and crash reports…* in
@@ -146,13 +150,11 @@ Once on, the preview looks like this:
   away (`telemetry.note`, owner only; nothing is kept while it's off, and
   one note adds at most 1,000 to a count). Control's page sends its own to
   control instead (M104), never to the machine.
-- **`would_refuse`** (in a `daily`, only when there are any): block
-  methods a block answered that its kind doesn't declare (#1796), as
-  `KIND.METHOD.WHO`, such as `forge.hold.guest`, and how many times.
-  `WHO` is `owner`, `agent` (on the owner's CLI), `team-owner` or `guest`,
-  never who. Only our own method names: a call a block has no method for
-  isn't counted. At most 64 a day. They show what refusing undeclared
-  methods would refuse, before it does.
+- **`would_refuse`** (in a `daily`): no longer sent. Daemons from
+  v0.70.205 until undeclared block methods were refused (#1796) counted
+  the methods a block answered that its kind didn't declare, as
+  `KIND.METHOD.WHO`, such as `forge.hold.guest` (`WHO` is `owner`,
+  `agent`, `team-owner` or `guest`, never who), at most 64 a day.
 - **Clients** by where: the desktop app's window says it's the app (its
   webview's User-Agent is a browser's), so it counts as `desktop`.
 - **`crashes`**: the panics of `arugulad`, `arugula` and the desktop app,

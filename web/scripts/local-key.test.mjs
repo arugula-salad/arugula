@@ -15,9 +15,11 @@ test("only this page's own daemon is ours", () => {
     assert.equal(ownUrl(u, page), null, u);
 });
 
-test("the key goes to the daemon's API and its ways to other hosts, not other paths", () => {
-  for (const u of ["/api/host", "/ws", "ws://127.0.0.1:7681/ws?surface=web", "/h/box/api/panes", "/h/box/ws", "/tunnel/box/api/host", "/tunnel/box/ws"]) assert.ok(ownApiUrl(u, page), u);
-  for (const u of ["/", "/assets/x.js", "/auth?next=/", "/share/abc", "/h/box/", "/h/box/other", "/wsx", "/apix", "/control.json", "http://127.0.0.1:9000/api/host"]) assert.equal(ownApiUrl(u, page), null, u);
+// The ways through to other hosts (/h/<host>/, /tunnel/<host>/) are gone
+// with the older machine model (#2185, #2197): the key doesn't go there.
+test("the key goes to the daemon's API, not other paths", () => {
+  for (const u of ["/api/host", "/ws", "ws://127.0.0.1:7681/ws?surface=web"]) assert.ok(ownApiUrl(u, page), u);
+  for (const u of ["/h/box/api/panes", "/h/box/ws", "/tunnel/box/api/host", "/tunnel/box/ws", "/", "/assets/x.js", "/auth?next=/", "/share/abc", "/h/box/", "/h/box/other", "/wsx", "/apix", "/control.json", "http://127.0.0.1:9000/api/host"]) assert.equal(ownApiUrl(u, page), null, u);
   assert.equal(keyedSocketUrl("ws://127.0.0.1:7681/share/abc/ws", page, "ilp_k"), "ws://127.0.0.1:7681/share/abc/ws");
 });
 

@@ -20,7 +20,9 @@
 import { render, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
-import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent } from "../../shared/proto";
+import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent, ReviewThreads } from "../../shared/proto";
+import { gateWords, needsWords, yoursWords } from "./merge-gate";
+import { mergeSays } from "./merge-says";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -672,9 +674,9 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     if (await call("review", { event, body: body.trim() || undefined }, "couldn't review")) setReviewing(null);
   };
   const files: ReviewSource = {
-    files: async () => {
+    files: async (since) => {
       try {
-        const res = await client.request("POST", `/api/blocks/${id}/call/files`, {});
+        const res = await client.request("POST", `/api/blocks/${id}/call/files`, since ? { since } : {});
         const j = await res.json<PrFiles & { error?: string }>();
         return res.ok ? j : (j.error ?? `couldn't read them (${res.status})`);
       } catch {
@@ -684,6 +686,21 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
     pending,
     add: mayWrite ? (c) => client.api(`/api/blocks/${id}/call/line_comment`, c, "couldn't hold that comment") : undefined,
     drop: mayWrite ? (pid) => client.api(`/api/blocks/${id}/call/unpend`, { id: pid }, "couldn't remove that comment") : undefined,
+    // Arugula #1789: the threads already on it, and a person's Reply.
+    threads: async () => {
+      try {
+        const res = await client.request("POST", `/api/blocks/${id}/call/threads`, {});
+        const j = await res.json<ReviewThreads & { error?: string }>();
+        return res.ok ? j : (j.error ?? `couldn't read them (${res.status})`);
+      } catch {
+        return "couldn't reach the daemon";
+      }
+    },
+    reply: mayWrite ? (to, body) => client.api(`/api/blocks/${id}/call/reply`, { to, body }, "couldn't send the reply") : undefined,
+    viewed: s?.viewed ?? [],
+    view: mayWrite ? (path, sha, on) => client.api(`/api/blocks/${id}/call/viewed`, { path, sha, on }, "couldn't mark it") : undefined,
+    keysWhen: inBlock(id),
+    lastReview: lastReviewed(s),
   };
   // UI audit #178, #196, #427, Arugula #1629: Merge opens a sheet of the
   // ways the repository allows; picking one doesn't merge, its Confirm
@@ -830,6 +847,17 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
 }
 
 /** Whether focus is in this block, for its keys. */
+/** The commit of the reader's last review of the PR, when the head has
+ * moved on since (Arugula #1789): what "Since your review" compares from. */
+function lastReviewed(s: ForgeState | null): string | undefined {
+  const me = s?.me?.toLowerCase();
+  const pr = s?.pr;
+  if (!me || !pr) return undefined;
+  const mine = pr.reviews.filter((r) => r.author?.toLowerCase() === me && r.commit).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const commit = mine.at(-1)?.commit ?? undefined;
+  return commit && commit !== pr.item.head.sha ? commit : undefined;
+}
+
 const inBlock = (id: PaneId) => () => !!document.activeElement?.closest(`[data-forge-block="${id}"]`);
 
 /** Merge's sheet (#427, Arugula #1629): the ways the repository allows,
@@ -839,6 +867,8 @@ function MergeSheet({ s, go, close }: { s: ForgeState; go: (style: string) => Pr
   const styles = mergeStyles(s.provider, s.merge_styles);
   const [picked, setPicked] = useState<string | null>(null);
   const style = picked && styles.some(([v]) => v === picked) ? picked : styles[0]![0];
+  const queue = s.merge_queue === true;
+  const base = s.pr?.item.base.branch || "its base";
   return (
     <Sheet title={`Merge #${s.number}`} onClose={close}>
       <div
@@ -855,11 +885,15 @@ function MergeSheet({ s, go, close }: { s: ForgeState; go: (style: string) => Pr
             <Mark state="waits" /> Held by {s.hold.by}: {s.hold.reason}
           </p>
         )}
-        <Choice label="How to merge" options={styles.map(([id, label]) => ({ id, label }))} value={style} onChange={setPicked} />
-        {!s.merge_styles && <p class="m-meta forge-merge-note">Checking the repository's methods…</p>}
+        {/* Arugula #1789: a branch with a merge queue merges it the queue's way: no method to pick. */}
+        {!queue && <Choice label="How to merge" options={styles.map(([id, label]) => ({ id, label }))} value={style} onChange={setPicked} />}
+        {!queue && !s.merge_styles && <p class="m-meta forge-merge-note">Checking the repository's methods…</p>}
+        <p class="m-meta forge-merge-note" data-merge-says>
+          {mergeSays(base, s.merge_queue, s.provider === "github", mergeWord(style))}
+        </p>
         <div class="k-row-actions">
           <Button kind="primary" keys="↵" data-merge-confirm onClick={() => void go(style)}>
-            Confirm {mergeWord(style)}
+            {queue ? "Add to the merge queue" : `Confirm ${mergeWord(style)}`}
           </Button>
           <Button data-merge-cancel onClick={close}>
             Cancel
@@ -925,10 +959,13 @@ function nextStep(
       ),
     };
   }
+  // Arugula #1789: what the reviews still need, and whether yours counts.
+  const needs = s.gate ? needsWords(s.gate) : null;
+  const yours = s.gate?.decision === "review_required" ? yoursWords(s.gate.yours) : null;
   if (s.wants.some((w) => w.kind === "review")) {
     return {
       tone: "warn",
-      text: "Your review is asked for",
+      text: needs ? `Your review is asked for. ${needs}${yours ? `; ${yours}` : ""}` : "Your review is asked for",
       actions: mayWrite && (
         <>
           <Button kind="primary" keys="a" data-approve-review disabled={busy !== null} onClick={() => void on.review("approve")}>
@@ -965,6 +1002,9 @@ function nextStep(
   }
   // In the merge queue (#878): it merges when its group passes, so no Merge.
   if (it.queued) return { tone: "info", mark: "working", text: "In the merge queue: it merges when its group passes" };
+  // Arugula #1789: why GitHub won't merge it yet, in its words.
+  const gated = !it.draft && s.gate && gateWords(s.gate, it.base.branch);
+  if (gated && (it.blocked || s.gate!.state === "behind" || s.gate!.decision === "changes_requested")) return { tone: "info", mark: "waits", text: gated };
   const settled = !it.draft && it.mergeable === true && !it.blocked && !pr.checks.some((c) => [...FAILED, ...RUNNING].includes(c.state));
   if (settled && mayWrite) {
     return {
@@ -1006,7 +1046,7 @@ function prFacts(s: ForgeState, pr: Pr): ItemFact[] {
     // null is the forge still working it out
     facts.push(
       it.blocked
-        ? { kind: "mergeable", state: "blocked", reason: BLOCKED }
+        ? { kind: "mergeable", state: "blocked", reason: (s.gate && gateWords(s.gate, it.base.branch)) || BLOCKED }
         : { kind: "mergeable", state: it.mergeable === null ? "checking" : it.mergeable ? "clean" : "conflicts" },
     );
   } else if (it.state === "merged") {
@@ -1087,7 +1127,10 @@ function prTabs(s: ForgeState, pr: Pr, open: boolean, waiting: Draft[], files: R
     });
   }
   // An open PR leads with what needs doing (its checks), its Files after;
-  // a merged or closed one has nothing left to act on: its Activity first.
+  // one opened to review, or asking your review, leads with its Files
+  // (Arugula #1789); a merged or closed one has nothing left to act on: its
+  // Activity first.
+  if (open && (s.review || s.wants.some((w) => w.kind === "review"))) return tabs;
   if (open) return [...tabs.slice(1), tabs[0]!];
   return [...tabs.filter((x) => x.id === "activity"), ...tabs.filter((x) => x.id !== "activity")];
 }

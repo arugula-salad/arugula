@@ -1,6 +1,7 @@
 // First: this daemon's page key on the page's own requests (local-key.ts).
 import { startPageKey } from "./local-key";
 import { AgentDialogLayer, startAgent } from "./ui/agent-dialog";
+import { ClaudeSignInLayer, signInWithClaude } from "./ui/claude-signin";
 import { FeedbackLayer } from "../shared/ui/feedback";
 import { chat } from "../shared/chat-store";
 import { shellPlatformApi } from "./platform-api";
@@ -61,7 +62,8 @@ import { GoToLayer } from "../shared/kit/frame/goto";
 import { openDeveloper } from "./ui/developer";
 import { openGettingStarted, type Section } from "./ui/welcome";
 import { accountBackend, localBackend, setSeenBackend } from "../shared/seen";
-import { followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
+import { askAccount, followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
+import { watchWork } from "./ui/work-ran";
 
 // Served by Arugula control (M17), not a daemon: sign in, enroll this
 // browser, and reach daemons through end-to-end channels. A read-only link
@@ -253,6 +255,8 @@ const connect = () => {
   // Asked there, and on control's page once the account's question is out
   // of the way; never on a read-only link.
   followMachine(client, !info && !linkTarget, () => !linkTarget && (!session || session.telemetryAsked()));
+  // Both usage questions wait for the person's own work to run (#2157).
+  watchWork(client);
   // In control mode there's nothing to connect to until a daemon is known.
   if (!session || client.e2e) client.connect();
   if (session) {
@@ -311,8 +315,16 @@ function ControlRoot({ s }: { s: ControlSession }) {
   );
 }
 
-// The account's usage question comes and goes with its state.
-if (!linkTarget) session?.subscribe(() => machineTelemetryChanged());
+// The account's usage question comes and goes with its state, in the
+// machine's question's place (M104), first.
+if (!linkTarget && session) {
+  session.subscribe(() => machineTelemetryChanged());
+  askAccount({
+    due: () => session.askTelemetry(),
+    answer: (on) => void session.setTelemetry(on).catch(() => {}),
+    later: () => session.telemetryNotNow(),
+  });
+}
 // Every host at once (M25): a summaries-only connection to each, for the
 // swarm. The tab view above still connects for real to the one it shows.
 machines.startFleet();
@@ -325,6 +337,7 @@ const draw = () => {
       {session ? <ControlRoot key={client.base} s={session} /> : shell()}
       {!popAt && <OldLinkLanding key={client.base} client={client} />}
       <AgentDialogLayer />
+      <ClaudeSignInLayer />
       <AppearanceLayer />
       <FeedbackLayer />
       <MachineTelemetryLayer />
@@ -400,10 +413,10 @@ if (!linkTarget) void registerWorker(openPane);
 
 // M184: the platform page's hosted workspace opens its machine here
 // (`#machine=<id>`), and its + Agent Start an agent on it (`&agent`), once
-// the machine is in the list.
-const toMachine = /^#machine=([0-9A-Za-z_-]+)(&agent)?$/.exec(location.hash);
+// the machine is in the list; its Sign in with Claude (`&signin`, #2203).
+const toMachine = /^#machine=([0-9A-Za-z_-]+)(&agent)?(&signin)?$/.exec(location.hash);
 if (toMachine) {
-  const [, id, agent] = toMachine;
+  const [, id, agent, signin] = toMachine;
   const go = () => {
     const host = directory.list?.hosts.find((h) => h.id === id)?.name;
     if (!host) return false;
@@ -412,6 +425,12 @@ if (toMachine) {
       untilShown((c) => {
         if (!c.connected || directory.current !== host) return false;
         startAgent(c, {});
+        return true;
+      });
+    if (signin)
+      untilShown((c) => {
+        if (!c.connected || directory.current !== host) return false;
+        signInWithClaude(c);
         return true;
       });
     return true;

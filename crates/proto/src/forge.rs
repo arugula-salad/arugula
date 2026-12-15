@@ -681,6 +681,10 @@ pub struct ForgeState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pending>>", optional))]
     pub pending: Vec<Pending>,
+    /// Files marked viewed (Arugula #1789), each at its blob.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Viewed>>", optional))]
+    pub viewed: Vec<Viewed>,
     pub updated_ms: u64,
     pub polls: u64,
     /// M40: pokes heard (webhooks through control or straight here).
@@ -717,6 +721,85 @@ pub struct ForgeState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub hold: Option<Hold>,
+    /// Opened to review it (Arugula #1789): its Files lead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub review: bool,
+    /// Why GitHub will or won't merge an open PR, and whether your approval
+    /// counts (Arugula #1789). None until it's read, and on other forges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub gate: Option<MergeGate>,
+    /// Whether its base branch has a merge queue, so Merge joins it
+    /// (Arugula #1789); None until the forge has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub merge_queue: Option<bool>,
+}
+
+/// What stands between an open PR and its merge, as GitHub's GraphQL says
+/// (Arugula #1789): the review decision, the merge state, the approvals
+/// the base branch's rules ask for (branch protection or rulesets), and
+/// whether the reader's approval would count toward them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct MergeGate {
+    /// GitHub's `reviewDecision`. None when no review is required.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub decision: Option<ReviewDecision>,
+    /// GitHub's `mergeStateStatus`, lowercase: `behind`, `blocked`,
+    /// `clean`, `dirty`, `draft`, `has_hooks`, `unknown` or `unstable`.
+    pub state: String,
+    /// The approvals the rules ask for, the most any rule does; None when
+    /// the reader can't see the rules (or there are none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub needed: Option<u32>,
+    /// The approvals it has that count: the latest from people who can
+    /// write to the repository.
+    pub approvals: u32,
+    /// The rules ask a code owner's approval.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub code_owners: bool,
+    /// The code owners still asked: logins, and teams as `org/slug`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<String>>", optional))]
+    pub owners: Vec<String>,
+    /// Whether the reader's approval would count.
+    pub yours: YourApproval,
+}
+
+/// GitHub's `reviewDecision` on a pull request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewDecision {
+    Approved,
+    ChangesRequested,
+    ReviewRequired,
+}
+
+/// Whether the reader's approval counts toward a PR's merge (Arugula #1789).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum YourApproval {
+    /// It counts, as a code owner's too where one is asked.
+    Counts,
+    /// It counts toward the number, but a code owner's is still needed and
+    /// the reader isn't one.
+    NotOwner,
+    /// They approved it already, and it counts.
+    Given,
+    /// They opened it: GitHub doesn't count an author's approval.
+    Author,
+    /// They can't write to the repository, so it doesn't count.
+    CantWrite,
+    /// Not known (the read wasn't as them).
+    #[default]
+    Unknown,
 }
 
 // ------------------------------------------------------------- the methods
@@ -789,6 +872,19 @@ pub struct PrFile {
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub big: bool,
     pub hunks: Vec<PrHunk>,
+    /// Its blob at the head (Arugula #1789): a push that changes the file
+    /// changes it, so Viewed lets go.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sha: Option<String>,
+}
+
+/// A file of a PR marked viewed (Arugula #1789), at the blob it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Viewed {
+    pub path: String,
+    pub sha: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -804,6 +900,37 @@ pub struct PrHunk {
 pub struct PrFiles {
     pub files: Vec<PrFile>,
     /// The forge lists at most this many files: more weren't shown.
+    pub truncated: bool,
+}
+
+/// A comment in a pull request's review threads (Arugula #1789): on a line
+/// of its diff, or replying to one that is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReviewComment {
+    pub id: u64,
+    pub path: String,
+    /// Its line on `side` at the head; None when a later push moved the
+    /// line away (outdated).
+    pub line: Option<u32>,
+    pub side: Side,
+    pub author: Option<String>,
+    pub body: String,
+    /// When it was written (ms).
+    pub at: i64,
+    /// The thread's first comment, for a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reply_to: Option<u64>,
+    pub url: String,
+}
+
+/// `threads`: a pull request's review comments, oldest first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReviewThreads {
+    pub comments: Vec<ReviewComment>,
+    /// The forge lists at most this many: older ones weren't shown.
     pub truncated: bool,
 }
 

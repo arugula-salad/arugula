@@ -26,7 +26,7 @@ const projectName = (id: string) => owners(session.projects).flatMap((o) => o.pr
 
 export function InboxPane({ fleet, filter, setFilter }: { fleet: Fleet | null; filter: string; setFilter: (ref: string) => void }) {
   useSubscribe((fn) => session.subscribe(fn));
-  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => fleet?.subscribe(fn) ?? (() => {}), [fleet]);
   const { inbox, error } = useInbox();
   const me = session.me?.account;
   const needs = useNeeds({ me, fleet, toast, keyed: false });

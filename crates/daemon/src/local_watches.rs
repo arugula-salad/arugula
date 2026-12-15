@@ -266,6 +266,24 @@ impl Watch {
     }
 }
 
+/// Watches as `list` gives them, the newest first.
+fn rows<'a>(w: impl Iterator<Item = &'a Watch>) -> Vec<WatchRow> {
+    let mut rows: Vec<WatchRow> = w
+        .map(|w| WatchRow {
+            id: w.id.clone(),
+            session: w.session.clone(),
+            session_name: w.session_name.clone(),
+            targets: vec![w.target()],
+            state: WatchState::Live,
+            created_ms: w.created_ms,
+            expires_ms: w.expires_ms,
+            every_ms: None,
+        })
+        .collect();
+    rows.sort_by_key(|r| std::cmp::Reverse(r.created_ms));
+    rows
+}
+
 /// A title as a message quotes it: its first line, trimmed, at most
 /// [`TITLE_MAX`] characters.
 fn title(t: Option<&str>) -> Option<String> {
@@ -605,22 +623,22 @@ impl Store {
     /// The live watches, `session`'s or every session's, the newest first.
     pub fn list(&self, session: Option<&str>) -> Vec<WatchRow> {
         let w = self.watches.lock().unwrap();
-        let mut rows: Vec<WatchRow> = w
-            .iter()
-            .filter(|w| w.live() && session.is_none_or(|s| w.session == s))
-            .map(|w| WatchRow {
-                id: w.id.clone(),
-                session: w.session.clone(),
-                session_name: w.session_name.clone(),
-                targets: vec![w.target()],
-                state: WatchState::Live,
-                created_ms: w.created_ms,
-                expires_ms: w.expires_ms,
-                every_ms: None,
-            })
-            .collect();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.created_ms));
-        rows
+        rows(w.iter().filter(|w| w.live() && session.is_none_or(|s| w.session == s)))
+    }
+
+    /// Session `session` ended (Arugula #1925): its watches end with it,
+    /// with no message, and the messages it wasn't given yet are dropped,
+    /// as no session can take them now. The ones that were live, as
+    /// [`Store::list`] gives them. A `wait`'s is its call's, and stays.
+    pub fn end_session(&self, session: &str) -> Vec<WatchRow> {
+        let mine = |w: &Watch| !w.wait && w.session == session;
+        self.with(|all| {
+            let live = rows(all.iter().filter(|w| w.live() && mine(w)));
+            let before = all.len();
+            all.retain(|w| !mine(w));
+            let changed = all.len() != before;
+            (live, changed)
+        })
     }
 
     /// Whether `id` is one of the local watches, live or not.
@@ -1056,6 +1074,27 @@ mod tests {
         assert_eq!(s.cancel("c-mine", None).len(), PER_SESSION);
         assert!(texts(&s).is_empty(), "no message for a cancelled watch");
         assert_eq!(s.list(None).len(), 1);
+    }
+
+    /// Arugula #1925: an ended session's watches end with it, with no
+    /// message, and so do the messages it wasn't given; another session's
+    /// and a wait's stay.
+    #[test]
+    fn an_ended_sessions_watches_and_untaken_messages_go_with_it() {
+        let s = Store::default();
+        let live = s.make(ask(On::Idle, 4), &working(), 0).unwrap().id.unwrap();
+        let fired = s.make(ask(On::Idle, 5), &working(), 0).unwrap().id.unwrap();
+        s.see(5, &idle(), 1);
+        let wait = s.make(Ask { wait: true, ..ask(On::Idle, 6) }, &working(), 2).unwrap().id.unwrap();
+        let other = s.make(Ask { session: "c-other".into(), ..ask(On::Idle, 4) }, &working(), 3).unwrap().id.unwrap();
+        assert_eq!(s.untaken().len(), 1, "{fired}'s message");
+
+        let ended = s.end_session("c-mine");
+        assert_eq!(ended.iter().map(|r| &r.id).collect::<Vec<_>>(), [&live], "the live ones");
+        assert!(s.untaken().is_empty(), "nobody can take its message now");
+        assert!(s.has(&wait), "a wait's is its call's");
+        assert_eq!(s.list(Some("c-other")).iter().map(|r| &r.id).collect::<Vec<_>>(), [&other]);
+        assert!(s.end_session("c-mine").is_empty());
     }
 
     /// Arugula #1833: a session's most live at once today stays after its

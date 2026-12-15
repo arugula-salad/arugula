@@ -4,11 +4,11 @@
 
 import { useState } from "preact/hooks";
 import { chat } from "../../shared/chat-store";
-import { openPlatform, platformOrigin } from "../platform-links";
+import { openPlatform, platformHref, platformOrigin } from "../platform-links";
 import { CopyText } from "../../shared/ui/copy";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { MenuLayer } from "../../shared/ui/menu";
-import type { ControlSession, Team } from "../control";
+import { JOIN_HASH, type ControlSession, type Team } from "../control";
 import { splitJoinCode } from "../e2e/cert.ts";
 import { AccountButton } from "../ui/app-bar";
 import { MovingNote } from "../ui/moving-note";
@@ -20,6 +20,13 @@ import { Mark } from "../../shared/ui/icons";
  * this account is waiting on (#103), and how to add a machine (#98). */
 export function NoMachines({ s }: { s: ControlSession }) {
   useSubscribe((fn) => chat.subscribe(fn));
+  useSubscribe((fn) => {
+    addEventListener("hashchange", fn);
+    return () => removeEventListener("hashchange", fn);
+  });
+  // Arugula #2160: a machine's join is on the page (its dialog, or added
+  // without one): no steps to add one, and no word of teams behind it.
+  const joining = JOIN_HASH.test(location.hash);
   return (
     <div class="control-page">
       <header class="control-account" data-account-bar>
@@ -47,11 +54,40 @@ export function NoMachines({ s }: { s: ControlSession }) {
             Chat
           </button>
         )}
-        <NotInATeam s={s} />
-        <h1>{s.asked.length ? "Add your own machine" : "Add a machine"}</h1>
-        <AddMachine s={s} />
+        {joining ? null : (
+          <>
+            <NotInATeam s={s} />
+            <h1>{s.asked.length ? "Add your own machine" : "Add a machine"}</h1>
+            <InTheCloud />
+            <AddMachine s={s} />
+          </>
+        )}
       </main>
     </div>
+  );
+}
+
+/** The other way to add one (Arugula #2200): a machine in the cloud,
+ * with nothing to install, made on the platform page's Add a machine,
+ * which says whether this account may. Nothing without a platform page. */
+function InTheCloud() {
+  const to = "/machines?add&cloud";
+  const href = platformHref(to);
+  if (!href) return null;
+  return (
+    <p class="control-explain" data-no-machines-cloud>
+      Can't install anything here?{" "}
+      <a
+        href={href}
+        onClick={(e) => {
+          e.preventDefault();
+          openPlatform(to);
+        }}
+      >
+        Add a machine in the cloud
+      </a>
+      : nothing to install.
+    </p>
   );
 }
 

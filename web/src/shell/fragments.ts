@@ -74,6 +74,7 @@ export const HASH_LISTENERS: { where: string; why: string }[] = [
   { where: "shell/main.tsx", why: "Reads `#pane=`, `#machine=` and `#link=`, and redirects the platform's old routes." },
   { where: "shell/views.tsx", why: "An old `#swarm` or `#agents`, landing on the panes." },
   { where: "shell/trust/gate.tsx", why: "The sign-in screens follow `#join=`, `#device=` and invites." },
+  { where: "shell/trust/machines.tsx", why: "No machines yet: a `#join=` on the page hides the steps to add one and the word on teams (Arugula #2160)." },
   { where: "shell/trust/overlay.tsx", why: "The overlay's prompts follow the secret fragments above." },
   { where: "shell/ui/app.tsx", why: "Redraws on the shell's places." },
   { where: "shell/ui/place-links.ts", why: "Redraws what follows the route (the rail, the chat count)." },

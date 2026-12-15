@@ -38,9 +38,12 @@ import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { ChatRoom, InboxItem, PaneConversation, SessionView } from "../shared/proto";
 import { agentName, rungOf } from "../shared/agent-name";
+import { chiefMark, type ChiefLive } from "../shared/chief-of-staff";
 import { boards } from "../shared/boards/store";
-import { chat } from "../shared/chat-store";
+import { call as platformCall, chat } from "../shared/chat-store";
+import { characterTabs, characterTitle, COS, loadCharacters, subscribeCharacters } from "../shared/characters";
 import { RoomBody } from "../shared/chat/room";
+import { CallBar, CallButton, CallLive, callOn, useInCall } from "../shared/chat/call-bar";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
 import { followThread, followingThread, ThreadPanel } from "../shared/chat/thread-panel";
@@ -67,10 +70,13 @@ import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from
 import { store } from "../shell/upload";
 import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
 import type { AgentState } from "../shell/blocks/agent";
-import { answerItem, readInbox } from "../platform/inbox";
+import { answerItem, useProjectInbox } from "../platform/inbox";
+import { PERSONAL, ownerKey } from "../platform/owners";
+import { session } from "../platform/session";
+import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffRestart } from "./panel-staff";
+import { StaffMove, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -91,6 +97,8 @@ interface Place {
   fleet: Fleet;
   project: string;
   hostedIn: (machine: string | undefined) => string | undefined;
+  /** A Cloud workspace's, by its machine's id: what wakes its box. */
+  workspaceOf: WorkspaceOf;
 }
 
 /** What a tab draws in the frame. */
@@ -161,7 +169,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
     void boot(props.session).then((x) => live && setB(x));
     return () => void (live = false);
   }, []);
-  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}));
+  useSubscribe((fn) => b?.machines.fleet.subscribe(fn) ?? (() => {}), [b]);
   return <NeedsYou {...props} fleet={b?.machines.fleet ?? null} toast={(t) => api.toast(t)} />;
 }
 
@@ -169,8 +177,12 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
 export function AgentPanel({ project, above, targets, current, onPick, onClose, folded, chiefIcon, toggle, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
+  // The project's characters (Arugula #1908): its tabs and its sessions' names.
+  useSubscribe(subscribeCharacters);
+  useEffect(() => void loadCharacters(project, (path) => platformCall("GET", path)), [project]);
   const api = usePlatformApi();
-  const place: Place = { fleet, project, hostedIn: (id) => (id ? session?.daemons.find((d) => d.id === id)?.hosted?.project : undefined) };
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  const place: Place = { fleet, project, hostedIn: (id) => hosted(id)?.project, workspaceOf: hosted };
   const hostName = (m: string) => (fleet.hostById(m) ?? fleet.host(m))?.name;
   // This project's chief of staff, by its session or its pane's, is the
   // chief of staff's tab, the staff room's lead now (Arugula #1856): never
@@ -209,8 +221,9 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     ) : undefined;
 
   const tabs: TabItem[] = [
-    // Its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
-    { id: CHIEF, title: agentName({ role: "chief" }), icon: <span class="k-panel-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF },
+    // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
+    // Only the chief of staff's has a view yet, so the strip is its tab alone.
+    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF })),
     ...tabbed.map((t) => {
       // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
@@ -229,6 +242,10 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
     }),
   ];
   const note = target?.kind === "agent" && target.note ? <p class="m-meta" data-panel-note>{target.note}</p> : null;
+  // A room's call (Arugula #1921): its 📞 in the head, its bar under it;
+  // when others are on it and you aren't, who and Join (Arugula #2216).
+  const inCall = useInCall(room?.id);
+  const callBar = !room ? null : inCall ? <CallBar room={room.id} /> : callOn(room.call) > 0 ? <CallLive room={room.id} now={room.call} /> : null;
   return (
     <Panel
       label="Agent panel"
@@ -242,10 +259,12 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       onView={shown.onView}
       views={shown.views}
       more={shown.more}
+      tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
       floors={surfacesFor().floor}
-      lede={note || shown.lede ? (
+      lede={note || shown.lede || callBar ? (
         <>
           {note}
+          {callBar}
           {shown.lede}
         </>
       ) : undefined}
@@ -267,15 +286,51 @@ function threadMore(room: string, parent: number): MenuItem[] | undefined {
   return [{ label: on ? "Stop following" : "Follow", hint: on ? "You hear its replies" : "Hear its replies", run: () => void followThread(chat, room, parent).catch(() => {}) }];
 }
 
+/** How a lead stands, as chat says it (shared/chief-of-staff.ts). */
+const liveOf = (at: LeadAwake): ChiefLive => (at.state === "awake" ? "working" : at.state);
+
 /** The chief of staff's head from how its lead stands (#1342). */
 function chiefHead(at: LeadAwake): PanelHead {
   const machine = at.state === "none" ? undefined : shortHost(at.machine);
-  const base = { name: agentName({ role: "chief" }), rung: rungOf({ role: "chief" }), machine, status: at.state };
-  if (at.state === "awake") return { ...base, state: "working" };
-  if (at.state === "idle") return { ...base, state: "idle", hint: "wakes on its own" };
-  if (at.state === "asleep") return { ...base, state: "stuck", word: "asleep", hint: "messages wait", machine: `${machine} is offline` };
-  if (at.state === "none") return { ...base, state: "idle", word: "no one leads it" };
-  return base;
+  const base = { name: agentName({ role: "chief" }), rung: rungOf({ role: "chief" }), machine, status: at.state, chief: liveOf(at) };
+  return { ...base, ...chiefMark(liveOf(at)), ...(at.state === "asleep" ? { machine: `${machine} is offline` } : {}) };
+}
+
+/** A project's staff room, its lead as `fleet` sees it, and how it stands
+ * (#1342). `panes`: whether to read its panes, else the hub's word alone. */
+function chiefLead(fleet: Fleet, project: string, projectName?: (id: string) => string | undefined, panes = true) {
+  const p = session.project(project);
+  const personal = p !== undefined && ownerKey(p) === PERSONAL;
+  const r = chat.rooms.find((x) => isStaffRoom(x, project, personal)) ?? null;
+  const l = r?.lead;
+  const ov = panes && l ? fleet.panes.map((p) => ovPane(fleet, p)) : [];
+  const lead = l ? boardLead(l, ov, null, (m) => fleet.hostById(m)?.name ?? fleet.host(m)?.name, projectName) : null;
+  return { r, lead, personal, at: leadAwake(lead, l && fleet.hostById(l.machine)) };
+}
+
+/** The page's fleet, once `watchChief` has booted it. */
+let chiefFleet: Fleet | null = null;
+
+/** `PlatformApi.chiefLive`'s watch (Arugula #1880): the page's fleet,
+ * booted as the panel's is, calling `fn` as it changes. */
+export function watchChief(session: AppSession | null, fn: () => void): () => void {
+  let off: (() => void) | null = null;
+  let live = true;
+  void boot(session).then((b) => {
+    if (!live) return;
+    chiefFleet = b.machines.fleet;
+    off = chiefFleet.subscribe(fn);
+    fn();
+  });
+  return () => {
+    live = false;
+    off?.();
+  };
+}
+
+/** How `project`'s chief of staff stands, as its panel head says it; undefined until the fleet is read. */
+export function chiefLiveOf(project: string, projectName?: (id: string) => string | undefined): ChiefLive | undefined {
+  return chiefFleet ? liveOf(chiefLead(chiefFleet, project, projectName).at) : undefined;
 }
 
 /** A pane's terminal, live, in a well: unlabelled, as the panel's head names its machine (#1572). */
@@ -292,13 +347,9 @@ function TerminalWell({ machine, pane, watch }: { machine: string; pane: number;
 function useChief(on: boolean, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
   // Its room first: it's where you talk to it.
   const view = picked ?? "chat";
-  const { fleet, project, hostedIn } = place;
+  const { fleet, project, hostedIn, workspaceOf } = place;
   const { projectName } = usePlatformApi();
-  const r = chat.rooms.find((x) => x.staff && x.project === project) ?? null;
-  const l = r?.lead;
-  const ov = on && l ? fleet.panes.map((p) => ovPane(fleet, p)) : [];
-  const lead = l ? boardLead(l, ov, null, (m) => fleet.hostById(m)?.name ?? fleet.host(m)?.name, projectName) : null;
-  const at = leadAwake(lead, l && fleet.hostById(l.machine));
+  const { r, lead, personal, at } = chiefLead(fleet, project, projectName, on);
   const head = chiefHead(at);
   const pane = lead?.peek.lead;
   // Its terminal where it runs in one: started as an agent block, it has
@@ -307,15 +358,19 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
   const term = on && pane && !block && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
   const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
+  const voice = useStaffVoice(project);
+  const grants = useStaffGrants(project, fleet, hostedIn, runs);
   if (!on) return { shown: { head, body: null }, room: null };
   if (!r) {
+    // A personal project's home is the reader's own, and needs no team's
+    // chat (Arugula #1935): Start, chat on or off.
     const body =
-      chat.on === false ? (
-        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
-      ) : chat.on ? (
-        <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} />
-      ) : (
+      chat.on === null ? (
         <p class="dim">Reaching chat…</p>
+      ) : chat.on || personal ? (
+        <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} />
+      ) : (
+        <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you.</PanelNote>
       );
     return { shown: { head, body }, room: null };
   }
@@ -324,17 +379,22 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
     : "No session leads this room yet, so what you write waits here. Only you and your agents read it.";
   const lede =
     (at.state === "asleep" || at.state === "none") && r.project ? (
-      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : (
-      restart.card
-    );
+      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} />
+    ) : restart.card || voice.card || grants.card ? (
+      <>
+        {restart.card}
+        {voice.card}
+        {grants.card}
+      </>
+    ) : null;
+  const more = [restart.item, voice.item, grants.item].filter((i): i is MenuItem => !!i);
   const terminal = term && view === "terminal";
   return {
     room: r,
     shown: {
       head,
       lede,
-      more: restart.item ? [restart.item] : undefined,
+      more: more.length ? more : undefined,
       flush: !terminal,
       view: term ? view : undefined,
       onView: term ? setView : undefined,
@@ -366,6 +426,19 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
     return () => void (live = false);
   }, [id, !!listed, chat.on]);
   const room = listed ?? (opened?.id === id ? opened.room : null);
+  // One opened here, not in the list, again when control says it changed:
+  // who's on its call (Arugula #2216).
+  const openedId = !listed && opened?.id === id ? opened.room?.id : undefined;
+  useEffect(
+    () =>
+      openedId
+        ? chat.onRoom(openedId, () => {
+            const again = id.startsWith("brd_") ? boards.thread(id) : chat.openObject(id);
+            again.then((room) => setOpened((had) => (had?.id === id ? { id, room } : had)), () => {});
+          })
+        : undefined,
+    [openedId, id],
+  );
   const head: PanelHead = { name: t?.title ?? "", rung: t?.parent !== undefined ? "thread" : "room", person: true };
   if (!t) return { shown: { head, body: null }, room: null };
   if (chat.on === false) return { shown: { head, body: <PanelNote>Rooms come with chat, which is off for you. A team owner turns it on for the team in its Team settings.</PanelNote> }, room: null };
@@ -377,7 +450,7 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
       flush: true,
       body: (
         <div class="chat-thread" data-panel-room={room.id}>
-          <RoomBody key={room.id} room={room} phone={false} embedded target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
+          <RoomBody key={room.id} room={room} phone={false} embedded autofocus={t.autofocus} target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
         </div>
       ),
     },
@@ -703,17 +776,8 @@ function TodoFoot({ item }: { item: InboxItem }) {
  * (its subject names the asker's machine and block): Done carries the
  * conversation on. */
 function useTodo(t: Extract<PanelTarget, { kind: "agent" }> | null, host: string | undefined, project: string): InboxItem | null {
-  const [items, setItems] = useState<InboxItem[]>([]);
-  const on = !!t;
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    readInbox(project).then(
-      (v) => live && setItems(v.items),
-      () => {},
-    );
-    return () => void (live = false);
-  }, [on, project, chat.inbox?.heard ?? 0]);
+  // The project's Inbox as Needs you reads it: one read for both (Arugula #2110).
+  const items = useProjectInbox(t ? project : null)?.items ?? [];
   // Answered here, it leaves the Inbox: the tab keeps it, for its receipt.
   const kept = useRef<{ key: string; item: InboxItem } | null>(null);
   if (!t) return null;

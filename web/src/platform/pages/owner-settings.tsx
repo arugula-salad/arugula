@@ -1,9 +1,10 @@
 // An owner's settings (Arugula #897): Settings' Team and billing scope
 // (Arugula #1104), a team's at `/settings/team/:team`, Personal's at
 // `/settings/team/personal` (they were `/t/:team/settings` and
-// `/settings/personal`). Its six sections, as every scope's are, in a flat
+// `/settings/personal`). Its sections, as every scope's are, in a flat
 // list (and Teams on Personal's, for an account in none, #1825): Members, Machines (../settings/owner-machines), Chat (the team's
-// chat on or off, and its owners-only switches), Plan and billing, Project
+// chat on or off, and its owners-only switches), Calls (its owners' alone,
+// ../settings/calls, Arugula #1924), Plan and billing, Project
 // defaults (what every project starts with, its default project first) and
 // Labs. Members
 // and Machines change in place on control's word (aru-141), and Labs' flags
@@ -19,7 +20,8 @@
 // with the key and the default kept in place. Every cell is a select, and
 // a change is staged (../settings/overrides): a bar above the table counts
 // them, Save sends one PUT each and says which failed, Cancel drops them,
-// and leaving asks first. A team's viewers read it.
+// and leaving asks first. A team's viewers read it, and its editors read
+// a row only its owners change (Allow shared characters, Arugula #1915).
 
 import { useEffect, useState } from "preact/hooks";
 import type { ProjectMember, SessionSettings } from "../../shared/proto";
@@ -32,18 +34,22 @@ import { ConfirmRemove } from "../../shared/ui/confirm";
 import { CopyText } from "../../shared/ui/copy";
 import { changesOwners, expiresIn, makeInvite, nextRoster, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
 import { Button } from "../../shared/kit/button";
+import { names as pageNames } from "../links";
 import { openNewTeam } from "../new-team";
-import { useHoldLeaving } from "../router";
+import { go, pathOf, useHoldLeaving } from "../router";
 import { runs, type HostedWorkspace } from "../runs";
 import { controlOrigin, session, type PlatformProject } from "../session";
+import { OwnerCalls } from "../settings/calls";
 import { TeamChat } from "../settings/chat-alerts";
 import { ControlRow, OwnerMachines } from "../settings/owner-machines";
 import { PlanAndBilling } from "../settings/plan";
-import { hubCall, reloadTeams, useTeams, type HubTeam } from "../settings/teams";
+import { answerInvite, hubCall, reloadTeams, useTeams, type HubTeam, type InvitedTeam, type PersonInvite } from "../settings/teams";
 import {
   ISSUE_HOMES,
   KEYS,
   OWNER,
+  SHARED_CHARACTERS,
+  SHARED_CHARACTERS_PROJECT,
   STALL_MINUTES,
   changes,
   choicesWith,
@@ -114,6 +120,7 @@ export function OwnerSettings({ owner }: { owner: string }) {
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
+      <OwnerCalls owner={owner} name={name} role={role} />
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
@@ -127,14 +134,16 @@ export function OwnerSettings({ owner }: { owner: string }) {
  * `arugulad join` on a machine someone added to their team says it's in
  * already, but that puts the machine in the team, never the account
  * running it. Only an owner's invite does, so say so, with any team it
- * waits on. */
+ * waits on. Invites to this account by login or email (Arugula #1830)
+ * come first, each with Join and Decline. */
 function YourTeams({ personal }: { personal: boolean }) {
   const hub = useTeams();
   const known = hub && !("err" in hub) ? hub : null;
   const none = !!known && known.teams.length === 0;
-  const summary = known?.asked.length ? `${known.asked.length} waiting` : known ? (none ? "None" : plural(known.teams.length, "team")) : undefined;
+  const summary = known?.invited.length ? plural(known.invited.length, "invite") : known?.asked.length ? `${known.asked.length} waiting` : known ? (none ? "None" : plural(known.teams.length, "team")) : undefined;
   return (
     <Section id="teams" title="Teams" summary={summary} lede={none ? "You aren't in a team." : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
+      {known && known.invited.length > 0 && <TeamInvites invited={known.invited} />}
       {known?.asked.map((a) => (
         <p key={a.team} data-teams-asked={a.team}>
           Waiting for {a.owners.length ? a.owners.join(" or ") : "an owner"} to add you to <b>{a.name}</b>.
@@ -154,7 +163,53 @@ function YourTeams({ personal }: { personal: boolean }) {
   );
 }
 
+/** Invites to this account (Arugula #1830): Join puts them in at once and
+ * opens the team's settings; Decline drops it. */
+function TeamInvites({ invited }: { invited: InvitedTeam[] }) {
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const answer = async (i: InvitedTeam, join: boolean) => {
+    setBusy(i.id);
+    setErr("");
+    try {
+      await answerInvite(i.id, join);
+      if (join) {
+        await session.load();
+        go(pathOf({ page: "settings", scope: "team", owner: i.team }, pageNames));
+      }
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <>
+      <ul class="platform-list settings-rows" data-team-invites>
+        {invited.map((i) => (
+          <li key={i.id} data-team-invite={i.id}>
+            <span>
+              {i.by_name || "An owner"} invited you to <b>{i.name}</b> as {ROLE_A[i.role] ?? i.role}
+            </span>
+            <span class="dim">{expiresIn(i.expires)}</span>
+            <span class="settings-row-act">
+              <button class="primary small" disabled={!!busy} data-team-invite-join={i.id} onClick={() => void answer(i, true)}>
+                Join
+              </button>
+              <button class="secondary small" disabled={!!busy} data-team-invite-decline={i.id} onClick={() => void answer(i, false)}>
+                Decline
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {err && <p class="control-error">{err}</p>}
+    </>
+  );
+}
+
 const ROLE: Record<string, string> = { owner: "Owner", editor: "Editor", viewer: "Viewer" };
+const ROLE_A: Record<string, string> = { owner: "an owner", editor: "an editor", viewer: "a viewer" };
 
 /** Members: the roster. Its owners change it in place, on control's word
  * (aru-141): invite links, roles and removing someone, and who waits on an
@@ -269,6 +324,7 @@ function TeamRoster({ t, name }: { t: HubTeam; name: string }) {
       </ul>
       <Waiting t={t} busy={busy} act={act} change={change} />
       <Invites t={t} name={name} />
+      <InvitePerson t={t} name={name} />
       {err && <p class="control-error">{err}</p>}
       {removing && (
         <ConfirmRemove
@@ -436,6 +492,113 @@ function Invites({ t, name }: { t: HubTeam; name: string }) {
             ))}
           </ul>
         </>
+      )}
+      {err && <p class="control-error">{err}</p>}
+    </>
+  );
+}
+
+/** Invite a person by GitHub login or email (Arugula #1830): they see it
+ * in the app, in Settings and Needs you, and join in one click; one with
+ * no account yet sees it once they sign up with that login or address.
+ * Below, the invites nobody has answered, each with Revoke. */
+function InvitePerson({ t, name }: { t: HubTeam; name: string }) {
+  const [to, setTo] = useState("");
+  const [role, setRole] = useState<TeamRole>("editor");
+  const [pending, setPending] = useState<PersonInvite[]>([]);
+  const [reload, setReload] = useState(0);
+  const [sent, setSent] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const base = `/api/teams/${enc(t.team)}/person-invites`;
+  useEffect(() => {
+    let live = true;
+    hubCall<{ invites: PersonInvite[] }>("GET", base).then(
+      (v) => live && setPending(v.invites ?? []),
+      () => live && setPending([]),
+    );
+    return () => void (live = false);
+  }, [base, t.roster.version, t.locked, reload]);
+  const act = async (f: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await f();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <h3>Invite a person</h3>
+      <form
+        class="settings-add"
+        data-invite-person={t.team}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const who = to.trim();
+          if (!who) return;
+          void act(async () => {
+            await hubCall("POST", base, { to: who, role });
+            setSent(who);
+            setTo("");
+            setReload((n) => n + 1);
+          });
+        }}
+      >
+        <label class="settings-field">
+          GitHub login or email
+          <input class="field" value={to} placeholder="octocat or sam@example.com" autoComplete="off" spellcheck={false} data-invite-person-to onInput={(e) => setTo(e.currentTarget.value)} />
+        </label>
+        <label class="settings-field">
+          Role
+          <select class="field" value={role} data-invite-person-role onChange={(e) => setRole(e.currentTarget.value as TeamRole)}>
+            <option value="editor">{ROLE.editor}</option>
+            <option value="viewer">{ROLE.viewer}</option>
+          </select>
+        </label>
+        <button class="primary" disabled={busy || t.locked || !to.trim()} data-invite-person-send>
+          Invite
+        </button>
+      </form>
+      {sent && (
+        <p class="dim" data-invite-person-sent>
+          Invited {sent}. They'll see it in Arugula when they sign in, for a week. Let them know it's there.
+        </p>
+      )}
+      {pending.length > 0 && (
+        <ul class="platform-list settings-rows" data-person-invites>
+          {pending.map((i) => (
+            <li key={i.id} data-person-invite={i.id}>
+              <span>
+                <b>{i.to_name && i.to_name !== i.to ? `${i.to_name} (${i.to})` : i.to}</b> as {ROLE_A[i.role] ?? i.role}
+                {i.to_name ? "" : i.email ? ", when they sign up with that address" : ", when they sign in with that login"}
+              </span>
+              <span class="dim">{expiresIn(i.expires)}</span>
+              <span class="settings-row-act">
+                <button
+                  class="secondary danger small"
+                  disabled={busy}
+                  data-revoke-person-invite={i.id}
+                  title={`They can't join ${name} with it any more`}
+                  onClick={() =>
+                    void act(async () => {
+                      // Already gone is gone.
+                      await hubCall("DELETE", `${base}/${enc(i.id)}`).catch((e: { status?: number }) => {
+                        if (e.status !== 404) throw e;
+                      });
+                      setReload((n) => n + 1);
+                    })
+                  }
+                >
+                  Revoke
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
       {err && <p class="control-error">{err}</p>}
     </>
@@ -623,6 +786,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
     if (k === "issue_home") return ISSUE_HOMES;
     if (k === "agents_model") return models;
     if (k === "agents_workspace") return (project ? spaces[project] : [])?.map((w) => w.id) ?? [];
+    if (k === "shared_characters") return project ? SHARED_CHARACTERS_PROJECT : SHARED_CHARACTERS;
     return STALL_MINUTES;
   };
   const head = owner === "personal" ? "Your default" : "Team default";
@@ -679,11 +843,12 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
               <tbody>
                 {KEYS.map((info) => {
                   const own = ownerCell(layers, staged, info.key);
+                  const writes = info.owners ? role === "owner" : writer;
                   return (
                     <tr key={info.key} data-defaults-key={info.key}>
                       <th scope="row">{info.name}</th>
                       <td class={cellClass(own)} data-defaults-cell="owner">
-                        {info.owner && writer ? (
+                        {info.owner && writes ? (
                           <CellSelect
                             label={`${info.name}, ${head.toLowerCase()}`}
                             k={info.key}
@@ -705,7 +870,7 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
                         const below = defaultOf(layers, staged, info.key);
                         return (
                           <td key={p.id} class={cellClass(c)} data-defaults-cell={p.id}>
-                            {writer ? (
+                            {writes ? (
                               <CellSelect
                                 label={`${info.name}, ${p.name}`}
                                 k={info.key}
@@ -728,7 +893,11 @@ function ProjectDefaults({ owner, name, projects, role }: { owner: string; name:
               </tbody>
             </table>
           </div>
-          {!writer && <p class="dim">{name}'s owners and editors change these.</p>}
+          {!writer ? (
+            <p class="dim">{name}'s owners and editors change these.</p>
+          ) : (
+            role !== "owner" && <p class="dim">Only {name}'s owners change Allow shared characters.</p>
+          )}
         </>
       )}
     </Section>

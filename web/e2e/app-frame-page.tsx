@@ -48,12 +48,14 @@ window.fetch = async (input, init) => {
   if (url.pathname === "/api/projects")
     return json({
       me: { account: "acct_a", login: "sam", name: "Sam" },
-      projects: [
+      // Or the spec's own (`window.__projectList`), set before the page loads.
+      projects: (window as unknown as { __projectList?: unknown[] }).__projectList ?? [
         { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null },
         { id: "prj_aaaa0002", name: "Arugula", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: { id: "tm_1", name: "Arugula team", role: "owner", members: [{ account: "acct_a", name: "Sam", role: "owner" }, { account: "acct_b", name: "Jo", role: "editor" }] } },
         { id: "prj_aaaa0003", name: "Site", owner: { kind: "team", id: "tm_1", name: "Arugula team" }, team: null },
       ],
-      hosted: false,
+      // Or the spec's (`window.__hosted`): on the cloud workspaces' list.
+      hosted: (window as unknown as { __hosted?: boolean }).__hosted ?? false,
     });
   // What wants you: three things in Arugula, and one of no project's, as
   // the one Inbox's items (Arugula #1433), or the spec's own
@@ -96,6 +98,8 @@ window.fetch = async (input, init) => {
   }
   if (url.pathname === "/api/inbox") {
     const project = url.searchParams.get("project");
+    // Each project's read, counted (Arugula #2110).
+    if (project) (window as unknown as { __inboxReads?: string[] }).__inboxReads?.push(project);
     const item = (n: number, project: string | null) => ({ id: `iss_${n}:assigned`, kind: "assigned", group: "named", counts: true, title: `#${n} Thing ${n}`, from: {}, subject: { type: "issue", id: `iss_${n}`, url: "", ...(project ? { project } : {}) }, since: n });
     const all: InboxItem[] = (window as unknown as { __inbox?: InboxItem[] }).__inbox ?? [item(1, "prj_aaaa0002"), item(2, "prj_aaaa0002"), item(3, "prj_aaaa0002"), item(4, null)];
     const items = all.filter((i) => !project || i.subject.project === project);
@@ -120,8 +124,10 @@ window.fetch = async (input, init) => {
 
 // The spec seeds chat's rooms (the unread on Boards and Machines) through this.
 (window as unknown as { __chat: typeof chat }).__chat = chat;
-// A spec's projects, as the platform lists them (the staff tab's personal check, #1727).
+// A spec's projects, as the platform lists them (the staff tab says whose, #1909).
 (window as unknown as { __projects(p: unknown[]): void }).__projects = (p) => void (session.projects = p as typeof session.projects);
+// The projects asked again, as a change to them has the page do.
+(window as unknown as { __loadProjects(): Promise<void> }).__loadProjects = () => session.load();
 // A spec's Inbox (`/api/inbox` above), said as the stream says it changed.
 (window as unknown as { __inboxSay(items: InboxItem[]): void }).__inboxSay = (items) => {
   (window as unknown as { __inbox: InboxItem[] }).__inbox = items;
@@ -151,7 +157,8 @@ watchKeyboard();
 // Your machines for Open anything (Arugula #1713), when a spec names them
 // (`window.__machines`): each is the suite's daemon, this page's origin, so
 // "New shell on …" starts a real shell as the app does, marked as its
-// place's; whether a shell is still there, and ending one, are the app's
+// place's, and New idea's agent block goes there too (#1818); whether a
+// shell is still there, and ending one, are the app's
 // own too (#1863).
 const named = (window as unknown as { __machines?: { machine: string; name: string }[] }).__machines;
 const app = appMachinePanes(() => null);
@@ -161,6 +168,7 @@ const machinePanes: PlatformApi["machinePanes"] = named && {
   end: app.end,
   list: () => named.map((m) => ({ ...m, panes: [] })),
   newShell: app.newShell,
+  newAgent: app.newAgent,
 };
 
 // In the frame, as app.html's root is (shared/frame.css).

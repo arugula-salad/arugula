@@ -22,7 +22,7 @@ use arugula_control_wire::work::SessionDetail;
 use arugula_e2e::session::{Kind, State};
 use tracing::{info, warn};
 
-use super::{AgentSessionLedger, Push as _, pushed_now, read, update};
+use super::{AgentSessionLedger, Push as _, push::Pushed, pushed_now, read, update};
 use crate::server::App;
 
 /// Waits before each retry; the last repeats.
@@ -81,7 +81,7 @@ pub fn start(app: &Arc<App>, id: &str, keys: Arc<arugula_e2e::DeviceKeys>, me: S
 /// `push` as [`super::push::push_turn`]: it ends when loop `n` is no longer
 /// the session's, the session has ended, a turn is under way, or there's
 /// nothing to push; or once a push gets there.
-pub async fn retry<Fut: Future<Output = Result<Option<String>, String>>>(
+pub async fn retry<Fut: Future<Output = Result<super::push::Pushed, String>>>(
     dir: &Path,
     id: &str,
     n: u64,
@@ -110,15 +110,18 @@ pub async fn retry<Fut: Future<Output = Result<Option<String>, String>>>(
             break;
         }
         match &pushed {
-            Ok(None) => {
+            Ok(Pushed::Nothing | Pushed::Already(_)) => {
                 info!(session = id, tries, "hosted: a session's branch has nothing left to push");
                 break;
             }
-            Ok(Some(head)) => info!(session = id, tries, head, "hosted: a session's push got there on a retry"),
+            Ok(Pushed::Now(head)) => info!(session = id, tries, head, "hosted: a session's push got there on a retry"),
             Err(why) => warn!(session = id, tries, error = why, "hosted: a session's push failed again"),
         }
-        let done = matches!(pushed, Ok(Some(_)));
-        let head = pushed.clone().ok().flatten();
+        let done = matches!(pushed, Ok(Pushed::Now(_)));
+        let head = match &pushed {
+            Ok(Pushed::Now(h)) => Some(h.clone()),
+            _ => None,
+        };
         let branch = l.branch.clone();
         update(&dir, id, |now| {
             if !pushed_now(now, keys, me, pushed) {

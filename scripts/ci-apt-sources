@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Only Ubuntu's own apt sources, before CI's apt-get update (Arugula #2183).
+# GitHub's Ubuntu images come with third-party sources we install nothing
+# from (packages.microsoft.com, and others), and when one of them answers
+# 403, `apt-get update` fails and the job with it: main's desktop-xvfb on
+# 2026-12-09, v0.70.302's linux-arm64 release build on 2026-12-11. This
+# moves every source file in sources.list.d with a URI that isn't Ubuntu's
+# archive, ports or security mirror (or the apt-mirrors.txt list setup
+# points at them) into sources.list.d-off beside it, and says which. A file
+# that names no URI stays. Run as root; DIR is /etc/apt by default.
+#   ci-apt-sources [--dry-run] [DIR]
+set -euo pipefail
+dry=false
+if [ "${1:-}" = --dry-run ]; then dry=true; shift; fi
+apt=${1:-/etc/apt}
+dir=$apt/sources.list.d
+off=$apt/sources.list.d-off
+[ -d "$dir" ] || exit 0
+
+# A URI of Ubuntu's: *.ubuntu.com (archive, ports, security, and the
+# runners' azure.archive), kernel.org's Ubuntu mirror, or a mirror list.
+ubuntu() {
+  case "$1" in
+    mirror+file:* | mirror:*) return 0 ;;
+    http://mirrors.edge.kernel.org/ubuntu* | https://mirrors.edge.kernel.org/ubuntu*) return 0 ;;
+  esac
+  local host=${1#*://}
+  host=${host%%/*}
+  case "$host" in
+    ubuntu.com | *.ubuntu.com) return 0 ;;
+  esac
+  return 1
+}
+
+# The URIs a source file names: a .list's deb lines (after any [options]),
+# a .sources file's URIs fields.
+uris() {
+  case "$1" in
+    *.list) awk '$1 == "deb" || $1 == "deb-src" { i = 2; if ($i ~ /^\[/) { while ($i !~ /\]$/) i++; i++ } print $i }' "$1" ;;
+    *.sources) awk 'tolower($1) == "uris:" { for (i = 2; i <= NF; i++) print $i }' "$1" ;;
+  esac
+}
+
+for f in "$dir"/*.list "$dir"/*.sources; do
+  [ -f "$f" ] || continue
+  theirs=""
+  while read -r u; do
+    [ -n "$u" ] || continue
+    ubuntu "$u" || theirs="$theirs $u"
+  done < <(uris "$f")
+  [ -n "$theirs" ] || continue
+  echo "ci-apt-sources: not Ubuntu's, set aside: ${f##*/} ($theirs )"
+  if [ "$dry" = false ]; then
+    mkdir -p "$off"
+    mv "$f" "$off/"
+  fi
+done

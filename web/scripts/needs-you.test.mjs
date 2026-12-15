@@ -1,7 +1,7 @@
 // What "needs you" means (shared/needs-you, UI audit #154): the bell, the
 // footer, the Sessions sidebar and the Swarm all count with it. An ask or
-// a failure needs you; a plain finish is done; a remote pane's own machine
-// counts it; a stopped agent isn't running. Every list of them shares one
+// a failure needs you; a plain finish is done; a stopped agent isn't
+// running. Every list of them shares one
 // order (#451): asks (a gate first), failures, then what finished, each
 // oldest first. Run with `node
 // --experimental-strip-types`.
@@ -25,11 +25,6 @@ test("an ask or a failure needs you; a finish is done", () => {
     assert.equal(needsYou(pane(a, null)), false);
     assert.equal(finished(pane(a, null)), false);
   }
-});
-
-test("a remote pane is counted on its own machine, not twice", () => {
-  assert.equal(needsYou(pane("needs_input", "ask", { type: "remote" })), false);
-  assert.equal(finished(pane("done", "done", { type: "remote" })), false);
 });
 
 test("a stopped agent isn't running", () => {

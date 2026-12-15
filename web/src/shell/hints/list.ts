@@ -11,7 +11,7 @@ import { cdTyped } from "./cd";
 import { repoMoved } from "./changes";
 import { docOpen } from "./docs";
 import { editorStarted } from "./editor";
-import { claudeWaiting } from "./hooks";
+import { claudeBeforeHooks, claudeWaiting } from "./hooks";
 import { printedLink } from "./links";
 import { commandMarked } from "./marks";
 import { passkeyWanted } from "./passkeys";
@@ -19,6 +19,7 @@ import { secondPerson } from "./people";
 import { claudeEditsBesideNvim, NVIM_HELP, nvimNotTheEditor, nvimStarted, nvimWithoutPlugin, tipCopy, tipTaken } from "./nvim-facts";
 import { listeningPort } from "./ports";
 import { waitedWhileAway } from "./phone";
+import { waitsWhileJoined } from "./phone-joined";
 import { secretPane } from "./private";
 import { pushWanted } from "./push";
 import { pushOnControl } from "./push-kinds";
@@ -37,6 +38,21 @@ export const HINTS: Hint[] = [
     copy: () => "Answer these from anywhere",
     action: { label: "Turn on", command: "hooks.turn-on" },
     seenOn: "answer",
+    takesOver: true,
+  },
+  {
+    // Arugula #2164: the hooks are in (Turn on, or by hand), and a Claude
+    // Code that started before still runs without them: they apply from
+    // its next start. Its button starts it again on the same conversation,
+    // and only it does. Said for each such Claude Code, seen once answered.
+    id: "claude-hooks-restart",
+    place: "chip",
+    fact: claudeBeforeHooks,
+    copy: () => "Hooks apply from Claude's next start",
+    action: { label: "Restart Claude", command: "hooks.restart-claude" },
+    seenOn: "answer",
+    repeat: "per-fact",
+    takesOver: true,
   },
   {
     // A dev server started in a pane: it can be beside the terminal.
@@ -103,6 +119,18 @@ export const HINTS: Hint[] = [
     copy: (f) => `This waited ${f.args.minutes} min for you. Get this on your phone`,
     action: { label: "Sign in", command: "phone.sign-in" },
     repeat: "per-fact",
+  },
+  {
+    // Signed in, and something waits on you: the phone has it too
+    // (./phone-joined). Before push-device's, which is this device's. Seen
+    // once answered, so the hooks offer taking its place puts it off, not
+    // away.
+    id: "phone-joined",
+    place: "toast",
+    fact: waitsWhileJoined,
+    copy: () => "Answer these from your phone too",
+    action: { label: "Open on your phone", command: "phone.show" },
+    seenOn: "answer",
   },
   {
     // Something wanted you, and this device could have said so.

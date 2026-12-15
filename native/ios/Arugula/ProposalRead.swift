@@ -34,6 +34,8 @@ struct ProposalRead: Decodable {
         var answered_by_name: String?
         var outcome: String?
         var run: Run?
+        /// A start's prompt, Markdown: what the new session is told (Arugula #1885).
+        var prompt: String?
     }
     var room: String
     var seq: Int
@@ -63,6 +65,47 @@ extension ProposalRead.Proposal {
         case "withdrawn": return "Its agent withdrew it."
         case "waiting": return "Waiting for an answer."
         default: return "\(who) approved: \(outcome ?? "done")"
+        }
+    }
+}
+
+extension ProposalRead.Proposal {
+    /// Its prompt, when it says something.
+    var shownPrompt: String? {
+        guard let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return prompt
+    }
+}
+
+/// How a start's prompt shows on a phone (Arugula #1885), as Android's
+/// PromptFold: folded under its Why at first; opened, in a box of about
+/// `cap` lines that scrolls when it's longer, with Show all; then all of it.
+enum PromptFold: Equatable {
+    case folded, capped, all
+
+    /// The box's height, in lines.
+    static let cap = 12
+
+    /// `text`'s lines as a phone's card wraps them, at about `width` characters.
+    static func lines(_ text: String, width: Int = 40) -> Int {
+        text.split(separator: "\n", omittingEmptySubsequences: false).reduce(0) { $0 + max(1, ($1.count + width - 1) / width) }
+    }
+
+    /// Its button's words.
+    var label: String {
+        switch self {
+        case .folded: return "Show prompt"
+        case .capped: return "Show all"
+        case .all: return "Hide prompt"
+        }
+    }
+
+    /// What its button makes it, for `text`.
+    func next(_ text: String) -> PromptFold {
+        switch self {
+        case .folded: return PromptFold.lines(text) > PromptFold.cap ? .capped : .all
+        case .capped: return .all
+        case .all: return .folded
         }
     }
 }
