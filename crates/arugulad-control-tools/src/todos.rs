@@ -2,9 +2,10 @@
 //! outside Arugula (an approval on GitHub, a script with their credentials,
 //! a secret put somewhere), as a to-do (`Proposal::Todo`, Arugula #1462).
 //! It's the machine's approval card (`approvals.rs`, #1417) with **Done**
-//! and **Can't**: control posts it in the person's staff room, under Needs
-//! you and on their phone, checked as this agent's posts there are
-//! (`threads.post`).
+//! and **Can't**: control posts it in the thread of the issue it's on,
+//! where this agent may post there, else in the person's staff room
+//! (Arugula #2192), under Needs you and on their phone, checked as this
+//! agent's posts there are (`threads.post`).
 //!
 //! - **From the caller, never the arguments.** Whom it's for (this
 //!   machine's owner: the route is signed as the machine), the session (its
@@ -44,7 +45,7 @@ use crate::{
 
 pub(crate) const TOOL: &str = "todo";
 
-pub(crate) const DESCRIPTION: &str = "Hand your person a task you can't do yourself: approve something on GitHub, run a script with their credentials, put a secret somewhere. It waits under Needs you, on their phone and on your card until they mark it Done or Can't, with a note. It's for the person this machine belongs to, on the card you're on: you don't name either. Their answer wakes you here with their note, no watch needed: don't wait or poll, end your turn or go on with other work. Call it from your agent block, or a terminal with Arugula's hooks.";
+pub(crate) const DESCRIPTION: &str = "Hand your person a task you can't do yourself: approve something on GitHub, run a script with their credentials, put a secret somewhere. It's a card in your issue's thread (else their staff room), under Needs you, on their phone and on your card until they mark it Done or Can't, with a note. It's for the person this machine belongs to, on the card you're on: you don't name either. Their answer wakes you here with their note, no watch needed: don't wait or poll, end your turn or go on with other work. Call it from your agent block, or a terminal with Arugula's hooks.";
 
 /// `todo`'s kinds.
 pub(crate) const KINDS: &[Kind] = &[

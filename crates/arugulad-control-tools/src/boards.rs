@@ -1436,8 +1436,12 @@ fn find_attachment<'a>(row: &'a Row, what: &str) -> Result<&'a wire::Attachment,
 fn asked_line(view: &BoardView, row: &str, label: &str) -> String {
     let link = view.zones.iter().flat_map(|z| &z.rows).find(|r| r.id == row).and_then(|r| r.ask.as_ref()?.link.clone());
     match link {
-        Some(l) => format!("Asked on {label}. To ask in a chat thread too, post its link there (post_thread): {l}"),
-        None => format!("Asked on {label}."),
+        Some(l) => format!(
+            "Asked on {label}. Its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): {l}"
+        ),
+        None => format!(
+            "Asked on {label}. Its card is in the board's channel and under Needs you, answered on its buttons."
+        ),
     }
 }
 
@@ -1725,7 +1729,7 @@ fn asks_text(asks: &PersonAsks, project: Option<&str>, now: u64) -> String {
         d => format!("{d} days old"),
     };
     let mut out = format!(
-        "What waits on your person in Needs you{place}: {} board ask(s) and {} card(s), oldest first. Whether one was answered in chat isn't known here: judge it from its issue's thread or its board's channel. ask_approval action dismiss_asks puts the ones that no longer matter on one card, by id (ask_… or prp_…); nothing is dismissed until they approve it.",
+        "What waits on your person in Needs you{place}: {} board ask(s) and {} card(s), oldest first. Only a card's buttons answer one: a reply in chat never does. ask_approval action dismiss_asks puts the ones that no longer matter on one card, by id (ask_… or prp_…); nothing is dismissed until they approve it.",
         asks.asks.len(),
         asks.cards.len()
     );
@@ -2332,10 +2336,13 @@ mod tests {
         let line = asked_line(&board(json!([r.clone()])), "row_1", "#7");
         assert_eq!(
             line,
-            "Asked on #7. To ask in a chat thread too, post its link there (post_thread): https://app.arugula.io/p/prj_1/boards/brd_1/asks/ask_1"
+            "Asked on #7. Its card is in the board's channel and under Needs you, answered on its buttons. To raise it in another thread, post its link there (post_thread): https://app.arugula.io/p/prj_1/boards/brd_1/asks/ask_1"
         );
         r["ask"]["link"] = Value::Null;
-        assert_eq!(asked_line(&board(json!([r])), "row_1", "#7"), "Asked on #7.");
+        assert_eq!(
+            asked_line(&board(json!([r])), "row_1", "#7"),
+            "Asked on #7. Its card is in the board's channel and under Needs you, answered on its buttons."
+        );
     }
 
     /// A board of rows by item, for the tests of addressing: each is
