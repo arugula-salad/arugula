@@ -161,7 +161,8 @@ fn enroll(state: &std::path::Path, control: &str) {
 }
 
 /// A `uv` that is the worker: it keeps the join it was told, hears a line
-/// and a pause, and leaves.
+/// and a pause, and leaves. Asked to `warm` (Arugula #2281), it keeps the
+/// cache it was given and goes.
 fn uv(dir: &std::path::Path) -> String {
     uv_saying(dir, "sleep 1\necho '{\"type\":\"leaving\",\"why\":\"empty\"}'")
 }
@@ -173,13 +174,14 @@ fn uv_saying(dir: &std::path::Path, then: &str) -> String {
     let uv = dir.join("uv");
     let script = format!(
         r#"#!/bin/sh
+case "$*" in *" warm") printf '%s\n' "$UV_CACHE_DIR" > "{0}/warmed"; exit 0;; esac
 read join
-printf '%s\n' "$join" > "{}/join.json"
+printf '%s\n' "$join" > "{0}/join.json"
 echo '{{"type":"joined"}}'
 echo '{{"type":"people","people":[]}}'
 echo '{{"type":"item","item":{{"kind":"line","speaker":{{"kind":"account","id":"a1"}},"name":"Jake","text":"Ship it Thursday.","at":1,"end":2}}}}'
 echo '{{"type":"item","item":{{"kind":"paused","by":{{"kind":"account","id":"a1"}},"name":"Jake","at":3}}}}'
-{}
+{1}
 "#,
         dir.display(),
         then
@@ -208,6 +210,12 @@ fn a_machine_transcribes_a_call_when_control_asks() {
     arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
     enroll(&d.state, &url);
     d.start();
+
+    // Arugula #2281: the worker is built and warmed as the daemon starts,
+    // under a `uv` cache of its own in the daemon's state.
+    d.wait_for("the worker warmed", || bin.join("warmed").exists());
+    let warmed = std::fs::read_to_string(bin.join("warmed")).unwrap();
+    assert_eq!(std::path::Path::new(warmed.trim()), d.state.join("calls").join("uv"));
 
     d.wait_for("its last batch", || f.batches.lock().unwrap().iter().any(|(_, b)| b["last"] == true));
     let answer = f.said.lock().unwrap().iter().find(|v| v["t"] == "op.done" && v["id"] == "t1").cloned().unwrap();
