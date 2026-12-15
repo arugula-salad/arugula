@@ -645,9 +645,8 @@ impl Unsaid {
     }
 
     /// The reply at `seq`, in `thread`, goes down to be said: false when
-    /// it went already. A call's hand-offs can share one thread (a staff
-    /// room's call), so two watches may read the same reply (Arugula #2290:
-    /// Dec 14's "Good timing" said twice): the first to read it says it.
+    /// it went already: a reply is said once (Arugula #2290: Dec 14's "Good
+    /// timing", read by two watches, said twice), whatever reads it again.
     fn relayed(&self, thread: i64, seq: i64) -> bool {
         let mut u = self.lock();
         if !u.sent.insert(seq) {
@@ -702,51 +701,80 @@ impl Unsaid {
     }
 }
 
-/// The threads of a talker's hand-offs being watched for the session's
-/// reply, by the hand-off's seq: how many of its posts there (the hand-off,
-/// and what its speaker went on with, Arugula #2187) are still to be
-/// answered, and whose watch it is.
-type Threads = Arc<std::sync::Mutex<HashMap<i64, (usize, u64)>>>;
+/// How long a hand-off's answer is waited for: as long as each read of
+/// its thread waits (`call_acts::REPLY_FOR`).
+const REPLY_FOR: Duration = Duration::from_secs(10 * 60);
 
-/// One hand-off thread's watch: let go when it ends, or is aborted.
-struct Watch(Threads, i64, u64);
+/// A talker's hand-offs waiting for the session's reply. Control puts
+/// every post of a call in the call's one thread (`CALL_ITEM_VIA`, Arugula
+/// #2219), and a thread is one level deep, so a hand-off can't have a
+/// thread of its own, and a reply doesn't say which one it answers. One
+/// watch reads the call's thread for them all, and each reply answers the
+/// oldest still waiting (Arugula #2290: a watch for each, all reading the
+/// one thread, said Dec 14's "Good timing" twice).
+type Waiting = Arc<std::sync::Mutex<WaitingIn>>;
+
+#[derive(Default)]
+struct WaitingIn {
+    /// The hand-offs, and what their speakers went on with (Arugula
+    /// #2187, as the hand-off's seq again), still to be answered, oldest
+    /// first.
+    handoffs: VecDeque<i64>,
+    /// When the last of them went in.
+    last: Option<Instant>,
+    /// The watch reading for them, once one is.
+    watch: Option<u64>,
+}
+
+/// The watch: let go when it ends, or is aborted.
+struct Watch(Waiting, u64);
 
 impl Watch {
-    /// A post of the talker's in `thread`: its watch, unless one is on
-    /// already, which now reads on for it.
-    fn start(threads: &Threads, thread: i64) -> Option<Self> {
+    fn lock(w: &Waiting) -> std::sync::MutexGuard<'_, WaitingIn> {
+        w.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// The hand-off at `handoff` went in: the watch, unless one is on
+    /// already, which now reads on for it too.
+    fn start(w: &Waiting, handoff: i64) -> Option<Self> {
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let mut w = threads.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((n, _)) = w.get_mut(&thread) {
-            *n += 1;
+        let mut u = Self::lock(w);
+        u.handoffs.push_back(handoff);
+        u.last = Some(Instant::now());
+        if u.watch.is_some() {
             return None;
         }
         let id = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        w.insert(thread, (1, id));
-        Some(Self(threads.clone(), thread, id))
+        u.watch = Some(id);
+        Some(Self(w.clone(), id))
     }
 
-    /// A reply in `thread` was said: whether one of its posts is still to
+    /// A reply came: the hand-off it answers, and whether any is still to
     /// be answered. One reply may answer them all: then the watch reads on
-    /// until its time is up, and says any more there is. Done, it's let go
-    /// at once, so a post after it starts a watch of its own.
-    fn answered(threads: &Threads, thread: i64) -> bool {
-        let mut w = threads.lock().unwrap_or_else(|e| e.into_inner());
-        let Some((n, _)) = w.get_mut(&thread) else { return false };
-        *n = n.saturating_sub(1);
-        if *n == 0 {
-            w.remove(&thread);
-            return false;
+    /// until its time is up, and says any more there is. Done, it's let
+    /// go at once, so a hand-off after it starts a watch of its own.
+    fn answered(w: &Waiting) -> (Option<i64>, bool) {
+        let mut u = Self::lock(w);
+        let handoff = u.handoffs.pop_front();
+        if u.handoffs.is_empty() {
+            u.watch = None;
+            return (handoff, false);
         }
-        true
+        (handoff, true)
+    }
+
+    /// Whether a hand-off went in within `most`: its answer may still come.
+    fn fresh(w: &Waiting, most: Duration) -> bool {
+        Self::lock(w).last.is_some_and(|t| t.elapsed() < most)
     }
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        let mut w = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if w.get(&self.1).is_some_and(|&(_, id)| id == self.2) {
-            w.remove(&self.1);
+        let mut u = Self::lock(&self.0);
+        if u.watch == Some(self.1) {
+            u.watch = None;
+            u.handoffs.clear();
         }
     }
 }
@@ -1174,10 +1202,10 @@ async fn run(
     // can't speak, should its voice fail later (Arugula #2102).
     let mut speaking_as: Option<Character> = None;
     let (back, mut came) = mpsc::unbounded_channel();
-    // Its hand-offs' threads being watched for a reply: let go when the
-    // talker leaves, so a reply is never said by the next one.
+    // Its hand-offs being watched for a reply, in the call's thread: let go
+    // when the talker leaves, so a reply is never said by the next one.
     let mut watching: Vec<tokio::task::AbortHandle> = Vec::new();
-    let threads = Threads::default();
+    let waiting = Waiting::default();
     // Its hand-offs' answers the call may never hear (Arugula #2271).
     let unsaid = Unsaid::default();
     // It left because everyone had: the call is over.
@@ -1242,8 +1270,8 @@ async fn run(
                     },
                     Ok(Said::TalkerAct { ask }) => match &talker {
                         Some(t) => {
-                            let (t, app, back, threads, unsaid) =
-                                (t.session.clone(), app.clone(), back.clone(), threads.clone(), unsaid.clone());
+                            let (t, app, back, waiting, unsaid) =
+                                (t.session.clone(), app.clone(), back.clone(), waiting.clone(), unsaid.clone());
                             let more_of = ask["more_of"].as_i64();
                             watching.retain(|w| !w.is_finished());
                             let task = crate::task::spawn(async move {
@@ -1251,24 +1279,30 @@ async fn run(
                                 let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
                                 let _ = back.send((0, Err(done)));
                                 let Some(seq) = seq else { return };
-                                // What was added to a hand-off is answered in
-                                // its thread: one watch reads on for it (#2187).
-                                let thread = more_of.unwrap_or(seq);
-                                unsaid.handed(thread);
-                                let Some(_watch) = Watch::start(&threads, thread) else { return };
+                                // What was added to a hand-off is answered
+                                // with it (#2187); every hand-off is in the
+                                // call's thread, read by one watch (#2290).
+                                let handoff = more_of.unwrap_or(seq);
+                                unsaid.handed(handoff);
+                                let Some(_watch) = Watch::start(&waiting, handoff) else { return };
                                 let mut after = seq;
-                                while let Some((text, at)) = t.reply(&app, thread, after).await {
-                                    // Another watch's already: read on (#2290).
-                                    if !unsaid.relayed(thread, at) {
-                                        after = at;
-                                        continue;
-                                    }
+                                loop {
+                                    let Some((text, at)) = t.reply(&app, handoff, after).await else {
+                                        // A hand-off went in since: read on for it.
+                                        if Watch::fresh(&waiting, REPLY_FOR) {
+                                            continue;
+                                        }
+                                        break;
+                                    };
+                                    after = at;
+                                    let (to, more) = Watch::answered(&waiting);
                                     // The talker says whether it said it (`talker.said`).
-                                    let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text, "seq": at }))));
-                                    if !Watch::answered(&threads, thread) {
+                                    if unsaid.relayed(to.unwrap_or(handoff), at) {
+                                        let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text, "seq": at }))));
+                                    }
+                                    if !more {
                                         break;
                                     }
-                                    after = at;
                                 }
                             });
                             watching.push(task.abort_handle());
@@ -2189,23 +2223,29 @@ mod tests {
         assert_eq!(body, json!({ "lease": "cwk_2", "character": "chr_1" }));
     }
 
-    /// A hand-off's thread is watched once (Arugula #2187): what was added
-    /// to it is read on by the watch that's on, until each post of the
-    /// talker's there has had a reply; a post after it's let go, or after
-    /// it was aborted, starts one of its own.
+    /// A call's hand-offs are watched by one watch (Arugula #2187, #2290):
+    /// Aaron's call of Dec 14, where 1164 and what was added to it (1165)
+    /// had a watch, and 1171 another, both reading the call's thread, and
+    /// both said 1172. Now 1171 joins the watch that's on, each reply
+    /// answers the oldest still waiting, and once none is, it's let go; a
+    /// hand-off after that, or after it was aborted, starts one of its own.
     #[test]
-    fn a_hand_offs_thread_is_watched_once() {
-        let threads = Threads::default();
-        let first = Watch::start(&threads, 41).expect("the hand-off's watch");
-        assert!(Watch::start(&threads, 41).is_none(), "the addition: read on by it");
-        assert!(Watch::start(&threads, 50).is_some(), "another hand-off's own");
-        assert!(Watch::answered(&threads, 41), "one reply: the addition is still to be answered");
-        assert!(!Watch::answered(&threads, 41), "both answered");
-        let again = Watch::start(&threads, 41).expect("a post after it was let go: a watch of its own");
+    fn a_calls_hand_offs_are_watched_once() {
+        let w = Waiting::default();
+        let first = Watch::start(&w, 1164).expect("the hand-off's watch");
+        assert!(Watch::start(&w, 1164).is_none(), "the addition: read on by it");
+        assert_eq!(Watch::answered(&w), (Some(1164), true), "1166: the addition is still to be answered");
+        assert!(Watch::start(&w, 1171).is_none(), "another hand-off: read on by the one watch");
+        assert_eq!(Watch::answered(&w), (Some(1164), true), "1172");
+        assert_eq!(Watch::answered(&w), (Some(1171), false), "1176: all answered, let go");
+        assert!(Watch::fresh(&w, Duration::from_secs(60)) && !Watch::fresh(&w, Duration::ZERO));
+        let again = Watch::start(&w, 1175).expect("a hand-off after it was let go: a watch of its own");
         drop(first);
-        assert!(Watch::start(&threads, 41).is_none(), "the old watch going leaves the new one on");
+        assert!(Watch::start(&w, 1179).is_none(), "the old watch going leaves the new one on");
         drop(again);
-        assert!(Watch::start(&threads, 41).is_some(), "aborted: let go");
+        let last = Watch::start(&w, 1183).expect("aborted: let go, and what it waited for with it");
+        assert_eq!(Watch::answered(&w), (Some(1183), false));
+        drop(last);
     }
 
     /// A hand-off whose answer the call didn't hear is told so when the
