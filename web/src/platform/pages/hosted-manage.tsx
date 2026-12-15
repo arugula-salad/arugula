@@ -4,8 +4,9 @@
 // …/rebuild`), its public previews (`cloud preview`, `…/ports`), its
 // secrets (`cloud secret`, `…/secrets`) and the project's inference keys
 // (`cloud key`, `/api/projects/{project}/inference-keys`). Owners and
-// editors change the workspace's; only a project's owners its keys. The
-// others see each part read only, and why.
+// editors change the workspace; only a project's owners set its secrets
+// and its keys, which editors' boxes use. The others see each part read
+// only, and why.
 //
 // This page holds no keys, so it can't ask the box for unpushed work
 // before a rebuild as the CLI does: Rebuild says so, and gives the
@@ -58,7 +59,7 @@ const base = (p: string, w: string) => `/api/projects/${encodeURIComponent(p)}/w
 /** Why the reader can't change the workspace, or null: a team's viewer. */
 const whyNot = (p: PlatformProject) => (mayWrite(p) ? null : "A team's owners and editors change its cloud workspaces.");
 
-/** A project's owner: only they set its inference keys. */
+/** A project's owner: only they set its secrets and inference keys. */
 export const owns = (p: PlatformProject) => !p.team || p.team.role === "owner";
 
 /** Lines of a textarea, trimmed, without the empty ones. */
@@ -322,7 +323,7 @@ export function Secrets({ p, w }: { p: PlatformProject; w: Workspace }) {
     );
     return () => void (live = false);
   }, [path, tick]);
-  const why = whyNot(p);
+  const why = owns(p) ? null : "Only a project's owners set its secrets; its boxes use them.";
   const set = (e: Event) => {
     e.preventDefault();
     const n = name.trim();
