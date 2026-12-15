@@ -17,18 +17,25 @@
 //   Answered there, its text gains a line, "<name> answered: <choice>"
 //   (Arugula #215), drawn after the question.
 // - `ask:<prp>`: what an agent session (the chief of staff) proposes to do
-//   as its person (Arugula #1278): start an agent on an issue, or stop
-//   sessions. Its card (`ProposalCard`) says what and why, with Approve
-//   and Deny for that person only; answered, it's a line saying what
-//   answering did. The Overview's Needs you draws the same card. A "Run
-//   this board" card (`run_board`, Arugula #1416) says the board, where its
-//   lead runs, which machines its issue agents may use and how many at
-//   once, and when the grant lapses. A to-do (`todo`, Arugula #1462) is
-//   answered as its Needs you row answers it (`TodoCard`): its what, why
-//   and how in a well to copy, a note checked for secrets, and Done or
-//   Can't through the Inbox (`POST /api/inbox/{prp}`); answered, it's the
-//   receipt the row shows ("Done by you 3:41 PM · <note>"), read from its
-//   record: the note is its person's alone.
+//   as its person (Arugula #1278): start an agent on an issue, stop
+//   sessions, lead a board (`run_board`, Arugula #1416: the board, where
+//   its lead runs, which machines its issue agents may use and how many at
+//   once, and when the grant lapses), or dismiss asks; or a to-do (`todo`,
+//   Arugula #1462). Its card (`ProposalCard`) is the row Needs you draws
+//   for it (Arugula #2192, a `NeedCard`): who it's from, what, the why in
+//   its panel, a to-do's how in a well to copy, and its answers, Approve
+//   and Deny, or Done and Can't with a note checked for secrets (a to-do
+//   answered through the Inbox, `POST /api/inbox/{prp}`), for that person
+//   only; what each action names (its issue, prompt, sessions, board) is
+//   under them. The Overview's staff tab adds Open, to the room it was
+//   asked in. It's one record with the row: answered either place, the
+//   card reads it again and is one dim line saying what answering did; a
+//   to-do's, the receipt the row shows ("Done by you 3:41 PM · <note>"),
+//   whose note is its person's alone.
+// - `ask:<ask>`: a board's ask, posted with its link (Arugula #2192): its
+//   link's card alone (`BoardAskMessage`, `./previews`), with no message
+//   around it; until the card is read, or for a reader who can't see the
+//   ask, the message's text.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { platformFetch, refusalOf } from "../maintenance";
@@ -37,24 +44,18 @@ import type { ChatAsk, ChatMessage, ChatRoom, ProposalRun, SessionAct, SessionVi
 import { Bar, BarWhere } from "../ui/bar";
 import { StateChip } from "../ui/state-chip";
 import { Card } from "../ui/card";
-import { Button } from "../kit/button";
+import { ChevronIcon } from "../ui/icons";
 import { receiptLine, type Receipt } from "../kit/need-row";
-import { Well } from "../kit/well";
 import { ChatMarkdown } from "./chat-markdown";
-import { TodoAnswer } from "./todo-answer";
+import { askOfMessage, clock, proposalAction, proposalNeed } from "./ask-need";
+import { NeedCard } from "./need-card";
+import { BoardAskMessage } from "./previews";
 import { ChoiceForm, SessionAskForm, useSession } from "./session-card";
 import { GuidedCardBody } from "./guided-card";
 
-const enc = encodeURIComponent;
+export { askOfMessage, clock };
 
-/** What an ask's message asks of (`repo`, a session's id, or a
- * proposal's), if it's one. */
-export function askOfMessage(m: ChatMessage): string | null {
-  const v = m.via ?? "";
-  if (m.author || !v.startsWith("ask:")) return null;
-  const of = v.slice("ask:".length);
-  return of === "repo" || of.startsWith("ses_") || of.startsWith("prp_") ? of : null;
-}
+const enc = encodeURIComponent;
 
 /** Where an ask is read and answered. */
 const askPath = (room: string, seq: number) => `/api/chat/rooms/${enc(room)}/asks/${seq}`;
@@ -77,7 +78,9 @@ export function AskMessage({ room, m }: { room: ChatRoom; m: ChatMessage }) {
   return (
     <div class="thread-msg first session-msg" data-msg={m.seq}>
       <div class="msg-gutter" />
-      <div class="msg-body">{of === "repo" ? <RepoAsk room={room} m={m} /> : of.startsWith("prp_") ? <ProposalAsk room={room} m={m} /> : <SessionAsk ses={of} m={m} />}</div>
+      <div class="msg-body">
+        {of === "repo" ? <RepoAsk room={room} m={m} /> : of.startsWith("prp_") ? <ProposalAsk room={room} m={m} /> : of.startsWith("ask_") ? <BoardAskMessage room={room} m={m} ask={of} /> : <SessionAsk ses={of} m={m} />}
+      </div>
     </div>
   );
 }
@@ -363,9 +366,6 @@ export function answeredLine(a: ChatAsk): string {
   return `${who} approved: ${p.outcome ?? "done"}`;
 }
 
-/** "3:41 PM". */
-export const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
 /** An answered to-do's receipt from its record (#1462): Done or Can't, when,
  * and the note, which control sends its person alone (`a.mine`). */
 export function todoReceipt(a: ChatAsk): Partial<Receipt> | null {
@@ -384,69 +384,6 @@ function todoLine(a: ChatAsk): string {
   if (p.state === "cancelled") return dismissedLine(a) ?? "Its agent cancelled it.";
   const r = todoReceipt(a);
   return receiptLine({ what: r?.what ?? "Answered", by: a.mine ? "you" : p.answered_by_name || "someone", at: r?.at ?? "", note: r?.note });
-}
-
-/** An open to-do's card, for its person: what, why, how (copied as it
- * is), and its answer. Answered, the card reads its record again, which
- * draws it as its receipt. Anyone else waits. */
-function TodoCard({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) => void }) {
-  const api = usePlatformApi();
-  const [copied, setCopied] = useState(false);
-  const p = a.proposal!;
-  const how = p.todo?.how ?? "";
-  const answer = async (choice: string, note: string) => {
-    // Through the Inbox, as the row answers it; a page without one, the card's own route.
-    if (api.inbox) await api.inbox.answer(p.id, choice, note);
-    else await call<ChatAsk>("POST", askPath(a.room, a.seq), note.trim() ? { choice, note: note.trim() } : { choice });
-    answered?.(await call<ChatAsk>("GET", askPath(a.room, a.seq)));
-  };
-  return (
-    <Card
-      class="session-card session-ask proposal-card"
-      tone="warn"
-      head={
-        <Bar
-          sub
-          lead={
-            <StateChip tone="warn" data-ask-label>
-              {a.mine ? "waits on you" : `waits on ${a.asker_name || "its person"}`}
-            </StateChip>
-          }
-          where={<BarWhere>To do</BarWhere>}
-        />
-      }
-      data-ask={a.seq}
-      data-ask-state="open"
-      data-proposal={p.id}
-      data-proposal-action="todo"
-    >
-      <p class="session-card-line session-ask-question" data-proposal-todo>
-        {p.todo?.what ?? a.question}
-      </p>
-      {p.why && (
-        <p class="session-card-line" data-proposal-why>
-          <span class="dim">Why: </span>
-          {p.why}
-        </p>
-      )}
-      {how && (
-        <Well label="how">
-          <pre>{how}</pre>
-          <div class="k-row-actions">
-            <Button
-              onClick={() => {
-                void navigator.clipboard?.writeText(how);
-                setCopied(true);
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </Button>
-          </div>
-        </Well>
-      )}
-      {a.mine ? <TodoAnswer options={a.choices.length ? a.choices : ["Done", "Can't"]} answer={answer} data-proposal-todo-answer /> : <p class="dim">Waiting for {a.asker_name || "its person"}.</p>}
-    </Card>
-  );
 }
 
 /** A start's prompt (Arugula #1885): what its agent is told, as chat's
@@ -512,18 +449,19 @@ function GuidedProposal({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) =
   );
 }
 
-/** A proposal (Arugula #1278) as a card: what its agent wants to do as
- * its person and why, with Approve and Deny for them (`a.mine`); anyone
- * else waits. Answered, one dim line, linking the session it started.
- * `answered` hears the ask as answering left it; `open`, where there is
- * one, opens the room it was asked in (the Overview's staff tab). */
+/** A proposal (Arugula #1278) or a to-do (#1462) as its Needs you row
+ * (Arugula #2192): what its agent wants done and why, with its answers for
+ * its person (`a.mine`); anyone else's says whom it waits on. Answered,
+ * one dim line, linking the session it started. `answered` hears the ask
+ * as answering left it; `open`, where there is one, opens the room it was
+ * asked in (the Overview's staff tab). */
 export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; project: string | null; answered?: (a: ChatAsk) => void; open?: () => void }) {
   const api = usePlatformApi();
   // The choice being sent, while it is.
-  const [busy, setBusy] = useState<"Approve" | "Deny" | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const p = a.proposal!;
-  const action = p.action === "close" || p.action === "run_board" || p.action === "dismiss_asks" ? p.action : "start";
+  const action = proposalAction(p);
   // A "Lead this board" that failed is its person's to try again (Arugula #1829).
   const retry = p.action === "run_board" && p.state === "failed" && a.mine;
   const again = async () => {
@@ -545,7 +483,7 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
     const started = p.started?.startsWith("ses_") && project ? api.sessionHref?.(project, p.started) : undefined;
     return (
       <p class="session-ask-done dim" data-ask={a.seq} data-ask-state="answered" data-proposal={p.id} data-proposal-action={action} data-proposal-state={p.state}>
-        {p.action === "todo" ? todoLine(a) : answeredLine(a)}
+        {action === "todo" ? todoLine(a) : answeredLine(a)}
         {started && (
           <>
             {" "}
@@ -566,55 +504,41 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       </p>
     );
   }
-  if (p.action === "todo") return <TodoCard a={a} answered={answered} />;
-  const answer = async (choice: "Approve" | "Deny") => {
+  const answer = async (choice: string, note = "") => {
+    if (busy) return;
     setBusy(choice);
     try {
-      const v = await call<ChatAsk>("POST", askPath(a.room, a.seq), { choice });
+      if (action !== "todo") answered?.(await call<ChatAsk>("POST", askPath(a.room, a.seq), { choice }));
+      else {
+        // Through the Inbox, as the row answers it; a page without one, the card's own route.
+        if (api.inbox) await api.inbox.answer(p.id, choice, note);
+        else await call<ChatAsk>("POST", askPath(a.room, a.seq), note.trim() ? { choice, note: note.trim() } : { choice });
+        answered?.(await call<ChatAsk>("GET", askPath(a.room, a.seq)));
+      }
       setSaid(null);
-      answered?.(v);
     } catch (e) {
-      setSaid((e as Error).message);
+      setSaid(action === "todo" ? `Couldn't answer it: ${(e as Error).message}` : (e as Error).message);
     } finally {
       setBusy(null);
     }
   };
-  const what = `Chief of staff · ${action === "close" ? "stop sessions" : action === "run_board" ? "lead a board" : action === "dismiss_asks" ? "dismiss asks" : "start an agent"}`;
+  const need = proposalNeed(a, busy);
   const asks = p.asks ?? [];
   const issue = p.issue;
   // A native issue's page, in its project where the page knows it.
   const issueHref = issue && (project ? `/p/${enc(project)}/issues/${enc(issue.id)}` : `/issues/${enc(issue.id)}`);
-  // What its person decides on; a start's comes before its prompt (Arugula #1885).
-  const why = p.why && (
-    <p class="session-card-line" data-proposal-why>
-      <span class="dim">Why: </span>
-      {p.why}
-    </p>
-  );
   return (
-    <Card
-      class="session-card session-ask proposal-card"
-      tone="warn"
-      head={
-        <Bar
-          sub
-          lead={
-            <StateChip tone="warn" data-ask-label>
-              {a.mine ? "asks you" : `asks ${a.asker_name || "its person"}`}
-            </StateChip>
-          }
-          where={
-            <BarWhere>
-              {open ? (
-                <button type="button" class="link" title="Open the chief of staff's room" data-proposal-open onClick={open}>
-                  {what}
-                </button>
-              ) : (
-                what
-              )}
-            </BarWhere>
-          }
-        />
+    <NeedCard
+      need={need}
+      label={need.title}
+      onAnswer={a.mine ? (o, note) => void answer(o.id, note) : undefined}
+      held={a.mine ? undefined : `Waiting for ${a.asker_name || "its person"}.`}
+      go={
+        open ? (
+          <button type="button" class="link" title="Open the chief of staff's room" data-proposal-open onClick={open}>
+            Open in chat <ChevronIcon dir="right" />
+          </button>
+        ) : undefined
       }
       data-ask={a.seq}
       data-ask-state="open"
@@ -624,19 +548,14 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
       {action === "run_board" && p.run ? (
         <RunLines run={p.run} project={project} />
       ) : action === "dismiss_asks" ? (
-        <>
-          <p class="session-card-line session-ask-question" data-proposal-dismiss={asks.length}>
-            Dismiss {asks.length === 1 ? "1 ask" : `${asks.length} asks`} from Needs you
-          </p>
-          <ul class="proposal-sessions" data-proposal-asks>
-            {asks.map((x) => (
-              <li key={x.id} data-proposal-ask={x.id}>
-                {x.item} {x.question} <span class="dim">· {x.board}</span>
-                {x.why && <span class="dim"> · {x.why}</span>}
-              </li>
-            ))}
-          </ul>
-        </>
+        <ul class="proposal-sessions" data-proposal-asks data-proposal-dismiss={asks.length}>
+          {asks.map((x) => (
+            <li key={x.id} data-proposal-ask={x.id}>
+              {x.item} {x.question} <span class="dim">· {x.board}</span>
+              {x.why && <span class="dim"> · {x.why}</span>}
+            </li>
+          ))}
+        </ul>
       ) : action === "start" ? (
         <>
           {issue && (
@@ -658,10 +577,9 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
               in <code>{p.repo}</code>
             </p>
           )}
-          {why}
           {p.prompt && <ProposalPrompt text={p.prompt} />}
         </>
-      ) : (
+      ) : action === "close" ? (
         <ul class="proposal-sessions" data-proposal-sessions>
           {p.sessions.map((s) => {
             const page = project ? api.sessionHref?.(project, s.id) : undefined;
@@ -672,26 +590,13 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
             );
           })}
         </ul>
-      )}
+      ) : null}
       {p.remote_input_off && <InputOff on={[p.remote_input_off]} />}
-      {action !== "start" && why}
-      {a.mine ? (
-        <div class="session-ask-choices" role="group" aria-label={what}>
-          <button type="button" class="primary small" disabled={!!busy} aria-busy={busy === "Approve" || undefined} data-proposal-approve onClick={() => void answer("Approve")}>
-            {busy === "Approve" ? (action === "close" ? "Stopping…" : action === "dismiss_asks" ? "Dismissing…" : "Starting…") : "Approve"}
-          </button>
-          <button type="button" class="secondary small" disabled={!!busy} aria-busy={busy === "Deny" || undefined} data-proposal-deny onClick={() => void answer("Deny")}>
-            Deny
-          </button>
-        </div>
-      ) : (
-        <p class="dim">Waiting for {a.asker_name || "its person"}.</p>
-      )}
       {said && (
         <p class="session-card-line bad" role="alert" data-ask-said>
           {said}
         </p>
       )}
-    </Card>
+    </NeedCard>
   );
 }

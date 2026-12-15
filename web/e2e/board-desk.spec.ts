@@ -609,6 +609,9 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
   await expect(card.locator("[data-row-title]")).toBeVisible();
   expect((await card.boundingBox())!.width).toBeGreaterThan(200);
   await expect(card.locator("[data-answer].is-primary")).toHaveCount(0);
+  // It leads with its board and row; in the board's own channel, no Open (Arugula #2192).
+  await expect(card.locator(".k-row-meta").first()).toContainText("#1448");
+  await expect(card.locator("[data-link-card-open]")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("board-ask-unfurled.png") });
   await card.getByRole("button", { name: /Truncate middle/ }).click();
   expect(answers).toEqual([{ option: "Truncate middle", text: null }]);

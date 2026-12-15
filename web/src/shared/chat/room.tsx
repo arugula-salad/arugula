@@ -843,7 +843,7 @@ export function RoomMessage({
         {m.edited !== null && !editing && <span class="thread-tag" title={new Date(m.edited).toLocaleString()}>(edited)</span>}
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
-        {!editing && m.text && !m.summary && <MessagePreviews room={room.id} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
+        {!editing && m.text && !m.summary && <MessagePreviews room={room.id} about={room.target} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
         {m.pane && <PaneChip pane={m.pane} quote={m.quote} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
