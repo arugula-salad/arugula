@@ -1639,8 +1639,9 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     let e = super::mcp::agent_mcp(d, w.chief, "close", json!({ "pane": mine })).unwrap_err();
     assert!(e.contains("another tab"), "{e}");
 
-    // A pane in another tab, read twice: logged once.
-    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Stuck",
+    // A pane in another tab, read twice: logged once. Its title @mentions
+    // someone: in code in the line, so control takes it (Arugula #2091).
+    let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "cwd": w.work, "title": "Stuck @alecraso",
         "prompt": "hello" });
     let other = d.open_with(json!({ "type": "agent", "session": "elsewhere", "config": config }));
     d.wait(other, "idle");
@@ -1672,6 +1673,7 @@ fn a_chief_of_staff_closes_what_its_card_started_and_reads_any_pane_alone_until_
     let lines: Vec<&str> = posted.iter().map(|b| b["text"].as_str().unwrap()).collect();
     assert_eq!(lines.len(), 3, "{lines:?}");
     assert!(lines[0].starts_with(&format!("Done alone (1 of 50 today): read %{other}")), "{lines:?}");
+    assert!(lines[0].contains("`Stuck @alecraso`"), "its title in code: {lines:?}");
     assert!(lines[1].starts_with(&format!("Done alone (2 of 50 today): closed %{shown} ")), "{lines:?}");
     assert!(lines[1].ends_with(&format!(", which %{mine}, an agent your card started, opened")), "{lines:?}");
     assert!(lines[2].starts_with(&format!("Done alone (3 of 50 today): closed %{mine} ")), "{lines:?}");
