@@ -24,7 +24,7 @@ webpki-root-certs = { workspace = true }
 zstd = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_Pipes"] }
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_Threading"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true, features = ["term", "poll", "signal", "ioctl", "hostname"] }
@@ -42,3 +42,7 @@ workspace = true
 [dev-dependencies]
 arugula-proto = { workspace = true, features = ["fixture-server"] }
 proptest = { workspace = true }
+
+# A pipe server for pipe.rs's test.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }

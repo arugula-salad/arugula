@@ -337,22 +337,20 @@ async fn guard(
     let checked = app.access.check_host(req.headers()).and_then(|()| match class {
         Class::Shell => Ok(()),
         Class::Owner => {
+            // This loopback connection's other end can be serve's.
+            let served = peer == crate::access::Peer::Local
+                && (req.headers().contains_key("tailscale-user-login") || app.access.is_public_host(req.headers()))
+                && crate::localauth::serve_peer_ok(addr, app.access.port(), app.identify.tailscaled_socket());
             // serve's identity header, on loopback: only from tailscaled.
-            if peer == crate::access::Peer::Local
-                && req.headers().contains_key("tailscale-user-login")
-                && !crate::localauth::serve_peer_ok(addr, app.access.port())
-            {
+            if peer == crate::access::Peer::Local && req.headers().contains_key("tailscale-user-login") && !served {
                 return Err((
                     StatusCode::FORBIDDEN,
-                    "a Tailscale-User-Login header from a local account other than tailscaled's".into(),
+                    "a Tailscale-User-Login header from a local process other than tailscaled".into(),
                 ));
             }
             // From serve: a person's request (the header), or a tagged
             // node's (none, for a tailnet name), which is refused below.
-            if peer == crate::access::Peer::Local
-                && (req.headers().contains_key("tailscale-user-login") || app.access.is_public_host(req.headers()))
-                && crate::localauth::serve_peer_ok(addr, app.access.port())
-            {
+            if served {
                 forwarded = req.headers().get("x-forwarded-for").and_then(|v| v.to_str().ok()).map(str::to_owned);
             }
             let pic = req.headers().get("tailscale-user-profile-pic").and_then(|v| v.to_str().ok()).map(str::to_owned);

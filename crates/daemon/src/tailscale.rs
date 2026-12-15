@@ -256,6 +256,15 @@ impl Identify {
         &self.callers
     }
 
+    /// tailscaled's local API socket, when that's how it's reached: the
+    /// process serving it is tailscaled (`localauth::serve_peer_ok`).
+    pub fn tailscaled_socket(&self) -> Option<&Path> {
+        match &self.api {
+            Some(LocalApi { via: Via::Socket(p) }) => Some(p),
+            _ => None,
+        }
+    }
+
     /// A request `tailscale serve` passed on, from the tailnet address in
     /// its `X-Forwarded-For`: note the device and its login, or that it's
     /// tagged (#663). Only for a request known to come from tailscaled.
