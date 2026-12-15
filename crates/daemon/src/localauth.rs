@@ -27,14 +27,19 @@
 //! - **The app's own files** (`/`, `/assets/…`) need neither: they're the
 //!   same for everyone, and a page load can't carry a header.
 //! - **`tailscale serve`'s identity header** is only believed from
-//!   tailscaled: the connection's other end must belong to root
-//!   (tailscaled) or to the owner's own account (`loopback_uid`), so
-//!   another account can't claim to be the owner by sending the header.
-//!   Linux reads that from `/proc/net/tcp`, macOS from the kernel's TCP
-//!   table (`net.inet.tcp.pcblist_n`, what `netstat` reads) and Windows
-//!   from its TCP table. Where the other end can't be told, the header
-//!   isn't believed: those machines reach the tailnet through a direct
-//!   tailnet address (WhoIs) or the local token, never serve's header.
+//!   tailscaled: the connection's other end must belong to the owner's
+//!   own account, or to root's tailscaled (`loopback_uid`), so another
+//!   account can't claim to be the owner by sending the header. Linux
+//!   reads that from `/proc/net/tcp`, macOS from the kernel's TCP table
+//!   (`net.inet.tcp.pcblist_n`, what `netstat` reads) and Windows from its
+//!   TCP table. Being root isn't enough (a root container sharing the
+//!   host's network, a root proxy passing headers on): Linux asks the
+//!   kernel which cgroup the other end was made in, which must be
+//!   tailscaled's, found through its socket; macOS names the process,
+//!   which must be Tailscale's. Where the other end can't be told, the
+//!   header isn't believed: those machines reach the tailnet through a
+//!   direct tailnet address (WhoIs) or the local token, never serve's
+//!   header.
 
 use std::{
     io::{self, Read, Write},
@@ -160,21 +165,180 @@ pub fn load_or_create(path: &Path) -> anyhow::Result<String> {
 }
 
 /// Whether a loopback connection carrying `tailscale serve`'s identity
-/// header can be serve's: its other end is tailscaled's (root) or the
-/// owner's own. Where that can't be told, it isn't.
+/// header can be serve's: its other end is the owner's own, or root's and
+/// tailscaled's ([`roots_is_tailscaled`]). `tailscaled` is its local API's
+/// socket, when there is one. Where that can't be told, it isn't.
 #[cfg(unix)]
-pub fn serve_peer_ok(peer: SocketAddr, port: u16) -> bool {
+pub fn serve_peer_ok(peer: SocketAddr, port: u16, tailscaled: Option<&Path>) -> bool {
     match loopback_uid(peer, port) {
-        Some(uid) => uid == 0 || uid == nix::unistd::geteuid().as_raw(),
-        None => false,
+        Some(uid) if uid == nix::unistd::geteuid().as_raw() => true,
+        Some(0) => roots_is_tailscaled(peer, port, tailscaled),
+        _ => false,
     }
 }
 
 /// Windows: its TCP table names the client's process, and so its user
 /// (tailscaled runs as SYSTEM).
 #[cfg(windows)]
-pub fn serve_peer_ok(peer: SocketAddr, port: u16) -> bool {
+pub fn serve_peer_ok(peer: SocketAddr, port: u16, _tailscaled: Option<&Path>) -> bool {
     crate::pipe::loopback_peer_ok(peer, port)
+}
+
+/// Linux: a root client end is tailscaled's when it was made in
+/// tailscaled's cgroup. tailscaled is the process serving its socket (in a
+/// root-owned directory a container sharing only the network can't make).
+/// Where the kernel can't say (before 5.7, or cgroup v1 alone) or there's
+/// no socket to ask, root is believed, as it was before.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn roots_is_tailscaled(peer: SocketAddr, port: u16, tailscaled: Option<&Path>) -> bool {
+    match (socket_cgroup(peer, port), tailscaled.and_then(server_cgroup)) {
+        (Some(socket), Some(tailscaled)) => socket == tailscaled,
+        _ => true,
+    }
+}
+
+/// macOS: a root client end is tailscaled's when the process that last
+/// used it is Tailscale's: the standalone app's system extension (in
+/// `/Library/SystemExtensions`, which only the system writes) or the
+/// open-source `tailscaled`. The App Store app's runs as the owner.
+#[cfg(target_os = "macos")]
+fn roots_is_tailscaled(peer: SocketAddr, port: u16, _tailscaled: Option<&Path>) -> bool {
+    let Some(table) = pcblist() else { return false };
+    let Some(pid) = agreed(pcb_owners(&table, peer, port).map(|(_, pid)| pid)) else { return false };
+    exe_of(pid).is_some_and(|exe| is_tailscales(&exe))
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "macos"))))]
+fn roots_is_tailscaled(_peer: SocketAddr, _port: u16, _tailscaled: Option<&Path>) -> bool {
+    false
+}
+
+/// Whether a program's path is one of Tailscale's on macOS.
+#[cfg(any(target_os = "macos", test))]
+fn is_tailscales(exe: &Path) -> bool {
+    let name = exe.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    (exe.starts_with("/Library/SystemExtensions") && name.starts_with("io.tailscale.ipn.")) || name == "tailscaled"
+}
+
+/// A process's program, by its pid (`proc_pidpath`, which any account may
+/// ask, as `ps` does).
+#[cfg(target_os = "macos")]
+fn exe_of(pid: u32) -> Option<PathBuf> {
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is as long as we say.
+    let n = unsafe { libc::proc_pidpath(pid as i32, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    buf.truncate(n as usize);
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(buf)))
+}
+
+/// The cgroup (v2) the client end of a loopback TCP connection to our
+/// `port` was made in, as the kernel's socket diagnostics report it
+/// (`INET_DIAG_CGROUP_ID`, Linux 5.7 on, to any account as `ss` asks). A
+/// cgroup's id is its directory's inode number.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn socket_cgroup(peer: SocketAddr, port: u16) -> Option<u64> {
+    use nix::sys::socket::{AddressFamily, MsgFlags, SockFlag, SockProtocol, SockType, recv, send, socket};
+    use std::os::fd::AsRawFd;
+    const SOCK_DIAG_BY_FAMILY: u16 = 20;
+    const NLM_F_REQUEST: u16 = 1;
+    const INET_DIAG_CGROUP_ID: u16 = 21;
+    const HEADER: usize = 16;
+    // struct inet_diag_msg.
+    const MSG: usize = 72;
+    let ip = peer.ip().to_canonical();
+    let (family, words): (u8, [u8; 16]) = match ip {
+        std::net::IpAddr::V4(a) => {
+            let mut w = [0u8; 16];
+            w[..4].copy_from_slice(&a.octets());
+            (nix::libc::AF_INET as u8, w)
+        }
+        std::net::IpAddr::V6(a) => (nix::libc::AF_INET6 as u8, a.octets()),
+    };
+    let to = match ip {
+        std::net::IpAddr::V4(_) => [127, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        std::net::IpAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.octets(),
+    };
+    // struct inet_diag_req_v2: the one socket whose own end is `peer` and
+    // whose other end is our port (on loopback), any state, no cookie.
+    let mut req = vec![family, nix::libc::IPPROTO_TCP as u8, 0, 0];
+    req.extend_from_slice(&u32::MAX.to_ne_bytes());
+    req.extend_from_slice(&peer.port().to_be_bytes());
+    req.extend_from_slice(&port.to_be_bytes());
+    req.extend_from_slice(&words);
+    req.extend_from_slice(&to);
+    req.extend_from_slice(&0u32.to_ne_bytes());
+    req.extend_from_slice(&[0xff; 8]);
+    let mut msg = Vec::with_capacity(HEADER + req.len());
+    msg.extend_from_slice(&((HEADER + req.len()) as u32).to_ne_bytes());
+    msg.extend_from_slice(&SOCK_DIAG_BY_FAMILY.to_ne_bytes());
+    msg.extend_from_slice(&NLM_F_REQUEST.to_ne_bytes());
+    msg.extend_from_slice(&[0; 8]);
+    msg.extend_from_slice(&req);
+    let fd = socket(AddressFamily::Netlink, SockType::Datagram, SockFlag::SOCK_CLOEXEC, SockProtocol::NetlinkSockDiag)
+        .ok()?;
+    send(fd.as_raw_fd(), &msg, MsgFlags::empty()).ok()?;
+    // The kernel answers while it takes the request: the reply is waiting.
+    let mut buf = vec![0u8; 8192];
+    let n = recv(fd.as_raw_fd(), &mut buf, MsgFlags::MSG_DONTWAIT).ok()?;
+    cgroup_in_reply(&buf[..n.min(buf.len())], SOCK_DIAG_BY_FAMILY, HEADER + MSG, INET_DIAG_CGROUP_ID)
+}
+
+/// The cgroup attribute of a sock_diag reply: a netlink header of `kind`
+/// (an error is anything else), the message, then attributes from `at`,
+/// each a length and a type, padded to 4 bytes.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn cgroup_in_reply(buf: &[u8], kind: u16, mut at: usize, attr: u16) -> Option<u64> {
+    let u16_at = |o: usize| buf.get(o..o + 2).map(|s| u16::from_ne_bytes([s[0], s[1]]));
+    let len = (u32::from_ne_bytes(buf.get(0..4)?.try_into().ok()?) as usize).min(buf.len());
+    if u16_at(4)? != kind {
+        return None;
+    }
+    while at + 4 <= len {
+        let alen = u16_at(at)? as usize;
+        if alen < 4 {
+            return None;
+        }
+        // Without the nested and byte-order flags.
+        if u16_at(at + 2)? & 0x3fff == attr && alen >= 12 {
+            return Some(u64::from_ne_bytes(buf.get(at + 4..at + 12)?.try_into().ok()?));
+        }
+        at += (alen + 3) & !3;
+    }
+    None
+}
+
+/// The cgroup of the process serving a Unix socket (`SO_PEERCRED`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn server_cgroup(socket: &Path) -> Option<u64> {
+    let s = std::os::unix::net::UnixStream::connect(socket).ok()?;
+    let cred = nix::sys::socket::getsockopt(&s, nix::sys::socket::sockopt::PeerCredentials).ok()?;
+    cgroup_of(cred.pid() as u32)
+}
+
+/// A process's cgroup (v2) id: its directory's inode, under where cgroup2
+/// is mounted. `None` with cgroup v1 alone.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn cgroup_of(pid: u32) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    let groups = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    let path = groups.lines().find_map(|l| l.strip_prefix("0::"))?;
+    let mounts = std::fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let root = cgroup2_mount(&mounts)?;
+    std::fs::metadata(root.join(path.trim_start_matches('/'))).ok().map(|m| m.ino())
+}
+
+/// Where cgroup2 is mounted, from a `mountinfo`: its fifth field, on the
+/// line whose type (after ` - `) is cgroup2.
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn cgroup2_mount(mountinfo: &str) -> Option<PathBuf> {
+    mountinfo.lines().find_map(|l| {
+        let (fields, rest) = l.split_once(" - ")?;
+        (rest.split_whitespace().next()? == "cgroup2").then(|| fields.split_whitespace().nth(4).map(PathBuf::from))?
+    })
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -183,7 +347,7 @@ pub fn serve_peer_ok(peer: SocketAddr, port: u16) -> bool {
 pub fn loopback_uid(peer: SocketAddr, port: u16) -> Option<u32> {
     let tables: Vec<String> =
         ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|f| std::fs::read_to_string(f).ok()).collect();
-    one_uid(tables.iter().flat_map(|t| uids_in(t, peer, port)))
+    agreed(tables.iter().flat_map(|t| uids_in(t, peer, port)))
 }
 
 #[cfg(target_os = "macos")]
@@ -192,7 +356,7 @@ pub fn loopback_uid(peer: SocketAddr, port: u16) -> Option<u32> {
 /// which any account may read, as `netstat` does).
 pub fn loopback_uid(peer: SocketAddr, port: u16) -> Option<u32> {
     let table = pcblist()?;
-    one_uid(pcb_uids(&table, peer, port))
+    agreed(pcb_owners(&table, peer, port).map(|(uid, _)| uid))
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "android", target_os = "macos"))))]
@@ -201,13 +365,13 @@ pub fn loopback_uid(_peer: SocketAddr, _port: u16) -> Option<u32> {
     None
 }
 
-/// The one account every live entry for the connection names. None when
-/// there's no entry, or entries that disagree (a port reused while an old
-/// connection lingers): then nobody is believed.
+/// The one account (or process) every live entry for the connection
+/// names. None when there's no entry, or entries that disagree (a port
+/// reused while an old connection lingers): then nobody is believed.
 #[cfg(any(unix, test))]
-fn one_uid(mut uids: impl Iterator<Item = u32>) -> Option<u32> {
-    let first = uids.next()?;
-    uids.all(|u| u == first).then_some(first)
+fn agreed(mut ids: impl Iterator<Item = u32>) -> Option<u32> {
+    let first = ids.next()?;
+    ids.all(|u| u == first).then_some(first)
 }
 
 #[cfg(target_os = "macos")]
@@ -242,10 +406,11 @@ fn pcblist() -> Option<Vec<u8>> {
 /// of records (`xinpcb_n`, `xsocket_n`, buffers, stats, `xtcpcb_n`), each
 /// starting with its length and kind and padded to 8 bytes, then a closing
 /// `xinpgen`. The owners (`so_uid`) of the live sockets whose local end is
-/// `peer` and whose other end is our `port`. Offsets are xnu's (`in_pcb.h`,
+/// `peer` and whose other end is our `port`, each with the process that
+/// last used it (`so_last_pid`). Offsets are xnu's (`in_pcb.h`,
 /// `socketvar.h`, both `#pragma pack(4)`).
 #[cfg(any(target_os = "macos", test))]
-fn pcb_uids(buf: &[u8], peer: SocketAddr, port: u16) -> impl Iterator<Item = u32> + '_ {
+fn pcb_owners(buf: &[u8], peer: SocketAddr, port: u16) -> impl Iterator<Item = (u32, u32)> + '_ {
     const XSO_SOCKET: u32 = 0x001;
     const XSO_INPCB: u32 = 0x010;
     const XINPGEN_LEN: usize = 24;
@@ -271,7 +436,7 @@ fn pcb_uids(buf: &[u8], peer: SocketAddr, port: u16) -> impl Iterator<Item = u32
                     let live = rec.get(8..16).is_some_and(|h| h.iter().any(|&b| b != 0));
                     let Some((local, fport)) = ends.take() else { continue };
                     if live && (local.ip().to_canonical(), local.port()) == want && fport == port {
-                        return u32_at(rec, 64);
+                        return Some((u32_at(rec, 64)?, u32_at(rec, 68)?));
                     }
                 }
                 _ => {}
@@ -324,7 +489,7 @@ fn uids_in<'t>(table: &'t str, peer: SocketAddr, port: u16) -> impl Iterator<Ite
 
 #[cfg(test)]
 fn uid_in(table: &str, peer: SocketAddr, port: u16) -> Option<u32> {
-    one_uid(uids_in(table, peer, port))
+    agreed(uids_in(table, peer, port))
 }
 
 /// `0100007F:1E01` (IPv4) or 32 hex digits and a port (IPv6): each 32-bit
@@ -455,6 +620,10 @@ mod tests {
     /// One connection's records in macOS's `pcblist_n`, as xnu lays them
     /// out: `xinpcb_n` (104 bytes), `xsocket_n` (104), then a buffer record.
     fn pcb(local: SocketAddr, fport: u16, uid: u32, live: bool) -> Vec<u8> {
+        pcb_of(local, fport, uid, 0, live)
+    }
+
+    fn pcb_of(local: SocketAddr, fport: u16, uid: u32, pid: u32, live: bool) -> Vec<u8> {
         let mut inp = vec![0u8; 104];
         inp[0..4].copy_from_slice(&104u32.to_ne_bytes());
         inp[4..8].copy_from_slice(&0x10u32.to_ne_bytes());
@@ -476,6 +645,7 @@ mod tests {
         if live {
             so[8..16].copy_from_slice(&0xfeed_u64.to_ne_bytes());
             so[64..68].copy_from_slice(&uid.to_ne_bytes());
+            so[68..72].copy_from_slice(&pid.to_ne_bytes());
         }
         let mut buf = vec![0u8; 32];
         buf[0..4].copy_from_slice(&28u32.to_ne_bytes());
@@ -493,7 +663,7 @@ mod tests {
     fn macos_tcp_table_names_the_client_ends_owner() {
         let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
         let server: SocketAddr = "127.0.0.1:7681".parse().unwrap();
-        let uids = |t: &[u8], p: SocketAddr, port: u16| one_uid(pcb_uids(t, p, port));
+        let uids = |t: &[u8], p: SocketAddr, port: u16| agreed(pcb_owners(t, p, port).map(|(uid, _)| uid));
         let t = pcblist(&[pcb(server, 40000, 501, true), pcb(peer, 7681, 502, true)]);
         assert_eq!(uids(&t, peer, 7681), Some(502));
         assert_eq!(uids(&t, peer, 7682), None);
@@ -524,7 +694,7 @@ mod tests {
         let (_s, peer) = l.accept().unwrap();
         assert_eq!(peer, c.local_addr().unwrap());
         assert_eq!(loopback_uid(peer, port), Some(nix::unistd::geteuid().as_raw()));
-        assert!(serve_peer_ok(peer, port));
+        assert!(serve_peer_ok(peer, port, None));
     }
 
     /// A peer no table names (or a machine without one) isn't serve's.
@@ -533,6 +703,102 @@ mod tests {
     fn an_unknown_peer_isnt_serve() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
-        assert!(!serve_peer_ok("127.0.0.1:1".parse().unwrap(), port));
+        assert!(!serve_peer_ok("127.0.0.1:1".parse().unwrap(), port, None));
+    }
+
+    #[test]
+    fn macos_tcp_table_names_the_process_too() {
+        let peer: SocketAddr = "127.0.0.1:40000".parse().unwrap();
+        let t = pcblist(&[pcb_of(peer, 7681, 0, 4242, true), pcb_of(peer, 7682, 0, 7, true)]);
+        assert_eq!(pcb_owners(&t, peer, 7681).collect::<Vec<_>>(), [(0, 4242)]);
+        assert_eq!(pcb_owners(&t, peer, 7682).collect::<Vec<_>>(), [(0, 7)]);
+    }
+
+    #[test]
+    fn only_tailscales_own_programs_are_tailscaled_on_macos() {
+        let ok = [
+            "/Library/SystemExtensions/492FAC9D-6F51-4FC3-BC75-18CC2BD371FB/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension",
+            "/opt/homebrew/bin/tailscaled",
+            "/usr/local/bin/tailscaled",
+        ];
+        for p in ok {
+            assert!(is_tailscales(Path::new(p)), "{p}");
+        }
+        let no = [
+            "/usr/sbin/httpd",
+            "/usr/local/bin/caddy",
+            "/tmp/io.tailscale.ipn.macsys.network-extension",
+            "/Library/SystemExtensions/X/com.example.proxy.systemextension/Contents/MacOS/com.example.proxy",
+        ];
+        for p in no {
+            assert!(!is_tailscales(Path::new(p)), "{p}");
+        }
+    }
+
+    #[test]
+    fn a_sock_diag_reply_gives_its_cgroup() {
+        // A header (16 bytes) of kind 20, the message (72), a pad
+        // attribute (4 bytes), then the cgroup's (4 + 8).
+        let mut b = vec![0u8; 16 + 72];
+        b[4..6].copy_from_slice(&20u16.to_ne_bytes());
+        b.extend_from_slice(&4u16.to_ne_bytes());
+        b.extend_from_slice(&14u16.to_ne_bytes());
+        b.extend_from_slice(&12u16.to_ne_bytes());
+        b.extend_from_slice(&21u16.to_ne_bytes());
+        b.extend_from_slice(&10155u64.to_ne_bytes());
+        let len = b.len() as u32;
+        b[0..4].copy_from_slice(&len.to_ne_bytes());
+        assert_eq!(cgroup_in_reply(&b, 20, 88, 21), Some(10155));
+        // Without the attribute (an older kernel), or cut short: none.
+        assert_eq!(cgroup_in_reply(&b[..92], 20, 88, 21), None);
+        // An error (no such socket).
+        let mut err = b.clone();
+        err[4..6].copy_from_slice(&2u16.to_ne_bytes());
+        assert_eq!(cgroup_in_reply(&err, 20, 88, 21), None);
+        assert_eq!(cgroup_in_reply(&[], 20, 88, 21), None);
+    }
+
+    #[test]
+    fn cgroup2_is_where_mountinfo_says() {
+        let m = "25 30 0:23 / /sys rw,nosuid - sysfs sysfs rw\n\
+                 47 45 0:29 / /sys/fs/cgroup rw,nosuid,nodev - cgroup2 cgroup2 rw,nsdelegate\n";
+        assert_eq!(cgroup2_mount(m), Some(PathBuf::from("/sys/fs/cgroup")));
+        let hybrid = "30 25 0:26 / /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n\
+                      31 25 0:27 / /sys/fs/cgroup/unified rw - cgroup2 cgroup2 rw\n";
+        assert_eq!(cgroup2_mount(hybrid), Some(PathBuf::from("/sys/fs/cgroup/unified")));
+        assert_eq!(cgroup2_mount("30 25 0:26 / /sys/fs/cgroup/memory rw - cgroup cgroup rw,memory\n"), None);
+    }
+
+    /// The kernel names the cgroup a real connection was made in: ours,
+    /// and the socket we serve is ours too, so a root end with them would
+    /// be believed; another cgroup's (the root's, here) wouldn't.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_real_connection_was_made_in_our_cgroup() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let _c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_s, peer) = l.accept().unwrap();
+        let (Some(ours), Some(socket)) = (cgroup_of(std::process::id()), socket_cgroup(peer, port)) else {
+            eprintln!("no cgroup v2 here, or a kernel before 5.7: skipped");
+            return;
+        };
+        assert_eq!(socket, ours);
+        let dir = std::env::temp_dir().join(format!("ilg-cgroup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("tailscaled.sock");
+        let _served = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        assert_eq!(server_cgroup(&sock), Some(ours));
+        assert!(roots_is_tailscaled(peer, port, Some(&sock)));
+        use std::os::unix::fs::MetadataExt;
+        let mounts = std::fs::read_to_string("/proc/self/mountinfo").unwrap();
+        let root = std::fs::metadata(cgroup2_mount(&mounts).unwrap()).unwrap().ino();
+        if root != ours {
+            assert_ne!(socket, root);
+        }
+        // No such connection: the kernel names none.
+        assert_eq!(socket_cgroup("127.0.0.1:1".parse().unwrap(), port), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
