@@ -22,11 +22,11 @@
 //!
 //! Chat's on/off is control's setting, not a Labs flag here (native #203):
 //! it comes with the flags control sends ([`arugula_proto::flags::control_says`]),
-//! and this machine's `flags.json` has no say in it. A machine joined to
-//! the account alone hears its owner's teams' chat as
-//! [`CHAT_HEARD`](arugula_control_wire::CHAT_HEARD) (native #673), which
-//! counts here, as the platform would take the lists, and not for copying
-//! Docs up. The threads an older
+//! and this machine's `flags.json` has no say in it. No word is on, as the
+//! platform reads it (Arugula #2191): only an account that turned chat off
+//! sends `chat` false. Control still sends a personal machine its owner's
+//! teams' chat as [`CHAT_HEARD`](arugula_control_wire::CHAT_HEARD) (native
+//! #673), for daemons from before; this one needs no such word. The threads an older
 //! daemon kept itself (M61) in `<state>/threads/` are no longer brought
 //! into control (the import of M124 is gone, native #203): nothing reads
 //! them, and they stay on disk as they are.
@@ -72,12 +72,9 @@ const RETRY: Duration = Duration::from_secs(10);
 const RETRY_MOST: Duration = Duration::from_secs(300);
 
 /// Whether control has chat on for this machine: its account's or its
-/// team's word, else heard from the owner's teams.
+/// team's word, else on (Arugula #2191).
 fn chat_on(state_dir: &std::path::Path) -> bool {
-    match arugula_proto::flags::control_says(state_dir, CHAT) {
-        Some(on) => on,
-        None => arugula_proto::flags::control_says(state_dir, arugula_control_wire::CHAT_HEARD) == Some(true),
-    }
+    arugula_proto::flags::control_says(state_dir, CHAT).unwrap_or(true)
 }
 
 /// Run beside the control loop: after each refresh, and whenever who may

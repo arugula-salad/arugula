@@ -15,8 +15,6 @@ import { Card } from "../../shared/ui/card";
 import { useEffect, useState } from "preact/hooks";
 import { chat } from "../../shared/chat-store";
 import { ProjectDrafts } from "../drafts";
-import { Button } from "../../shared/kit/button";
-import { openNewTeam } from "../new-team";
 import { MsgAvatar } from "../../shared/chat/avatar";
 import { Time } from "../../shared/ui/time";
 import { EmptyLine, EmptyState } from "../../shared/ui/block-states";
@@ -33,7 +31,6 @@ import { HostedWorkspaceList, NewWorkspaceButton, NoWorkspaces, useHostedWorkspa
 import { whyNoStart } from "./runs";
 import { platformFetch } from "../../shared/maintenance";
 import type { LinkedRepos } from "../../shared/proto.gen";
-import { toast } from "../toast";
 import { ProjectBoards, useBoards } from "./boards";
 import { ProjectDocs } from "./docs";
 import { ProjectIssues } from "./issues";
@@ -87,7 +84,7 @@ function HomeSections({ p, boards, workspaces, rooms, chatPath, workspacesPath }
           <ProjectDrafts project={p.id} nameOf={nameOf} />
           <SectionHead title="Chat" all={chatPath} onAll={(e) => follow(e, chatPath)} />
           {chat.on === false && chat.signedOut && <p class="dim">You're signed out of Arugula cloud: reload the page to sign in again.</p>}
-          {chat.on === false && !chat.signedOut && <ChatOff p={p} />}
+          {chat.on === false && !chat.signedOut && <ChatOff />}
           {chat.on && rooms.length === 0 && <EmptyLine>No channels yet.</EmptyLine>}
           <ul class="platform-list card-list" data-project-rooms>
             {rooms
@@ -124,60 +121,20 @@ function HomeSections({ p, boards, workspaces, rooms, chatPath, workspacesPath }
   );
 }
 
-/** Chat is off: Turn on chat for a team's owner (the team's Settings, at
- * Chat), Ask an owner for anyone else (a note to send them, copied), and
- * for a personal project, where it comes from: a team, made here with
- * this project moved in (Arugula #1709). */
-function ChatOff({ p }: { p: PlatformProject }) {
-  if (!p.team)
-    return (
-      <EmptyState
-        where="page"
-        data-chat-off
-        title="Chat comes with a team."
-        why="A team has channels and direct messages. Make a team for this project (one person is fine), then turn chat on in the team's settings."
-        action={
-          <Button onClick={() => openNewTeam(p.id)} data-chat-teams>
-            Make a team for this project…
-          </Button>
-        }
-      />
-    );
-  const settings = pathOf({ page: "settings", scope: "team", owner: p.team.id, section: "team-chat" }, names);
-  if (p.team.role === "owner")
-    return (
-      <EmptyState
-        where="page"
-        data-chat-off
-        title={`Chat is off for ${p.team.name}.`}
-        why="Turned on, the team gets channels and direct messages, here and on your machines page."
-        action={
-          <a class="primary" href={settings} data-chat-turn-on onClick={(e) => follow(e, settings)}>
-            Turn on chat
-          </a>
-        }
-      />
-    );
-  const owners = p.team.members.filter((m) => m.role === "owner").map((m) => m.name);
-  const ask = async () => {
-    const note = `Could you turn on chat for ${p.team!.name}? It's in Settings, under Team and billing › Chat: ${location.origin}${settings}`;
-    try {
-      await navigator.clipboard.writeText(note);
-      toast(`Copied a note asking for it: send it to ${owners[0] ?? "an owner"}.`);
-    } catch {
-      toast(note);
-    }
-  };
+/** Chat is off: only because you turned it off (Arugula #2191), so Turn
+ * on chat takes you to your switch, in Settings › You › Preferences. */
+function ChatOff() {
+  const settings = pathOf({ page: "settings", scope: "you", section: "preferences" }, names);
   return (
     <EmptyState
       where="page"
       data-chat-off
-      title={`Chat is off for ${p.team.name}.`}
-      why={`Its owners turn it on${owners.length ? ` (${owners.join(", ")})` : ""}.`}
+      title="Chat is off for you."
+      why="You turned it off. On, you get channels, direct messages and your staff room, in this project and every other."
       action={
-        <button class="secondary" data-chat-ask-owner onClick={() => void ask()}>
-          Ask an owner
-        </button>
+        <a class="primary" href={settings} data-chat-turn-on onClick={(e) => follow(e, settings)}>
+          Turn on chat
+        </a>
       }
     />
   );

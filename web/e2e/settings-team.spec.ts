@@ -5,9 +5,10 @@
 // invite people, change roles and remove them in place, on control's word,
 // and making or removing an owner is a ↗ row to control's page (aru-141).
 // Machines lists what control's directory says is the owner's, one of yours
-// opening its settings, and changes them in place the same way. Chat is the
-// team's on or off, its owners' to switch (control's Teams panel doesn't
-// have it). Labs is control's Teams panel's list of flags (Arugula #1118),
+// opening its settings, and changes them in place the same way. Chat is who
+// in the team may @channel and set topics, its owners' to switch; whether
+// you have chat is yours, in You's Preferences, on unless you turned it
+// off (Arugula #2191). Labs is control's Teams panel's list of flags (Arugula #1118),
 // only with `dev`. No other ↗ rows: a read that fails says so. On #971's
 // fixture page (move-to-project-page.tsx): the platform's answers are this
 // spec's.
@@ -160,6 +161,9 @@ test("a team's rows whose reads fail say why and load again on Try again", async
   await page.route(/\/api\/flags$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, kept())));
   await page.route(/\/api\/directory$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, { daemons: directory, offers: [] })));
   await page.route(/\/api\/owners\/[^/]+\/settings$/, (r) => (down ? json(r, { error: "control is restarting" }, 502) : json(r, [])));
+  await page.route(/\/api\/chat\/teams\/[^/]+\/settings$/, (r) =>
+    down ? json(r, { error: "control is restarting" }, 502) : json(r, { broadcast_owners: false, topic_owners: false }),
+  );
   for (const id of ["machines", "team-chat", "defaults", "labs"]) {
     down = true;
     await page.goto(`/settings/team/tm_1/${id}`);
@@ -173,26 +177,59 @@ test("a team's rows whose reads fail say why and load again on Try again", async
   }
 });
 
-test("Chat: a team's owner turns it on here, and a viewer reads it", async ({ page }) => {
-  await open(page, "/settings/team/tm_1/team-chat");
-  const chat = section(page, "team-chat");
-  await expect(row(page, "team-chat")).toHaveAttribute("data-settings-summary", "Off");
-  const on = chat.locator('[data-team-chat-on="tm_1"]');
-  await expect(on).not.toBeChecked();
-  await expect(on).toBeEnabled();
+test("Chat: a team's owner says who may @channel and set topics; a viewer reads it, and no team switches chat itself (Arugula #2191)", async ({ page }) => {
   const sent: unknown[] = [];
-  await page.route(/\/api\/flags$/, (r) =>
-    r.request().method() === "POST" ? (sent.push(r.request().postDataJSON()), json(r, { flags: { "sandbox-providers": false, chat: true } })) : r.fallback(),
-  );
-  await on.click();
-  await expect(on).toBeChecked();
-  await expect(row(page, "team-chat")).toHaveAttribute("data-settings-summary", "On");
-  expect(sent).toEqual([{ name: "chat", on: true, team: "tm_1" }]);
-  // Bakery's viewer: the switch, read-only.
+  await open(page, "/settings/team/tm_1/team-chat", {
+    hub: (p) =>
+      p.route(/\/api\/chat\/teams\/[^/]+\/settings$/, (r) => {
+        if (r.request().method() !== "PUT") return json(r, { broadcast_owners: false, topic_owners: false });
+        const put = r.request().postDataJSON();
+        sent.push(put);
+        return json(r, put);
+      }),
+  });
+  const chat = section(page, "team-chat");
+  await expect(row(page, "team-chat")).toHaveAttribute("data-settings-summary", "Everyone may @channel and set topics");
+  await expect(chat.getByRole("switch")).toHaveCount(2);
+  await expect(chat.locator("[data-team-chat-on]")).toHaveCount(0);
+  const broadcast = chat.locator('[data-chat-owners-only="tm_1"]');
+  await expect(broadcast).toBeEnabled();
+  await broadcast.click();
+  await expect(broadcast).toBeChecked();
+  await expect(row(page, "team-chat")).toHaveAttribute("data-settings-summary", "Owners only: @channel");
+  expect(sent).toEqual([{ broadcast_owners: true, topic_owners: false }]);
+  // Bakery's viewer: the same switches, read-only.
   await page.goto("/settings/team/tm_2/team-chat");
-  const theirs = section(page, "team-chat").locator('[data-team-chat-on="tm_2"]');
-  await expect(theirs).toBeDisabled();
-  await expect(section(page, "team-chat")).toContainText("Its owners turn it on and off");
+  await expect(section(page, "team-chat").locator('[data-chat-owners-only="tm_2"]')).toBeDisabled();
+  await expect(section(page, "team-chat")).toContainText("Its owners change these.");
+});
+
+test("Chat: yours is on until you turn it off, in You's Preferences, and on again unsets it (Arugula #2191)", async ({ page }) => {
+  const sent: unknown[] = [];
+  let account: Record<string, boolean> = { studio: true };
+  await open(page, "/settings/you/preferences", {
+    hub: (p) =>
+      p.route(/\/api\/flags$/, (r) => {
+        if (r.request().method() !== "POST") return json(r, { ...kept(), account });
+        const b = r.request().postDataJSON() as { name: string; on: boolean | null };
+        sent.push(b);
+        account = { studio: true, ...(b.on === null ? {} : { [b.name]: b.on }) };
+        return json(r, { flags: account });
+      }),
+  });
+  const mine = section(page, "preferences").getByRole("switch", { name: "Chat", exact: true });
+  // Never set: on, though no team of yours turned it on.
+  await expect(mine).toBeChecked();
+  await mine.click();
+  await expect(mine).not.toBeChecked();
+  await page.reload();
+  await expect(mine).not.toBeChecked();
+  await mine.click();
+  await expect(mine).toBeChecked();
+  expect(sent).toEqual([
+    { name: "chat", on: false },
+    { name: "chat", on: null },
+  ]);
 });
 
 test("Calls: a team's owner turns calls and transcription on and off and keeps transcripts N days; nobody else sees it (Arugula #1924)", async ({ page }) => {

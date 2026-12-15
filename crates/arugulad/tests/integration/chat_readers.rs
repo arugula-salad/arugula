@@ -43,9 +43,9 @@ struct Fake {
     features: Arc<Mutex<Vec<String>>>,
     /// Control's chat setting for the machine's team, sent with the flags.
     chat: Arc<Mutex<bool>>,
-    /// Instead: chat heard from the owner's teams, a personal machine's word
-    /// (native #673).
-    heard: Arc<Mutex<bool>>,
+    /// Instead: no word of chat, as for an account that never set it
+    /// (Arugula #2191).
+    unsaid: Arc<Mutex<bool>>,
     /// The account's own certificates, as the trust route answers.
     certs: Arc<Mutex<Vec<Cert>>>,
     /// A team machine's team: its rosters and its members' certificates.
@@ -141,11 +141,7 @@ fn query(q: Option<String>, key: &str) -> Option<String> {
 
 async fn trust(State(f): State<Fake>, RawQuery(q): RawQuery) -> Json<Value> {
     f.features.lock().unwrap().push(query(q, "features").unwrap_or_default());
-    let team = if *f.heard.lock().unwrap() {
-        json!({ "chat-heard": true })
-    } else {
-        json!({ "chat": *f.chat.lock().unwrap() })
-    };
+    let team = if *f.unsaid.lock().unwrap() { json!({}) } else { json!({ "chat": *f.chat.lock().unwrap() }) };
     let certs = f.certs.lock().unwrap().clone();
     let team_box = *f.team_box.lock().unwrap();
     Json(json!({ "certs": certs, "revocations": [], "flags": { "account": {}, "team": team }, "team_box": team_box }))
@@ -339,13 +335,13 @@ fn reader_lists_follow_controls_chat_setting_and_old_threads_stay_put() {
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!(f.readers.lock().unwrap().len(), sent, "chat is off for it in control");
 
-    // Heard from the owner's teams (a personal machine, native #673): the
-    // platform takes reader lists for it, so they go again.
-    *f.heard.lock().unwrap() = true;
+    // No word of chat (an account that never set it, Arugula #2191): on,
+    // as the platform reads it, so they go again.
+    *f.unsaid.lock().unwrap() = true;
     d.stop();
     let sent = f.readers.lock().unwrap().len();
     d.start();
-    d.wait_for("the lists sent on heard chat", || f.readers.lock().unwrap().len() > sent);
+    d.wait_for("the lists sent with no word of chat", || f.readers.lock().unwrap().len() > sent);
 
     // The old threads were never sent anywhere, and stay where they were.
     assert!(f.imports.lock().unwrap().is_empty());
