@@ -1,12 +1,12 @@
 // A phone's Boards tab, initiatives first (Arugula #2117, B1), at 390×844
 // and 844×390: it opens on the boards with a goal (a Plane epic's too), what
 // needs you first, then the latest activity, each saying how many rows need
-// you and the first, its ▸ folding its urgent rows open under it without
-// leaving the list; the boards with no goal are one folded line with how
-// many need you, Done another; a search lists every board as before. On a
-// computer the list is as it was. On the app's frame fixture
-// (app-frame-page.tsx), with the cloud's answers made up here. Run in
-// Chrome (boards-phone.spec.ts) and WebKit (boards-phone.webkit.spec.ts).
+// you and the first, its ▸ at the row's end (Arugula #2292) folding its
+// urgent rows open under it without leaving the list, its title opening it;
+// the boards with no goal are one folded line with how many need you, Done
+// another; a search lists every board as before. On a computer the list is
+// as it was. On the app's frame fixture (app-frame-page.tsx), with the
+// cloud's answers made up here. Run in Chrome (boards-phone.spec.ts) and WebKit (boards-phone.webkit.spec.ts).
 
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
@@ -101,6 +101,12 @@ export async function foldOpen(page: Page, size: Size, info: TestInfo) {
   const launch = page.locator(`[data-initiative="${LAUNCH.id}"]`);
   const fold = launch.locator("[data-initiative-fold]");
   await expect(fold).toHaveAttribute("data-initiative-fold", "shut");
+  // ▸ ends the row, a thumb's 44px, out of the title (Arugula #2292).
+  const [row, at] = [await launch.boundingBox(), await fold.boundingBox()];
+  expect(at!.width).toBeGreaterThanOrEqual(44);
+  expect(at!.height).toBeGreaterThanOrEqual(44);
+  expect(row!.x + row!.width - (at!.x + at!.width)).toBeLessThanOrEqual(24);
+  await expect(launch.locator("[data-board-title] [data-initiative-fold]")).toHaveCount(0);
   // ▸ folds its urgent rows open under it, and stays on the list.
   await fold.click();
   await expect(fold).toHaveAttribute("data-initiative-fold", "open");
@@ -124,10 +130,12 @@ export async function foldOpen(page: Page, size: Size, info: TestInfo) {
   await rows.nth(0).click();
   await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/issues/iss_2042`));
   await page.goBack();
-  // A tap on the board, away from its ▸ (the title's start), opens it.
-  await expect(page.locator(`[data-initiative="${LAUNCH.id}"] [data-initiative-says]`)).toBeVisible();
-  await page.locator(`[data-initiative="${LAUNCH.id}"] [data-initiative-says]`).click();
+  // A tap on the board's title, its first letters too, opens it (Arugula #2292).
+  const title = page.locator(`[data-initiative="${LAUNCH.id}"] [data-board-title]`);
+  await expect(title).toBeVisible();
+  await title.click({ position: { x: 4, y: 8 } });
   await expect(page.locator(`[data-board-page="${LAUNCH.id}"]`)).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards/${LAUNCH.id}`));
 }
 
 export async function searching(page: Page, size: Size) {

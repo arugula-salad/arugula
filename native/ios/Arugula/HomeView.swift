@@ -932,35 +932,36 @@ struct BoardsTabList: View {
         .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
     }
 
-    /// A board: the chevron folds its urgent rows open under it; the rest
-    /// opens its thread.
+    /// A board: the chevron at its end, a 44pt target, folds its urgent rows
+    /// open under it; the rest, its title first, opens its thread (Arugula
+    /// #2292).
     private func initiative(_ line: BoardsTab.Line, _ b: Board, goal: Bool) -> some View {
         let open = unfolded.contains(b.id)
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 4) {
+            HStack(alignment: .center, spacing: 4) {
+                NavigationLink(value: BoardThreadRef(board: b)) { BoardTabCard(line: line, board: b, goal: goal) }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("board-\(b.title)")
                 Button {
                     withAnimation { unfolded.formSymmetricDifference([b.id]) }
                 } label: {
                     Image(systemName: open ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                        .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(line.urgent.isEmpty ? Palette.muted : Palette.subtle)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(line.urgent.isEmpty)
                 .accessibilityLabel(open ? "Fold its urgent rows" : "Its urgent rows")
                 .accessibilityIdentifier("board-fold-\(b.title)")
-                NavigationLink(value: BoardThreadRef(board: b)) { BoardTabCard(line: line, board: b, goal: goal) }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("board-\(b.title)")
             }
             if open {
                 ForEach(line.urgent, id: \.row.id) { u in urgent(u, b) }
             }
         }
-        .padding(.leading, 8)
-        .padding(.trailing)
+        .padding(.leading)
+        .padding(.trailing, 4)
         .padding(.vertical, 10)
         .overlay(alignment: .top) { Rectangle().fill(Palette.raised).frame(height: 1) }
     }
@@ -974,7 +975,8 @@ struct BoardsTabList: View {
             Spacer(minLength: 4)
             Text(u.need.word).font(Face.mono(11, "Bold")).foregroundStyle(Self.tone(u.need).color)
         }
-        .padding(.leading, 32)
+        .padding(.leading, 24)
+        .padding(.trailing, 48)
         .padding(.vertical, 7)
         .contentShape(Rectangle())
         Group {
