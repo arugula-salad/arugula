@@ -18,7 +18,7 @@
 //   a terminal's shell, its last lines in a well. Terminal (`v`) shows the pane itself, live, in a well: only a
 //   terminal's, as an agent block runs its agent with no screen. It stays
 //   where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
-//   agent block at its next tool call, a terminal typed with Enter, a
+//   agent block's call, a terminal typed with Enter, a
 //   cloud workspace's session in its thread; Silence and Stop sit beside
 //   it. A teammate's session, or one on a machine this page doesn't reach,
 //   is read only, and says why. A session that ended is its transcript,
@@ -628,12 +628,15 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
     </>
   );
 
-  const post = async (path: string, payload: unknown, done: string) => {
+  // With no done word, a success says nothing and clears what was said.
+  const post = async (path: string, payload: unknown, done?: string) => {
     setBusy(true);
     try {
       const res = await fleet.request(pane!.host, "POST", path, payload);
       const err = res.ok ? null : ((await res.json<{ error?: string }>().catch(() => null))?.error ?? `HTTP ${res.status}`);
-      say(err ? `Couldn't: ${err}` : done);
+      if (err) say(`Couldn't: ${err}`);
+      else if (done) say(done);
+      else setTold(null);
       return !err;
     } catch {
       say(`Couldn't: ${pane!.host} isn't reachable now.`);
@@ -669,14 +672,15 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
         }
         if (!isBlock && !(await post(`/api/panes/${pane.id}/paste`, { paths, force: true }, "Pasted."))) return false;
       }
-      if (isBlock) return post(`/api/blocks/${pane.id}/call/send`, { text, files: paths }, "Sent: it goes in at its next tool call.");
+      // Sent says nothing: its Queued line shows the message (#2278).
+      if (isBlock) return post(`/api/blocks/${pane.id}/call/send`, { text, files: paths });
       return post(`/api/panes/${pane.id}/send`, { text, enter: true }, "Typed, with Enter.");
     };
     // Stop as the strip's does: an agent block's turn is cancelled, Claude Code gets Escape; a shell, Ctrl-C.
     const stop = () => (isBlock ? post(`/api/blocks/${pane.id}/call/cancel`, {}, "Stopped.") : post(`/api/panes/${pane.id}/keys`, { keys: [agent ? "Escape" : "C-c"] }, "Stopped."));
     foot = (
       <Composer
-        placeholder={!up ? `${shortHost(pane.host)} isn't reachable now` : isBlock || agent ? `Reply to ${name}: it reads it at its next tool call` : `Type a command for the shell on ${shortHost(pane.host)}`}
+        placeholder={!up ? `${shortHost(pane.host)} isn't reachable now` : isBlock || agent ? `Reply to ${name}` : `Type a command for the shell on ${shortHost(pane.host)}`}
         target={`to ${shortHost(pane.host)}`}
         disabled={!up}
         files
@@ -713,7 +717,8 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
       try {
         const ids = await Promise.all(files.map((f) => upload(hosted.card.room, f, pastedName(f), () => {}).done.then((x) => x.id)));
         await chat.reply(hosted.card.room, hosted.card.parent, text, false, ids);
-        say("Sent in its thread: it goes in at its next turn.");
+        // Sent says nothing, as an agent block's does (#2278).
+        setTold(null);
         return true;
       } catch (e) {
         say(`Couldn't: ${(e as Error).message}`);

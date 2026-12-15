@@ -121,8 +121,9 @@ test("a picture dropped on an agent's composer is outlined while it's dragged, t
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?", since: 1 }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveAttribute("aria-selected", "true");
-  // The composer is under its transcript.
+  // The composer is under its transcript, and says only whom it replies to (#2278).
   const box = panel(page).locator("[data-kit=composer]");
+  await expect(box.locator("textarea")).toHaveAttribute("placeholder", /^Reply to [^:]+$/);
   const drag = (type: string) =>
     box.evaluate((el, type) => {
       const dt = new DataTransfer();
@@ -139,6 +140,8 @@ test("a picture dropped on an agent's composer is outlined while it's dragged, t
   // The fake agent takes no images, so it's given the file's path on its machine.
   await expect(panel(page).locator("[data-panel-transcript]")).toContainText(/Saw 0 image\(s\) \[\]; text \[.*\.png/, { timeout: 20_000 });
   await expect(box.locator("[data-attach-chip]")).toHaveCount(0);
+  // Sent, it says nothing more: its Queued line had the message (#2278).
+  await expect(panel(page).locator("[data-panel-said]")).toHaveCount(0);
 });
 
 test("widths: 420 by default, [ narrower to 320, ] wider to 600, \\ a strip and back; kept across a reload", async ({ page }) => {
