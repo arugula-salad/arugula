@@ -88,9 +88,12 @@ text.
 **Anything running as you can use your CLI's sign-in.** `arugula login`
 keeps the CLI's session in a file in your config directory. A program
 running as you on that computer, agents you run included, can read it and
-do what you can, on every machine your account reaches: open a shell on
-each, and do what the CLI does with your projects. Control keeps from it
-only what a browser's page does: approving sign-ins, devices, joins and
+do what you can on the machine the CLI signed in on. For 12 hours after you
+click Allow in the browser, it can do the same on every other machine your
+account reaches: open a shell on each. After that, control gives it a
+viewer's token at most on those machines, until you run `arugula login`
+again. It can still do what the CLI does with your projects. Control keeps
+from it what a browser's page does: approving sign-ins, devices, joins and
 deploys, passkeys, and changing a team's members
 ([docs/cli.md](docs/cli.md#signing-in-to-arugula-cloud)). `arugula logout`
 ends it.
