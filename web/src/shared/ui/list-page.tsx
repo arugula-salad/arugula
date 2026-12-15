@@ -123,6 +123,8 @@ export interface ListGroup<T> {
   /** Folded under its heading, which unfolds it: a group seldom wanted (a
    * Docs list's Deleted). Folded, the keys skip its rows. */
   fold?: { open: boolean; toggle: () => void };
+  /** Its count, when that isn't how many rows it has. */
+  n?: number;
 }
 
 /** One way a list can be ordered. */
@@ -633,6 +635,7 @@ export function ListPage<T>({ label, header, searchLabel, query, setQuery, sort,
                           <button type="button" class="list-group-title list-group-fold" aria-expanded={g.fold.open} data-list-group-fold onClick={g.fold.toggle}>
                             <ChevronIcon open={g.fold.open} />
                             {g.title}
+                            {g.detail && <small>{g.detail}</small>}
                           </button>
                         ) : (
                           <span class={g.named ? "list-group-title named" : "list-group-title"}>
@@ -640,7 +643,7 @@ export function ListPage<T>({ label, header, searchLabel, query, setQuery, sort,
                             {g.detail && <small>{g.detail}</small>}
                           </span>
                         )}
-                        <span class="list-group-n">{g.items.length}</span>
+                        <span class="list-group-n">{g.n ?? g.items.length}</span>
                       </div>
                       {(!g.fold || g.fold.open) && g.items.map(draw)}
                     </div>

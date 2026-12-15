@@ -4,7 +4,7 @@
 // opens it; New board beside the title; Not on a board the pinned first row
 // (Arugula #1130), its issues in the middle, Order and the labels with their
 // counts on the right, and one dragged onto a board's row goes on that
-// board; on a phone the list is the page and Not on a board its first row.
+// board; on a phone the list is the page, initiatives first (Arugula #2117).
 // A rename, close or reopen on the board's page moves its row (Arugula
 // #1159); a row's drawer is a sheet; on a phone Escape on a row's menu stays
 // on the board (Arugula #1160). On the app's frame fixture
@@ -297,10 +297,10 @@ test.describe("on a phone", () => {
     await expect(item(page, "brd_0a01")).toBeVisible();
   });
 
-  test("Not on a board is the first row, and its issues open in the list's place", async ({ page }) => {
+  test("Not on a board is a row under the initiatives (Arugula #2117), and its issues open in the list's place", async ({ page }) => {
     await openApp(page, `/p/${P}/boards`);
     const loose = page.locator("[data-list-rows] [data-boards-loose]");
-    await expect(page.locator("[data-list-rows] [role=option]").first()).toHaveAttribute("data-boards-loose", "");
+    await expect(page.locator("[data-list-rows] [role=option]").first()).toHaveAttribute("data-initiative", /^brd_/);
     await loose.click();
     await expect(page.locator('[data-boards-loose-pane] [data-triage-row="#41"]')).toBeVisible();
     await expect(page.locator("[data-list-back]")).toBeVisible();

@@ -1181,6 +1181,19 @@ html[data-native-tabs] .platform {
   display: none;
 }
 
+/* On a phone, an initiative's goal and what needs you, a line each, and its
+   urgent rows under it (Arugula #2117). */
+.list-row[data-initiative] .list-row-detail,
+[data-initiative-line] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.list-row[data-initiative-row] {
+  margin-left: calc(2 * var(--space-5));
+}
+
 /* The bar stays on a phone: it's the row's one picture. */
 .list-row[data-board-item] .list-row-mark {
   display: flex;
