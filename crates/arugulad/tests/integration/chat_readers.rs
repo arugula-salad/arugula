@@ -141,11 +141,7 @@ fn query(q: Option<String>, key: &str) -> Option<String> {
 
 async fn trust(State(f): State<Fake>, RawQuery(q): RawQuery) -> Json<Value> {
     f.features.lock().unwrap().push(query(q, "features").unwrap_or_default());
-    let team = if *f.unsaid.lock().unwrap() {
-        json!({})
-    } else {
-        json!({ "chat": *f.chat.lock().unwrap() })
-    };
+    let team = if *f.unsaid.lock().unwrap() { json!({}) } else { json!({ "chat": *f.chat.lock().unwrap() }) };
     let certs = f.certs.lock().unwrap().clone();
     let team_box = *f.team_box.lock().unwrap();
     Json(json!({ "certs": certs, "revocations": [], "flags": { "account": {}, "team": team }, "team_box": team_box }))
