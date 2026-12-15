@@ -425,7 +425,7 @@ fun Shell(api: Api, model: AppModel) {
                             val list: @Composable () -> Unit = {
                                 when (tab) {
                                     AppTab.OVERVIEW -> HomeScreen(api, home, fleet, live)
-                                    AppTab.BOARDS -> BoardsScreen(api, fleet)
+                                    AppTab.BOARDS -> BoardsScreen(api, home)
                                     AppTab.DOCS -> DocsScreen(api, stack.filterIsInstance<Dest.Doc>().lastOrNull()?.ref)
                                     AppTab.MACHINES -> {}
                                     AppTab.CHAT -> ChatRoomsScreen(api, live)

@@ -308,3 +308,160 @@ enum BoardOpens: Equatable {
 
     static func fromHome(phone: Bool) -> BoardOpens { phone ? .thread : .level }
 }
+
+/// A phone's Boards tab, initiatives first (Arugula #2117, B1), as the web's
+/// phone (#3601) and Android's: Arugula has no level above a board, so an
+/// initiative is an open board with a goal, or one that follows a Plane
+/// epic. Each says how many of its rows need you and how many are blocked,
+/// and the first that needs you, and folds open to its urgent rows. The
+/// open boards with neither are Other boards, one folded line, and the
+/// closed ones Done, another. With no initiative, the open boards take
+/// their place, headed Boards.
+enum BoardsTab {
+    /// Why a row not done is urgent, the most urgent first: it needs you
+    /// (as Home's Needs you counts it), it's in review, something blocks
+    /// it, or it's being done.
+    enum Need: Int, Comparable, CaseIterable {
+        case needs, review, blocked, doing
+
+        static func < (a: Need, b: Need) -> Bool { a.rawValue < b.rawValue }
+
+        /// The word an urgent row says of itself.
+        var word: String {
+            switch self {
+            case .needs: "needs you"
+            case .review: "in review"
+            case .blocked: "blocked"
+            case .doing: "doing"
+            }
+        }
+    }
+
+    /// A board's row, as the tab reads it: its lane, whether it needs you
+    /// and whether something blocks it, when it last changed, its words
+    /// (`#983 · Its title`) and its native issue's id, when it points at one.
+    struct Row: Equatable {
+        var id: String
+        var lane: String?
+        var needsYou = false
+        var blocked = false
+        var updated = 0
+        var words = ""
+        var issue: String?
+    }
+
+    /// A board on the tab: its goal, whether it follows a Plane epic, when
+    /// it closed and last changed, and its rows, nil while they aren't read.
+    struct Entry: Equatable {
+        var id: String
+        var title: String
+        var goal: String?
+        var plane = false
+        var closedAt: Int?
+        var updated = 0
+        var rows: [Row]?
+    }
+
+    /// An open board as the tab shows it: how many of its rows need you and
+    /// how many are blocked, its urgent rows (most urgent first, then the
+    /// one that changed last), the first that needs you, and when it or a
+    /// row last changed. `read` is false while its rows aren't known: it
+    /// counts nothing yet.
+    struct Line: Equatable {
+        var entry: Entry
+        var needs = 0
+        var blocked = 0
+        var urgent: [(row: Row, need: Need)] = []
+        var top: Row?
+        var last = 0
+        var read = false
+
+        /// `2 need you · 1 blocked`, or `quiet`.
+        var says: String { BoardsTab.says(needs: needs, blocked: blocked) }
+
+        static func == (a: Line, b: Line) -> Bool {
+            a.entry == b.entry && a.needs == b.needs && a.blocked == b.blocked && a.top == b.top && a.last == b.last && a.read == b.read
+                && a.urgent.map(\.row) == b.urgent.map(\.row) && a.urgent.map(\.need) == b.urgent.map(\.need)
+        }
+    }
+
+    /// The tab: its first group (Initiatives, or Boards when there are
+    /// none), Other boards (none when the first is Boards), and Done.
+    struct Groups {
+        var heading: String
+        var first: [Line]
+        var others: [Line]
+        var done: [Entry]
+
+        /// How many of Other boards have something that needs you.
+        var othersNeeding: Int { others.filter { $0.needs > 0 }.count }
+    }
+
+    /// An initiative has a goal, or follows a Plane epic.
+    static func isInitiative(_ e: Entry) -> Bool {
+        !(e.goal ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || e.plane
+    }
+
+    /// A lane is Done by its id's end: `lane_done` or `done`.
+    static func done(_ lane: String?) -> Bool { (lane ?? "").hasSuffix("done") }
+
+    /// How a row stands, as `Need`; nil when it's done or nothing urgent.
+    static func need(_ r: Row) -> Need? {
+        let lane = r.lane ?? ""
+        if done(lane) { return nil }
+        if r.needsYou { return .needs }
+        if lane.hasSuffix("review") { return .review }
+        if r.blocked { return .blocked }
+        if lane.hasSuffix("doing") { return .doing }
+        return nil
+    }
+
+    /// `e` as the tab shows it, from its rows when they're read.
+    static func line(_ e: Entry) -> Line {
+        let rows = e.rows ?? []
+        let urgent = rows.compactMap { r in need(r).map { (row: r, need: $0) } }.sorted { a, b in
+            if a.need != b.need { return a.need < b.need }
+            if a.row.updated != b.row.updated { return a.row.updated > b.row.updated }
+            return a.row.id < b.row.id
+        }
+        let needs = urgent.filter { $0.need == .needs }
+        return Line(
+            entry: e,
+            needs: needs.count,
+            blocked: rows.filter { !done($0.lane) && $0.blocked }.count,
+            urgent: urgent,
+            top: needs.first?.row,
+            last: ([e.updated] + rows.map(\.updated)).max() ?? e.updated,
+            read: e.rows != nil)
+    }
+
+    /// What needs you first, then the latest activity, then by title.
+    static func byNeed(_ a: Line, _ b: Line) -> Bool {
+        if (a.needs > 0) != (b.needs > 0) { return a.needs > 0 }
+        if a.last != b.last { return a.last > b.last }
+        return a.entry.title.lowercased() < b.entry.title.lowercased()
+    }
+
+    /// The tab's groups: the open initiatives and the other open boards,
+    /// each in `byNeed`'s order, and the closed boards, the last closed
+    /// first. With no initiative, the open boards are the first group,
+    /// headed Boards, and there's no Other boards.
+    static func groups(_ all: [Entry]) -> Groups {
+        let open = all.filter { $0.closedAt == nil }.map(line)
+        let initiatives = open.filter { isInitiative($0.entry) }.sorted(by: byNeed)
+        let others = open.filter { !isInitiative($0.entry) }.sorted(by: byNeed)
+        let closed = all.filter { $0.closedAt != nil }.sorted { ($0.closedAt ?? 0) > ($1.closedAt ?? 0) }
+        return initiatives.isEmpty
+            ? Groups(heading: "Boards", first: others, others: [], done: closed)
+            : Groups(heading: "Initiatives", first: initiatives, others: others, done: closed)
+    }
+
+    /// What a board's line says: `1 needs you`, `2 need you`, then how many
+    /// are blocked; `quiet` for none.
+    static func says(needs: Int, blocked: Int) -> String {
+        var out: [String] = []
+        if needs > 0 { out.append("\(needs) \(needs == 1 ? "needs" : "need") you") }
+        if blocked > 0 { out.append("\(blocked) blocked") }
+        return out.isEmpty ? "quiet" : out.joined(separator: " · ")
+    }
+}

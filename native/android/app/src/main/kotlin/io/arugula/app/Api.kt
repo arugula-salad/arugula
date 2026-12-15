@@ -111,12 +111,17 @@ data class Lead(val machine: String, val machineName: String?, val session: Stri
 
 data class Progress(val done: Int, val review: Int, val doing: Int, val total: Int)
 
-data class Board(val id: String, val title: String, val goal: String?, val progress: Progress?, val closedAt: Long?, val lead: Lead?) {
+/** A board on a project's list. [source]: the provider of the epic it follows (Plane's), which makes it an initiative on Boards (Arugula #2117). */
+data class Board(
+    val id: String, val title: String, val goal: String?, val progress: Progress?, val closedAt: Long?, val lead: Lead?,
+    val updatedAt: Long? = null, val source: String? = null,
+) {
     companion object {
         fun of(o: JSONObject) = Board(
             o.getString("id"), o.getString("title"), o.str("goal"),
             o.obj("progress")?.let { Progress(it.optInt("done"), it.optInt("review"), it.optInt("doing"), it.optInt("total")) },
             o.long("closed_at"), lead(o.obj("lead")),
+            o.long("updated_at"), o.obj("source")?.let { it.optString("provider").ifEmpty { "plane" } },
         )
 
         fun lead(o: JSONObject?) = o?.let { Lead(it.optString("machine"), it.str("machine_name"), it.optString("session")) }

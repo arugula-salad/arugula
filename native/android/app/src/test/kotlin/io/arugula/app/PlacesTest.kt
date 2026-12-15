@@ -163,4 +163,96 @@ class PlacesTest {
         assertEquals(2, NeedsCard.blockedBoards(boards))
         assertEquals(0, NeedsCard.blockedBoards(emptyList()))
     }
+
+    // Boards, initiatives first (Arugula #2117, B1), as the web's phone and the iPhone's.
+
+    @Test
+    fun anInitiativeHasAGoalOrFollowsAPlaneEpic() {
+        assertTrue(BoardsTab.isInitiative(BoardsTab.Entry("a", "A", goal = "Ship it")))
+        assertFalse(BoardsTab.isInitiative(BoardsTab.Entry("a", "A", goal = "  \n")))
+        assertFalse(BoardsTab.isInitiative(BoardsTab.Entry("a", "A")))
+        assertTrue(BoardsTab.isInitiative(BoardsTab.Entry("a", "A", plane = true)))
+    }
+
+    @Test
+    fun aRowNeedsYouThenReviewThenBlockedThenDoing() {
+        assertEquals(BoardsTab.Need.NEEDS, BoardsTab.need(BoardsTab.Row("r", "lane_doing", needsYou = true, blocked = true)))
+        assertEquals(BoardsTab.Need.REVIEW, BoardsTab.need(BoardsTab.Row("r", "lane_review", blocked = true)))
+        assertEquals(BoardsTab.Need.BLOCKED, BoardsTab.need(BoardsTab.Row("r", "lane_doing", blocked = true)))
+        assertEquals(BoardsTab.Need.BLOCKED, BoardsTab.need(BoardsTab.Row("r", "next", blocked = true)))
+        assertEquals(BoardsTab.Need.DOING, BoardsTab.need(BoardsTab.Row("r", "doing")))
+        // A plain Next row isn't urgent, nor is a done one.
+        assertNull(BoardsTab.need(BoardsTab.Row("r", "lane_next")))
+        assertNull(BoardsTab.need(BoardsTab.Row("r", null)))
+        assertNull(BoardsTab.need(BoardsTab.Row("r", "lane_done", needsYou = true, blocked = true)))
+        assertEquals(listOf("needs you", "in review", "blocked", "doing"), BoardsTab.Need.entries.map { it.word })
+    }
+
+    @Test
+    fun aBoardsLineCountsAndOrdersItsUrgentRows() {
+        val rows = listOf(
+            BoardsTab.Row("a", "lane_doing", updated = 50),
+            BoardsTab.Row("b", "lane_review", needsYou = true, updated = 10, words = "#2 · Older"),
+            BoardsTab.Row("c", "lane_doing", needsYou = true, updated = 30, words = "#3 · Newer"),
+            BoardsTab.Row("d", "lane_next", blocked = true, updated = 40),
+            BoardsTab.Row("e", "lane_done", blocked = true, updated = 90),
+            BoardsTab.Row("f", "lane_next", updated = 60),
+        )
+        val line = BoardsTab.line(BoardsTab.Entry("x", "X", goal = "g", updated = 20, rows = rows))
+        // Two need you, one blocked: a done row's mark doesn't count.
+        assertEquals(2, line.needs)
+        assertEquals(1, line.blocked)
+        assertTrue(line.read)
+        assertEquals(listOf("c", "b", "d", "a"), line.urgent.map { it.row.id })
+        assertEquals("#3 · Newer", line.top?.words)
+        assertEquals(90L, line.last)
+        assertEquals("2 need you · 1 blocked", line.says)
+        // A board not read yet counts nothing.
+        val unread = BoardsTab.line(BoardsTab.Entry("y", "Y", goal = "g", updated = 7))
+        assertFalse(unread.read)
+        assertEquals(0, unread.needs)
+        assertTrue(unread.urgent.isEmpty())
+        assertNull(unread.top)
+        assertEquals(7L, unread.last)
+        assertEquals("quiet", unread.says)
+    }
+
+    @Test
+    fun aBoardSaysWhatNeedsYouAndWhatsBlocked() {
+        assertEquals("1 needs you", BoardsTab.says(1, 0))
+        assertEquals("3 blocked", BoardsTab.says(0, 3))
+        assertEquals("quiet", BoardsTab.says(0, 0))
+    }
+
+    @Test
+    fun boardsGroupInitiativesFirstThenOthersThenDone() {
+        val entries = listOf(
+            BoardsTab.Entry("1", "Quiet new", goal = "g", updated = 100, rows = emptyList()),
+            BoardsTab.Entry("2", "Needs old", goal = "g", updated = 5, rows = listOf(BoardsTab.Row("r", "lane_review", needsYou = true, updated = 6))),
+            BoardsTab.Entry("3", "Row moved", plane = true, updated = 1, rows = listOf(BoardsTab.Row("r", "lane_next", updated = 200))),
+            BoardsTab.Entry("4", "b same", goal = "g", updated = 50),
+            BoardsTab.Entry("5", "A same", goal = "g", updated = 50),
+            BoardsTab.Entry("6", "Loose", updated = 300, rows = emptyList()),
+            BoardsTab.Entry("7", "Loose needs", updated = 1, rows = listOf(BoardsTab.Row("r", "lane_doing", needsYou = true))),
+            BoardsTab.Entry("8", "Closed early", goal = "g", closedAt = 10),
+            BoardsTab.Entry("9", "Closed late", closedAt = 20),
+        )
+        val g = BoardsTab.groups(entries)
+        assertEquals("Initiatives", g.heading)
+        // Needs you first, then latest activity (a row's too), then title.
+        assertEquals(listOf("2", "3", "1", "5", "4"), g.first.map { it.entry.id })
+        assertEquals(listOf("7", "6"), g.others.map { it.entry.id })
+        assertEquals(1, g.othersNeeding)
+        // Done: the last closed first.
+        assertEquals(listOf("9", "8"), g.done.map { it.id })
+    }
+
+    @Test
+    fun withNoInitiativeTheOpenBoardsAreHeadedBoards() {
+        val g = BoardsTab.groups(listOf(BoardsTab.Entry("6", "Loose", updated = 3), BoardsTab.Entry("7", "Other", updated = 4), BoardsTab.Entry("8", "Shut", closedAt = 1)))
+        assertEquals("Boards", g.heading)
+        assertEquals(listOf("7", "6"), g.first.map { it.entry.id })
+        assertTrue(g.others.isEmpty())
+        assertEquals(listOf("8"), g.done.map { it.id })
+    }
 }

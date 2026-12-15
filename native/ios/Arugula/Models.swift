@@ -39,12 +39,16 @@ struct Board: Decodable, Identifiable, Hashable {
     struct Progress: Decodable { var done: Int?; var review: Int?; var doing: Int?; var total: Int? }
     /// The session that leads it: a post on its thread reaches it.
     struct Lead: Decodable, Equatable { var machine: String; var machine_name: String?; var session: String }
+    /// The epic it follows (Plane's): Boards counts it an initiative (Arugula #2117).
+    struct Source: Decodable { var provider: String?; var key: String?; var url: String? }
     var id: String
     var title: String
     var goal: String?
     var progress: Progress?
     var closed_at: Int?
     var lead: Lead?
+    var updated_at: Int?
+    var source: Source?
     static func == (a: Board, b: Board) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
 }

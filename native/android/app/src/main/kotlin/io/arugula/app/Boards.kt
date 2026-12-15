@@ -1,7 +1,7 @@
 // The current project's boards and issues, and You: as the iPhone's
-// HomeView.swift shows them. A board opens to its lanes, stacked; Done shows
-// its latest rows as single lines until it's opened; a row with a native
-// issue opens it.
+// HomeView.swift shows them. Boards lists the initiatives first (Arugula
+// #2117). A board's lanes stack; Done shows its latest rows as single lines
+// until it's opened; a row with a native issue opens it.
 
 package io.arugula.app
 
@@ -16,18 +16,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -109,61 +111,164 @@ fun <T> Loaded(
 }
 
 /**
- * The current project's boards as cards; a board opens to its lanes. Under
- * each, its lead (Arugula #1279), whose name opens that agent (Arugula #1635),
- * and Board thread, where a post reaches the lead and anyone mentioned.
+ * The current project's boards, initiatives first (Arugula #2117, B1), as the
+ * web's phone and the iPhone's: the initiatives, what needs you first, each
+ * with what it says and its top item, folding open to its urgent rows in
+ * place; then Other boards and Done, each one folded line. A board opens its
+ * Board level, as its row on Home does (its lead, its thread and its lanes
+ * are a tap from there); an urgent row its native issue, else the board; a
+ * closed board its lanes, the record. The open boards' rows are Home's
+ * model's ([home]), read here too when Boards opens first.
  */
 @Composable
-fun BoardsScreen(api: Api, fleet: HomeFleet) {
+fun BoardsScreen(api: Api, home: HomeModel) {
     val scope = LocalScope.current
-    val nav = LocalNav.current
     Column(Modifier.fillMaxSize()) {
         TabHeading("Boards")
         val p = scope.current ?: return@Column Loading()
+        LaunchedEffect(p.id) { if (home.project != p.id || !home.loaded) home.load(p.id) }
         Loaded(key = p.id, load = { api.get("/api/projects/${p.id}/boards").list("boards", Board::of) }) { boards, _ ->
             if (boards.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Caps("No boards") }
             } else {
-                LazyVerticalStaggeredGrid(
-                    StaggeredGridCells.Adaptive(320.dp), Modifier.fillMaxSize(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-                    verticalItemSpacing = 14.dp, horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    items(boards, key = { it.id }) { b -> BoardCard(b, fleet, Modifier.clickable { nav.push(Dest.Lanes(b)) }.testTag("board-${b.title}")) }
-                }
+                BoardsTabList(boards, home, p.id)
             }
         }
     }
 }
 
-/** A board on a project's list: its title, its lanes as one bar, and the counts. */
+/** A board's row as the Boards tab reads it: it needs you as Home's Needs you counts it (your ask, or failing checks or a review as the worst it says), and something blocks it while it has a `blocked_by` mark. */
+fun BoardDetail.Row.tabRow(): BoardsTab.Row {
+    val worst = says().minOrNull()
+    return BoardsTab.Row(
+        id, lane, !BoardsTab.done(lane) && (ask?.mine == true || worst == Standing.CHECKS_FAILING || worst == Standing.REVIEW),
+        "blocked_by" in marks, updatedAt ?: 0, words, if (pointer?.kind == "issue") pointer.id else null,
+    )
+}
+
+/** A board on the Boards tab, with its rows when Home's model has read them. */
+fun Board.tabEntry(view: BoardDetail?) =
+    BoardsTab.Entry(id, title, goal, source != null, closedAt, updatedAt ?: 0, view?.lanes?.flatMap { it.rows }?.map { it.tabRow() })
+
 @Composable
-private fun BoardCard(b: Board, fleet: HomeFleet, modifier: Modifier) {
+private fun BoardsTabList(boards: List<Board>, home: HomeModel, project: String) {
     val nav = LocalNav.current
-    val project = LocalScope.current.current
-    ToneCard(Tone.ACCENT, modifier) {
-        Text(b.title.uppercase(), style = Face.display(24.sp), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        b.goal?.takeIf { it.isNotEmpty() }?.let { Text(it, style = Face.ui(13.sp), color = Palette.subtle, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        val p = b.progress
-        if (p != null && p.total > 0) {
-            LaneBar(p.done, p.review, p.doing, p.total, Modifier.padding(top = 4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Count(p.done, "done", Tone.OK, of = p.total)
-                if (p.review > 0) Count(p.review, "review", Tone.ACCENT)
-                if (p.doing > 0) Count(p.doing, "doing", Tone.WARN)
+    var unfolded by remember(project) { mutableStateOf(setOf<String>()) }
+    var othersOpen by remember(project) { mutableStateOf(false) }
+    var doneOpen by remember(project) { mutableStateOf(false) }
+    val views = home.views
+    val g = BoardsTab.groups(boards.map { it.tabEntry(views[it.id]) })
+    val byId = boards.associateBy { it.id }
+    val board: @Composable (BoardsTab.Line, Boolean) -> Unit = { line, goal ->
+        byId[line.entry.id]?.let { b ->
+            val open = line.entry.id in unfolded
+            BoardTabRow(line, b, goal, open, fold = { unfolded = if (open) unfolded - b.id else unfolded + b.id }, opens = { nav.push(Dest.BoardLevel(b)) })
+            if (open) for (u in line.urgent) {
+                UrgentRow(u, Modifier.clickable { nav.push(u.row.issue?.let { Dest.IssueRef(it) } ?: Dest.BoardLevel(b)) }.testTag("board-urgent-${u.row.id}"))
             }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (b.lead != null) {
-                val lead = LeadLine(b.lead, fleet, project)
-                LeadChip(lead, Modifier.weight(1f, fill = false).clickable { nav.push(Dest.Work(session = lead.opening)) }.padding(vertical = 4.dp).testTag("board-lead-${b.title}"))
-            } else {
-                LeadChip(null)
-            }
-            Spacer(Modifier.weight(1f))
-            ThreadButton({ nav.push(Dest.BoardThread(b)) }, Modifier.testTag("board-thread-${b.title}"))
+            HorizontalDivider(color = Palette.raised)
         }
     }
+    LazyColumn(Modifier.fillMaxSize().testTag("boards-list"), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)) {
+        if (g.first.isNotEmpty()) {
+            item(key = "first") {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).testTag("boards-initiatives"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Caps(g.heading)
+                    Text("${g.first.size}", style = Face.mono(11.sp, FontWeight.Bold), color = Palette.dim)
+                }
+                HorizontalDivider(color = Palette.raised)
+            }
+            items(g.first, key = { "b-${it.entry.id}" }) { line -> board(line, true) }
+        }
+        if (g.others.isNotEmpty()) {
+            item(key = "others") {
+                FoldLine("Other boards", g.others.size, g.othersNeeding.takeIf { it > 0 }?.let { BoardsTab.says(it, 0) }, othersOpen, Modifier.testTag("boards-others")) { othersOpen = !othersOpen }
+            }
+            if (othersOpen) items(g.others, key = { "o-${it.entry.id}" }) { line -> board(line, false) }
+        }
+        if (g.done.isNotEmpty()) {
+            item(key = "done") {
+                FoldLine("Done", g.done.size, null, doneOpen, Modifier.testTag("boards-done")) { doneOpen = !doneOpen }
+            }
+            if (doneOpen) items(g.done, key = { "d-${it.id}" }) { e ->
+                byId[e.id]?.let { b ->
+                    Row(
+                        Modifier.fillMaxWidth().clickable { nav.push(Dest.Lanes(b)) }.testTag("board-${b.title}").padding(start = 38.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("✓", style = Face.ui(12.sp, FontWeight.Bold), color = Palette.ok)
+                        Text(b.title, style = Face.ui(14.sp), color = Palette.subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Other boards or Done: one line, its count and what needs you, that folds its boards open in place. */
+@Composable
+private fun FoldLine(title: String, n: Int, says: String?, open: Boolean, modifier: Modifier, toggle: () -> Unit) {
+    Row(
+        modifier.fillMaxWidth().clickable(onClick = toggle).padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(14.dp), tint = Palette.dim)
+        Text(title, style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg)
+        Text("$n", style = Face.mono(12.sp, FontWeight.Bold), color = Palette.dim)
+        says?.let { Text(it, style = Face.ui(13.sp), color = Palette.accent) }
+    }
+    HorizontalDivider(color = Palette.raised)
+}
+
+/**
+ * A board on the Boards tab: the chevron folds its urgent rows open under
+ * it; the rest, its title and done/total, its goal's first line, what needs
+ * you and what's blocked, the first that needs you and its lane bar, opens
+ * it. Its rows' words wait until Home has read them.
+ */
+@Composable
+private fun BoardTabRow(line: BoardsTab.Line, b: Board, goal: Boolean, open: Boolean, fold: () -> Unit, opens: () -> Unit) {
+    val p = b.progress
+    val total = p?.total ?: 0
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
+        Box(
+            Modifier.size(36.dp).clickable(enabled = line.urgent.isNotEmpty(), onClickLabel = if (open) "Fold its urgent rows" else "Its urgent rows", onClick = fold).testTag("board-fold-${b.title}"),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(if (open) Icons.Outlined.ExpandMore else Icons.Outlined.ChevronRight, null, Modifier.size(16.dp), tint = if (line.urgent.isEmpty()) Palette.muted else Palette.subtle)
+        }
+        Column(Modifier.weight(1f).clickable(onClick = opens).testTag("board-${b.title}").padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(b.title, Modifier.weight(1f), style = Face.ui(15.sp, FontWeight.SemiBold), color = Palette.fg, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (total > 0) "${p?.done ?: 0}/$total" else "–", style = Face.mono(12.sp, FontWeight.Bold), color = Palette.dim)
+            }
+            if (goal) b.goal?.lineSequence()?.firstOrNull { it.isNotBlank() }?.let {
+                Text(it, style = Face.ui(13.sp), color = Palette.subtle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (line.read) {
+                Text(line.says, style = Face.ui(13.sp), color = if (line.needs > 0) Palette.accent else if (line.blocked > 0) Palette.danger else Palette.dim)
+                line.top?.let { Text(it.words, style = Face.ui(13.sp), color = Palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            LaneBar(p?.done ?: 0, p?.review ?: 0, p?.doing ?: 0, total.coerceAtLeast(1), Modifier.padding(top = 2.dp))
+        }
+    }
+}
+
+/** An urgent row, on one line: its words and its need. */
+@Composable
+private fun UrgentRow(u: BoardsTab.Urgent, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().padding(start = 40.dp, end = 16.dp, top = 7.dp, bottom = 7.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(u.row.words, Modifier.weight(1f), style = Face.ui(13.sp), color = Palette.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(u.need.word, style = Face.mono(11.sp, FontWeight.Bold), color = needTone(u.need).color)
+    }
+}
+
+private fun needTone(n: BoardsTab.Need) = when (n) {
+    BoardsTab.Need.NEEDS -> Tone.ACCENT
+    BoardsTab.Need.REVIEW -> Tone.INFO
+    BoardsTab.Need.BLOCKED -> Tone.DANGER
+    BoardsTab.Need.DOING -> Tone.WARN
 }
 
 /** The four lanes' tones, as the web's board has them (Next plain, Doing warn, Review accent, Done ok). */

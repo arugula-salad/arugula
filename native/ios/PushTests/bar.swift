@@ -82,6 +82,57 @@ func checkPlaces() {
     ]
     checkPlace(NeedsCard.blockedBoards(boards) == 2 && NeedsCard.blockedBoards([]) == 0, "two of four boards are blocked")
 
+    // Boards, initiatives first (Arugula #2117, B1), as the web's phone and Android's.
+    typealias Tab = BoardsTab
+    checkPlace(Tab.isInitiative(.init(id: "a", title: "A", goal: "Ship it")), "a board with a goal is an initiative")
+    checkPlace(!Tab.isInitiative(.init(id: "a", title: "A", goal: "  \n")) && !Tab.isInitiative(.init(id: "a", title: "A")), "a blank goal, or none, isn't")
+    checkPlace(Tab.isInitiative(.init(id: "a", title: "A", plane: true)), "one that follows a Plane epic is")
+    // A row's need: needs you, then review, blocked, doing; done and plain Next rows aren't urgent.
+    checkPlace(Tab.need(.init(id: "r", lane: "lane_doing", needsYou: true, blocked: true)) == .needs, "a row that needs you is that first")
+    checkPlace(Tab.need(.init(id: "r", lane: "lane_review", blocked: true)) == .review, "then a row in review")
+    checkPlace(Tab.need(.init(id: "r", lane: "lane_doing", blocked: true)) == .blocked && Tab.need(.init(id: "r", lane: "next", blocked: true)) == .blocked, "then a blocked one")
+    checkPlace(Tab.need(.init(id: "r", lane: "doing")) == .doing, "then one being done")
+    checkPlace(Tab.need(.init(id: "r", lane: "lane_next")) == nil && Tab.need(.init(id: "r", lane: nil)) == nil, "a plain Next row isn't urgent")
+    checkPlace(Tab.need(.init(id: "r", lane: "lane_done", needsYou: true, blocked: true)) == nil, "nor is a done one")
+    checkPlace(Tab.Need.allCases.map(\.word) == ["needs you", "in review", "blocked", "doing"], "each need's word")
+    // A board's line: its counts, its urgent rows in order, the first that needs you, its last change.
+    let rows: [Tab.Row] = [
+        .init(id: "a", lane: "lane_doing", updated: 50),
+        .init(id: "b", lane: "lane_review", needsYou: true, updated: 10, words: "#2 · Older"),
+        .init(id: "c", lane: "lane_doing", needsYou: true, updated: 30, words: "#3 · Newer"),
+        .init(id: "d", lane: "lane_next", blocked: true, updated: 40),
+        .init(id: "e", lane: "lane_done", blocked: true, updated: 90),
+        .init(id: "f", lane: "lane_next", updated: 60),
+    ]
+    let line = Tab.line(.init(id: "x", title: "X", goal: "g", updated: 20, rows: rows))
+    checkPlace(line.needs == 2 && line.blocked == 1 && line.read, "two need you, one blocked (a done row's mark doesn't count)")
+    checkPlace(line.urgent.map(\.row.id) == ["c", "b", "d", "a"], "urgent rows: needs you, latest first, then blocked, then doing")
+    checkPlace(line.top?.words == "#3 · Newer", "its top item is the first that needs you")
+    checkPlace(line.last == 90, "its last change is its latest row's, when that's later")
+    checkPlace(line.says == "2 need you · 1 blocked", "it says so")
+    let unread = Tab.line(.init(id: "y", title: "Y", goal: "g", updated: 7))
+    checkPlace(!unread.read && unread.needs == 0 && unread.urgent.isEmpty && unread.top == nil && unread.last == 7 && unread.says == "quiet", "a board not read yet counts nothing")
+    checkPlace(Tab.says(needs: 1, blocked: 0) == "1 needs you" && Tab.says(needs: 0, blocked: 3) == "3 blocked" && Tab.says(needs: 0, blocked: 0) == "quiet", "one needs you; blocked alone; quiet")
+    // The groups: initiatives with needs first, then latest activity (a row's counts), then title; others; done, last closed first.
+    let entries: [Tab.Entry] = [
+        .init(id: "1", title: "Quiet new", goal: "g", updated: 100, rows: []),
+        .init(id: "2", title: "Needs old", goal: "g", updated: 5, rows: [.init(id: "r", lane: "lane_review", needsYou: true, updated: 6)]),
+        .init(id: "3", title: "Row moved", plane: true, updated: 1, rows: [.init(id: "r", lane: "lane_next", updated: 200)]),
+        .init(id: "4", title: "b same", goal: "g", updated: 50),
+        .init(id: "5", title: "A same", goal: "g", updated: 50),
+        .init(id: "6", title: "Loose", updated: 300, rows: []),
+        .init(id: "7", title: "Loose needs", updated: 1, rows: [.init(id: "r", lane: "lane_doing", needsYou: true)]),
+        .init(id: "8", title: "Closed early", goal: "g", closedAt: 10),
+        .init(id: "9", title: "Closed late", closedAt: 20),
+    ]
+    let g = Tab.groups(entries)
+    checkPlace(g.heading == "Initiatives", "with initiatives, the first group is Initiatives")
+    checkPlace(g.first.map(\.entry.id) == ["2", "3", "1", "5", "4"], "initiatives: needs you first, then latest activity, a row's too, then title")
+    checkPlace(g.others.map(\.entry.id) == ["7", "6"] && g.othersNeeding == 1, "Other boards: the rest, in the same order; one needs you")
+    checkPlace(g.done.map(\.id) == ["9", "8"], "Done: the last closed first")
+    let none = Tab.groups([.init(id: "6", title: "Loose", updated: 3), .init(id: "7", title: "Other", updated: 4), .init(id: "8", title: "Shut", closedAt: 1)])
+    checkPlace(none.heading == "Boards" && none.first.map(\.entry.id) == ["7", "6"] && none.others.isEmpty && none.done.map(\.id) == ["8"], "no initiatives: the open boards, headed Boards, and no Other boards")
+
     // The hand-over's body: the path form-encoded, as control's safe_next takes it.
     checkPlace(handoffBody(code: "ab12", to: "/settings") == "code=ab12&to=%2Fsettings", "Settings' hand-over is as before")
     checkPlace(handoffBody(code: "ab12", to: runningPath(project: "prj_3e5d")) == "code=ab12&to=%2Fp%2Fprj_3e5d%2Fruns", "Running's hand-over")
