@@ -109,15 +109,17 @@ See [boards](https://docs.arugula.io/boards/),
 
 ## Install
 
-The desktop app (macOS, Linux, Windows) is at [arugula.io](https://arugula.io). On a server, or
-a machine without a screen:
+On a desktop, download the app from [arugula.io](https://arugula.io): its
+button gives the one for your system (macOS, Windows or Linux), and the
+[app release](https://github.com/arugula-salad/arugula/releases/tag/app-latest)
+has them all. With Homebrew:
+`brew tap arugula-salad/tap && brew trust arugula-salad/tap && brew install arugula && arugulad install`.
+
+On a server, or a machine without a screen:
 
 ```
 curl -fsSL https://arugula.io/install.sh | sh
 ```
-
-On Windows, in PowerShell: `irm https://arugula.io/install.ps1 | iex`. With Homebrew:
-`brew tap arugula-salad/tap && brew trust arugula-salad/tap && brew install arugula && arugulad install`.
 
 The Mac app is signed and notarized. The Windows installer isn't signed yet:
 SmartScreen says *Windows protected your PC*, and *More info*, then *Run anyway*

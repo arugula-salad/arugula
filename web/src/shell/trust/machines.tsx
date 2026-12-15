@@ -104,21 +104,38 @@ export function NotInATeam({ s }: { s: ControlSession }) {
   );
 }
 
-const INSTALL = "curl -fsSL https://arugula.io/install.sh | sh";
-const INSTALL_WINDOWS = "irm https://arugula.io/install.ps1 | iex";
+// The site's download links (#2280): on a desktop, people install from a
+// download, never a pasted `curl | sh` or `irm | iex` (aru-147).
+const RELEASE = "https://github.com/arugula-salad/arugula/releases/download/app-latest";
+const DOWNLOAD_MAC = `${RELEASE}/arugula-desktop-macos-arm64.dmg`;
+const DOWNLOAD_WINDOWS = `${RELEASE}/arugula-desktop-windows-x86_64-setup.exe`;
+const DOWNLOADS = "https://github.com/arugula-salad/arugula/releases/tag/app-latest";
+/** A machine with no screen has no download button: what it runs instead. */
+const SERVER_INSTALL = "curl -fsSL https://arugula.io/install.sh | sh";
 
 export function AddMachine({ s }: { s: ControlSession }) {
   return (
     <div class="control-add">
       <ol class="control-steps">
         <li>
-          <b>Install Arugula on the machine.</b> On macOS or Linux:
-          <CopyText text={INSTALL} data-install />
-          On Windows, in PowerShell:
-          <CopyText text={INSTALL_WINDOWS} data-install-windows />
+          <b>Install Arugula on the machine.</b> Download the app:
+          <div class="k-row-actions">
+            <a class="k-button is-primary" href={DOWNLOAD_MAC} data-download-mac>
+              Download for macOS
+            </a>
+            <a class="k-button is-primary" href={DOWNLOAD_WINDOWS} data-download-windows>
+              Download for Windows
+            </a>
+          </div>
           <span class="dim">
-            Or with <a href="https://arugula.io/#install" target="_blank" rel="noopener">Homebrew, or from source</a>.
+            That's an Apple silicon Mac; an Intel Mac and Linux are in <a href={DOWNLOADS} target="_blank" rel="noopener">the other downloads</a>. Or with{" "}
+            <a href="https://docs.arugula.io/install/#homebrew-macos-linux" target="_blank" rel="noopener" data-install-homebrew>
+              Homebrew
+            </a>
+            .
           </span>
+          On a server, or a machine without a screen:
+          <CopyText text={SERVER_INSTALL} data-install-server />
         </li>
         <li>
           <b>Join it to this account:</b>
