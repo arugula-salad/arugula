@@ -1,4 +1,5 @@
-// The rail (Lift 3, #1479; v6's): Arugula's mark, your projects' marks,
+// The rail (Lift 3, #1479; v6's): Arugula's mark (or the active team's
+// avatar, Arugula #2188), your projects' marks,
 // the five places, then the Inbox (the one count across every project),
 // Settings and you. Both entries draw it: the app's pages and a machine's
 // own page each give their projects, places and account; it knows neither.
@@ -86,12 +87,14 @@ function usePlace(places: RailPlace[]) {
 }
 
 /** `slim`: a phone on its side's (Arugula #1608), the places alone, as
- * narrow as their labels; the top bar keeps the projects, the Inbox and you. */
-export function Rail({ brand, marks = [], onProjects, places, foot, me, slim }: { brand?: ComponentChildren; marks?: ProjectMark[]; onProjects?: () => void; places: RailPlace[]; foot: RailPlace[]; me?: ComponentChildren; slim?: boolean }) {
+ * narrow as their labels; the top bar keeps the projects, the Inbox and you.
+ * `tint`: whose identity color the rail takes (the active team's or
+ * project's, Arugula #2188), so you can tell where you are at a glance. */
+export function Rail({ brand, marks = [], onProjects, places, foot, me, slim, tint }: { brand?: ComponentChildren; marks?: ProjectMark[]; onProjects?: () => void; places: RailPlace[]; foot: RailPlace[]; me?: ComponentChildren; slim?: boolean; tint?: string }) {
   useGoKeys([...places, ...foot]);
   usePlace([...places, ...foot]);
   return (
-    <nav class={slim ? "k-rail is-slim" : "k-rail"} aria-label="Places" data-kit="rail" data-rail={slim ? undefined : ""} data-phone-rail={slim ? "" : undefined}>
+    <nav class={slim ? "k-rail is-slim" : "k-rail"} aria-label="Places" data-kit="rail" data-rail={slim ? undefined : ""} data-phone-rail={slim ? "" : undefined} data-rail-tint={tint} style={tint ? idStyle(tint) : undefined}>
       {brand}
       {marks.length > 0 && onProjects && <Marks marks={marks} onProjects={onProjects} />}
       {places.map((p) => (

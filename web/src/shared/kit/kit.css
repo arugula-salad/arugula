@@ -1908,6 +1908,14 @@ button.k-foot-key:hover {
   app-region: no-drag;
   -webkit-app-region: no-drag;
 }
+/* The active team's or project's rail (Arugula #2188): its avatar, a wash of its identity color. */
+.k-rail[data-rail-tint] {
+  border-right-color: color-mix(in srgb, var(--id) 40%, var(--line));
+  background: color-mix(in srgb, var(--id) 8%, transparent);
+}
+.k-rail-brand.is-team {
+  background: none;
+}
 .k-rail-brand {
   display: grid;
   place-items: center;

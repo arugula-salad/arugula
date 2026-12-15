@@ -1,7 +1,10 @@
 // The app's rail (#377; the project-rooted rail of Arugula #989; one
 // button per place since Arugula #1345; the kit's since Lift 3, #1479): the
 // same one as a machine's own page's (shared/kit/frame/rail), down the left
-// on a computer, with your projects' marks under Arugula's. Then the places: Overview, Boards, Docs,
+// on a computer. At its top the active team's avatar (in Personal, the
+// project's), whose menu switches team or project, over the marks of that
+// team's projects only; the rail wears its identity color (Arugula #2188).
+// Then the places: Overview, Boards, Docs,
 // Machines and Chat; at the foot the Inbox, Settings and you. A place's
 // views are the bar's (`PlaceViews`), beside the path to where you are
 // (./bar). A phone has no rail: the places are a bar along the bottom
@@ -24,6 +27,7 @@ import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, MachinesIcon, Mark, MoreIcon,
 import { useState } from "preact/hooks";
 import { NewSheet } from "./new-sheet";
 import { menuBelow, openMenu, type MenuItem } from "../shared/ui/menu";
+import { Avatar } from "../shared/kit/avatar";
 import { openAppearance } from "../shared/ui/appearance";
 import { Rail, type ProjectMark, type RailPlace } from "../shared/kit/frame/rail";
 import { Count } from "../shared/ui/state-chip";
@@ -32,7 +36,8 @@ import { chatTeam } from "./chat-scope";
 import { currentProject, entryPath, onCurrentProject } from "./current-project";
 import { useInboxCounts } from "./inbox";
 import { leftAt } from "./goto-source";
-import { owners } from "./owners";
+import { ownerKey, owners, type Owner } from "./owners";
+import type { PlatformProject } from "../shared/proto.gen";
 import { KEPT_STATE, placeOf } from "./places-kept";
 import { names, roomPath } from "./links";
 import { follow, go, pathOf, useRoute, type Route } from "./router";
@@ -159,35 +164,90 @@ const railPlace = (p: PlaceLink): RailPlace => ({
   onClick: external(p.to) ? undefined : () => go(p.to),
 });
 
-/** Your projects as the rail's marks (v6): each with what's for you there
- * and where you left it. */
-function useMarks(shown: string | undefined): ProjectMark[] {
+/** Open `p` where you left it, else at its Overview. */
+function openProject(p: PlatformProject) {
+  const kept = placeOf(p.id);
+  if (kept) go(kept, false, KEPT_STATE);
+  else go(pathOf({ page: "project", project: p.id }, names));
+}
+
+/** The active team's projects as the rail's marks (v6; one team's since
+ * Arugula #2188): each with what's for you there and where you left it. */
+function useMarks(owner: Owner | undefined, shown: string | undefined): ProjectMark[] {
   const counts = useInboxCounts();
-  return owners(session.projects).flatMap((o) =>
-    o.projects.map((p) => {
-      const kept = placeOf(p.id);
-      return { id: p.id, name: p.name, here: p.id === shown, count: counts.by.get(p.id) ?? 0, left: leftAt(kept), go: () => (kept ? go(kept, false, KEPT_STATE) : go(pathOf({ page: "project", project: p.id }, names))) };
-    }),
+  return (owner?.projects ?? []).map((p) => ({ id: p.id, name: p.name, here: p.id === shown, count: counts.by.get(p.id) ?? 0, left: leftAt(placeOf(p.id)), go: () => openProject(p) }));
+}
+
+/** Whose the rail is (Arugula #2188): the team the active project is in, or,
+ * in Personal, which has no avatar of its own, the project. Its id picks the
+ * rail's identity color. */
+function whose(owner: Owner, project: PlatformProject) {
+  return owner.kind === "team" ? { id: owner.key, name: owner.name } : { id: project.id, name: project.name };
+}
+
+/** The rail's top (Arugula #2188): the active team's or project's avatar, in
+ * Arugula's mark's place. Its menu switches team (to the team's first
+ * project, where you left it), or project in this team, or opens every
+ * project's list or Arugula's home. */
+function TeamSwitch({ all, owner, project }: { all: Owner[]; owner: Owner; project: PlatformProject }) {
+  const who = whose(owner, project);
+  const open = (from: HTMLElement) => {
+    const teams = all.filter((o) => o.projects.length > 0);
+    const items: MenuItem[] = [
+      { header: "Teams" },
+      ...teams.map((o) => ({
+        label: o.kind === "personal" ? "Personal" : o.name,
+        detail: o.projects.length === 1 ? "1 project" : `${o.projects.length} projects`,
+        current: o.key === owner.key,
+        attrs: { "data-switch-team": o.key },
+        run: () => o.key !== owner.key && openProject(o.projects[0]!),
+      })),
+      { header: owner.kind === "personal" ? "Personal" : owner.name, name: true },
+      ...owner.projects.map((p) => ({ label: p.name, current: p.id === project.id, attrs: { "data-switch-project": p.id }, run: () => p.id !== project.id && openProject(p) })),
+      "separator",
+      { label: "All projects…", run: () => openGoTo("projects"), attrs: { "data-switch-all": "" } },
+      { label: "Arugula home", run: () => go("/"), attrs: { "data-switch-home": "" } },
+    ];
+    openMenu(menuBelow(from), items, { from, label: "Switch team or project", attrs: { "data-team-menu": "" } });
+  };
+  return (
+    <button
+      type="button"
+      class="k-rail-brand is-team"
+      data-rail-brand
+      data-rail-team={who.id}
+      aria-label={`${who.name}: switch team or project`}
+      aria-haspopup="menu"
+      onClick={(e) => open(e.currentTarget)}
+    >
+      <Avatar name={who.name} id={who.id} />
+    </button>
   );
 }
 
 export function PlatformRail() {
   const { places, foot, project, shown } = usePlaces();
-  const marks = useMarks(shown);
+  const all = owners(session.projects);
+  const owner = project ? all.find((o) => o.key === ownerKey(project)) : undefined;
+  const marks = useMarks(owner, shown);
   // `g a`: the project's #agents, from anywhere (a board and Chat have their own).
   const agents = project && chat.on !== false ? chat.rooms.find((r) => isAgentsRoom(r, project.id)) : undefined;
   useBinding(agents ? { ...control("go.agents"), run: () => go(roomPath(agents.id)) } : null, [agents?.id]);
-  const brand = (
-    <a class="k-rail-brand" data-rail-brand href="/" title="Arugula: your projects" aria-label="Arugula" onClick={(e) => follow(e, "/")}>
-      <Mark />
-    </a>
-  );
+  // Arugula's mark until there's a project to be in.
+  const brand =
+    owner && project ? (
+      <TeamSwitch all={all} owner={owner} project={project} />
+    ) : (
+      <a class="k-rail-brand" data-rail-brand href="/" title="Arugula: your projects" aria-label="Arugula" onClick={(e) => follow(e, "/")}>
+        <Mark />
+      </a>
+    );
   const shows = surfacesFor(session.me?.account, shown).rail;
   // What's for you in the project you're in is on its Overview, not its mark; another's stays on its mark (#1617). Not the phone's bar.
   const here = marks.find((m) => m.here)?.count ?? 0;
   const railPlaces = places.map((p) => (p.key === "overview" && here ? { ...p, count: { n: here, mention: false } } : p));
   const railMarks = marks.map((m) => (m.here ? { ...m, count: 0 } : m));
-  return <Rail brand={brand} marks={railMarks} onProjects={() => openGoTo("projects")} places={railPlaces.filter((p) => shows.includes(p.key)).map(railPlace)} foot={foot.map(railPlace)} me={<AccountButton />} />;
+  return <Rail brand={brand} tint={owner && project ? whose(owner, project).id : undefined} marks={railMarks} onProjects={() => openGoTo("projects")} places={railPlaces.filter((p) => shows.includes(p.key)).map(railPlace)} foot={foot.map(railPlace)} me={<AccountButton />} />;
 }
 
 /** The place you're in's views, in the bar (Arugula #1345): the Overview's
