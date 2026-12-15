@@ -33,18 +33,20 @@ pub struct Args {
 
 pub fn run(args: &Args, cli: &Cli) -> anyhow::Result<i32> {
     let Args { url, name, browser, device, account } = args;
+    // This machine's daemon: the control it joined, and its id there.
+    let host = http::send_op::<arugula_proto::op::ops::HostGet>(
+        &http::Target::Socket(socket(cli)),
+        &(),
+        &arugula_proto::api::Empty {},
+    )
+    .and_then(|r| r.json())
+    .ok();
+    let joined = host.as_ref().and_then(|v| v["control"].as_str()).map(|c| c.trim_end_matches('/').to_owned());
     let url = match url {
         Some(u) => u.clone(),
-        None => http::send_op::<arugula_proto::op::ops::HostGet>(
-            &http::Target::Socket(socket(cli)),
-            &(),
-            &arugula_proto::api::Empty {},
-        )
-        .and_then(|r| r.json())
-        .ok()
-        .and_then(|v| v["control"].as_str().map(String::from))
-        .unwrap_or_else(|| ssh::CONTROL.to_owned()),
+        None => joined.clone().unwrap_or_else(|| ssh::CONTROL.to_owned()),
     };
+    let machine = own_machine(host.as_ref(), joined.as_deref(), &url);
     let name = name.clone().unwrap_or_else(|| {
         let h = util::hostname().unwrap_or_default();
         if h.is_empty() { "Arugula CLI".into() } else { format!("Arugula CLI on {h}") }
@@ -54,7 +56,7 @@ pub fn run(args: &Args, cli: &Cli) -> anyhow::Result<i32> {
         control::login_device(&url, &name, account.as_deref())?;
         return Ok(0);
     }
-    match control::login(&url, &name) {
+    match control::login(&url, &name, machine.as_deref()) {
         Err(e) if !*browser && e.downcast_ref::<control::OlderControl>().is_some() => {
             println!();
             println!("  {e}: joining this terminal as one of your devices instead (`arugula login --device`).");
@@ -66,4 +68,38 @@ pub fn run(args: &Args, cli: &Cli) -> anyhow::Result<i32> {
         r => r?,
     }
     Ok(0)
+}
+
+/// This machine's id in the control at `url` (#1207), from its daemon's
+/// `GET /api/host` (`host`): when it joined that control (`joined`). A CLI's
+/// login has its full use there; other machines have it for a while after
+/// the browser's Allow.
+fn own_machine(host: Option<&serde_json::Value>, joined: Option<&str>, url: &str) -> Option<String> {
+    if joined? != url.trim_end_matches('/') {
+        return None;
+    }
+    let id = host?[arugula_proto::hosts::CONTROL_STATE_KEY]["id"].as_str()?;
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::own_machine;
+
+    /// The machine a login names (#1207) is this one's id in the control
+    /// it signs in to, and none for another control or none joined.
+    #[test]
+    fn a_login_names_this_machine_in_the_control_it_joined() {
+        let host = json!({ "control": "https://control.example/", "control_state": { "state": "joined", "id": "d1" } });
+        let joined = Some("https://control.example");
+        assert_eq!(own_machine(Some(&host), joined, "https://control.example").as_deref(), Some("d1"));
+        assert_eq!(own_machine(Some(&host), joined, "https://control.example/").as_deref(), Some("d1"));
+        assert_eq!(own_machine(Some(&host), joined, "https://other.example"), None);
+        assert_eq!(own_machine(Some(&host), None, "https://control.example"), None);
+        assert_eq!(own_machine(None, joined, "https://control.example"), None);
+        let not_owner = json!({ "control": "https://control.example" });
+        assert_eq!(own_machine(Some(&not_owner), joined, "https://control.example"), None);
+    }
 }

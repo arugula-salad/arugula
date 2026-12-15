@@ -242,6 +242,20 @@ fn with_new_token<T>(mut connect: impl FnMut() -> anyhow::Result<T>) -> anyhow::
     }
 }
 
+/// What control says of a machine token it made a viewer's because of how
+/// this CLI signed in (#1207): `"limited": true`, with what to do. None for
+/// any other, and from a control from before.
+fn limited(v: &Value) -> Option<String> {
+    if v["limited"] != json!(true) {
+        return None;
+    }
+    let say = v["say"].as_str().filter(|s| !s.trim().is_empty());
+    Some(say.map_or_else(
+        || "this CLI's sign-in is a viewer here: `arugula login` again to use it fully".into(),
+        str::to_owned,
+    ))
+}
+
 /// Request headers this CLI adds, by name.
 type Headers = Vec<(&'static str, String)>;
 
@@ -585,11 +599,13 @@ impl Enrolled {
     }
 
     /// A machine token for machine `id`, fresh: the daemon takes each once.
-    fn machine_token(&self, id: &str) -> anyhow::Result<String> {
+    /// With it, what control says when it made the token a viewer's because
+    /// of how this CLI signed in (`limited`, #1207): what to do about it.
+    fn machine_token(&self, id: &str) -> anyhow::Result<(String, Option<String>)> {
         let (status, body) = self.api_raw("POST", &token_path(id), Some(&json!({})))?;
         let v = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
         match v["token"].as_str() {
-            Some(t) if status == 200 && !t.is_empty() => Ok(t.to_owned()),
+            Some(t) if status == 200 && !t.is_empty() => Ok((t.to_owned(), limited(&v))),
             _ => {
                 let said = v["error"].as_str().or(v["reason"].as_str()).map_or(format!("HTTP {status}"), str::to_owned);
                 Err(NoToken { status, said }.into())
@@ -647,7 +663,17 @@ impl Enrolled {
     /// [`open`](Self::open) with a machine token, each try with a new one.
     fn open_token(&self, machine: &Listed, noise: [u8; 32]) -> anyhow::Result<Link> {
         let daemon = Daemon { id: &machine.id, noise };
-        let token = || self.machine_token(&machine.id);
+        // Said once per channel, however many tokens it asks for.
+        let told = std::cell::Cell::new(false);
+        let token = || {
+            let (t, say) = self.machine_token(&machine.id)?;
+            if let Some(say) = say
+                && !told.replace(true)
+            {
+                eprintln!("arugula: {}: {say}", machine.name);
+            }
+            Ok(t)
+        };
         let mut errors = Vec::new();
         for u in &machine.urls {
             let Ok(url) = Url::parse(u) else { continue };
@@ -857,19 +883,26 @@ impl std::error::Error for OlderControl {}
 /// signed in clicks Allow. Only this CLI can swap the grant, since only it
 /// holds the verifier. A control older than a CLI's session (#1018) gets
 /// [`OlderControl`], before any link is shown.
-pub fn login(url: &str, name: &str) -> anyhow::Result<()> {
+///
+/// `machine` is this computer's machine, its id in control's directory
+/// (from its daemon), which the session is held to (#1207): it reaches
+/// other machines fully for a while after the browser's Allow, and as a
+/// viewer after that. Logged in already to the same control, it signs in
+/// again, which renews that, and ends the session it had.
+pub fn login(url: &str, name: &str, machine: Option<&str>) -> anyhow::Result<()> {
     let url = url.trim_end_matches('/').to_owned();
-    match Enrolled::load()? {
+    let had = match Enrolled::load()? {
         Some(e) if e.dev().is_some() => {
             bail!("this CLI is already logged in to {} as one of the account's devices (`arugula logout` first)", e.url)
         }
-        // One whose session has ended is signed in again.
-        Some(e) if e.api_raw("GET", "/api/me", None).is_ok_and(|(s, _)| s != 401) => {
+        Some(e) if e.url != url && e.api_raw("GET", "/api/me", None).is_ok_and(|(s, _)| s != 401) => {
             bail!("this CLI is already logged in to {} (`arugula logout` first)", e.url)
         }
-        _ => {}
-    }
-    let s = sign_in(&url, name, |link, secs| {
+        // Signed in here already: again, to renew it. One whose session
+        // has ended is signed in again too.
+        had => had,
+    };
+    let s = sign_in(&url, name, machine, |link, secs| {
         println!();
         println!("  To sign this terminal ({name}) in, open");
         println!();
@@ -886,16 +919,21 @@ pub fn login(url: &str, name: &str) -> anyhow::Result<()> {
         }
     })?;
     write_private(SESSION_FILE, &s)?;
+    // The session it had ends (best effort): the new one replaces it.
+    if let Some(e) = had {
+        let _ = e.api_raw("POST", "/auth/logout", None);
+    }
     println!();
     let who = if s.login.is_empty() { String::new() } else { format!(" as {}", s.login) };
     println!("  Signed in{who}. `arugula hosts` lists your machines; `--host NAME` reaches one.");
     Ok(())
 }
 
-/// [`login`]'s exchange with control: a ticket, its link (`show` says it,
-/// with how many seconds it lasts), the grant, and the session it's
-/// swapped for, with the account it's of.
-fn sign_in(url: &str, name: &str, show: impl FnOnce(&str, u64)) -> anyhow::Result<SavedSession> {
+/// [`login`]'s exchange with control: a ticket (naming `machine`, the one
+/// this CLI runs on, #1207), its link (`show` says it, with how many
+/// seconds it lasts), the grant, and the session it's swapped for, with
+/// the account it's of.
+fn sign_in(url: &str, name: &str, machine: Option<&str>, show: impl FnOnce(&str, u64)) -> anyhow::Result<SavedSession> {
     use sha2::{Digest, Sha256};
     let u = Url::parse(url)?;
     if !u.tls && !private_host(&u.host) {
@@ -907,7 +945,11 @@ fn sign_in(url: &str, name: &str, show: impl FnOnce(&str, u64)) -> anyhow::Resul
         std::net::TcpListener::bind("127.0.0.1:0").context("can't listen on this computer for the sign-in")?;
     let port = listener.local_addr()?.port();
     // `cli` (#1018): the session is a CLI's, not the app's.
-    let ask = json!({ "name": name, "challenge": challenge, "port": port, "features": ["no-code", "cli"] }).to_string();
+    let mut ask = json!({ "name": name, "challenge": challenge, "port": port, "features": ["no-code", "cli"] });
+    if let Some(m) = machine {
+        ask["machine"] = json!(m);
+    }
+    let ask = ask.to_string();
     let res = send_on(
         u.connect(Some(Duration::from_secs(10))).with_context(|| format!("can't reach control at {url}"))?,
         "POST",
@@ -1915,7 +1957,7 @@ mod tests {
     /// hands the grant to this CLI's loopback port (one for another sign-in
     /// is turned away first), and a session for the verifier only this CLI
     /// holds, a CLI's (#1018), swapped with no origin; then whose session
-    /// it is.
+    /// it is. The ticket names the machine the CLI runs on (#1207).
     #[test]
     fn a_cli_signs_in_from_a_browser_with_its_own_verifier() {
         use sha2::{Digest, Sha256};
@@ -1931,6 +1973,7 @@ mod tests {
                     assert_eq!(ask["name"], "Arugula CLI on test");
                     assert_eq!(ask["features"], json!(["no-code", "cli"]));
                     assert!(ask.get("device").is_none(), "no device keys: it isn't a device");
+                    assert_eq!(ask["machine"], "m1", "the machine it runs on (#1207)");
                     *challenge.lock().unwrap() = ask["challenge"].as_str().unwrap().to_owned();
                     let port = ask["port"].as_u64().unwrap();
                     // The browser, once someone clicks Allow.
@@ -1969,7 +2012,8 @@ mod tests {
             })
         });
         let mut shown = None;
-        let s = sign_in(&url, "Arugula CLI on test", |link, secs| shown = Some((link.to_owned(), secs))).unwrap();
+        let s = sign_in(&url, "Arugula CLI on test", Some("m1"), |link, secs| shown = Some((link.to_owned(), secs)))
+            .unwrap();
         assert_eq!(shown, Some((format!("{url}/#app={}", "ab".repeat(16)), 60)));
         assert_eq!((s.cookie.as_str(), s.account.as_str(), s.login.as_str()), ("ilg_session=s3cret", "acc_me", "me"));
         drop(server);
@@ -1993,7 +2037,7 @@ mod tests {
             })
         });
         let mut shown = false;
-        let err = sign_in(&url, "Arugula CLI on test", |_, _| shown = true).err().unwrap();
+        let err = sign_in(&url, "Arugula CLI on test", None, |_, _| shown = true).err().unwrap();
         assert!(err.downcast_ref::<OlderControl>().is_some(), "{err:#}");
         assert!(!shown, "no link to click");
         drop(server);
@@ -2058,6 +2102,18 @@ mod tests {
         assert!(format!("{err:#}").contains("for Arugula's page, in a browser"), "{err:#}");
         Enrolled::for_tests(url).api("GET", "/api/directory", None).unwrap();
         drop(server);
+    }
+
+    /// A token control made a viewer's because of how this CLI signed in
+    /// (#1207) comes with what to do, which the CLI says; any other token,
+    /// and a control from before, says nothing.
+    #[test]
+    fn a_limited_token_says_what_to_do() {
+        let say = "run `arugula login`";
+        assert_eq!(limited(&json!({ "token": "t", "limited": true, "say": say })).as_deref(), Some(say));
+        assert!(limited(&json!({ "token": "t", "limited": true })).unwrap().contains("arugula login"));
+        assert_eq!(limited(&json!({ "token": "t", "role": "owner" })), None);
+        assert_eq!(limited(&json!({ "token": "t", "limited": false, "say": say })), None);
     }
 
     /// The page's rule (`keyAfterTokens`): a device uses its key only when

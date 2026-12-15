@@ -33,9 +33,15 @@ tell the two apart answers without saying it's a CLI's session; then plain
 and `arugula login --browser` stops (#1151).
 
 Anything that runs as you on a computer where the CLI is signed in, agents
-you run included, can do what you can on every machine your account
-reaches: it can read the session's file, or run `arugula --host NAME`, and
-open a shell on any of them. Only the browser's part above is kept from it.
+you run included, can read the session's file or run `arugula --host NAME`.
+So control holds the session to the machine it signed in on: `arugula login`
+names it, the one this computer's daemon joined. On that machine, its
+machine tokens carry your full role. On any other, they carry it for 12
+hours after you click Allow, and after that a viewer's role at most. The CLI
+says so when it gets one. Run `arugula login` again to renew it: signed in
+already, it signs in afresh and ends the old session. A CLI on a computer
+with no joined daemon, or one signed in before this, has no machine of its
+own. The browser's part above is kept from it throughout.
 
 `arugula login --device [URL]` makes this CLI one of the account's devices:
 it shows a code to approve from a device you already have (`--account
