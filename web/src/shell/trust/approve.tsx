@@ -1,7 +1,7 @@
 // A join, by its code: a machine's, added in one click by a browser with no
-// device key (#1003) or approved with this browser's key; the Arugula
-// CLI's (M49) or the phone app's (aru-131), which only a device approves
-// (`arugula login --browser` signs the CLI in with no key). A code with a
+// device key (#1003) or approved with this browser's key; an older Arugula
+// CLI's (M49) or phone app's (aru-131), which the page sends to sign in
+// another way (`arugula login --browser`, or a newer app). A code with a
 // secret (#760) is typed rather than compared; one from before codes
 // shows a fingerprint to check. No browser asks to be approved any more
 // (aru-141, #1004).
@@ -150,11 +150,10 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
         }
       />
     ) : null;
-  // A native app (aru-131), which pairs the CLI's way.
-  if (j?.cert.kind === "browser") return <AppJoin s={s} j={j} cancel={cancel} refused={refused} failed={failed} sealed={sealed} secret={secret} whole={askWhole} />;
-  // M49: the Arugula CLI on a machine, asking to be one of your devices.
-  if (j?.cert.kind === "cli")
-    return <CliJoin s={s} j={j} cancel={cancel} refused={refused} failed={failed} sealed={sealed} secret={secret} whole={askWhole} />;
+  // An older native app (aru-131), which paired the CLI's way.
+  if (j?.cert.kind === "browser") return <AppFromBrowser s={s} j={j} cancel={cancel} refused={refused} />;
+  // M49: an older Arugula CLI on a machine, asking to be one of your devices.
+  if (j?.cert.kind === "cli") return <CliFromBrowser s={s} j={j} cancel={cancel} refused={refused} />;
   const machine = j ? (
     sealed || oneClick ? (
       <p data-join-sealed>
@@ -391,86 +390,43 @@ function RestOfCode({
   );
 }
 
-/** M49: the Arugula CLI on some machine asks to be one of this account's
- * devices (`arugula login`). Approved, it reaches the account's machines
- * and can approve devices and machines, as this browser can. `sealed`:
- * its link carries a secret (#760), so nothing is compared. */
+/** An older Arugula CLI's or phone app's join, asking to be one of the
+ * account's devices. Nothing approves devices any more (aru-141, #1007):
+ * the page says how to sign it in instead, and turning it down ends its
+ * wait. */
 type DeviceJoin = {
   s: ControlSession;
   j: JoinRequest;
   cancel: () => void;
   refused: boolean;
-  failed: (e: unknown) => void;
-  sealed: boolean;
-  secret: string | null;
-  whole: preact.ComponentChildren;
 };
 
-/** Arugula's native app on a phone, asking to be one of your devices. */
-function AppJoin({ s, j, cancel, refused, failed, sealed, secret, whole }: DeviceJoin) {
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
+/** An Arugula phone app from before it signed in with Arugula cloud's
+ * page (aru-131), asking to be one of your devices. */
+function AppFromBrowser({ j, cancel, refused }: DeviceJoin) {
   return (
     <Modal close={clearHash}>
-      <h2>Add this app?</h2>
-      {err ? (
-        <p class="control-error" data-join-error>
-          {err}
-        </p>
-      ) : null}
-      {sealed ? (
-        <p data-join-app={j.cert.name} data-join-sealed>
-          <b>{j.cert.name}</b> asks to be one of your devices.
-        </p>
-      ) : (
-        <>
-          <p data-join-app={j.cert.name}>
-            <b>{j.cert.name}</b> asks to be one of your devices, with code <b data-join-code={j.code}>{j.code}</b>. Check it's the code the app shows.
-          </p>
-          <p class="dim">Its key: {fingerprint(j.cert.device)}</p>
-        </>
-      )}
-      {whole}
-      <p class="dim">It reaches your machines (directly or through Arugula cloud's relay), your chat, projects, issues and boards.</p>
-      {s.enrollment ? null : (
-        <p class="control-error" data-join-needs-device>
-          The phone app still joins as one of your devices, and only a device approves it. This browser isn't one: signing in is all it took
-          here. Approve the app from a browser or phone that still holds a device key, or turn it down.
-        </p>
-      )}
+      <h2>Sign in the Arugula app?</h2>
+      <p data-join-app={j.cert.name} data-join-app-update>
+        <b>{j.cert.name}</b> asks to be one of your devices. This needs a newer Arugula app: update it on the phone, then sign in there.
+      </p>
+      <p class="dim">Turn it down to end its wait.</p>
       <div class="prompt-buttons">
         <button class="secondary" data-cancel-join onClick={cancel}>
-          {refused ? "Close" : "Cancel"}
+          {refused ? "Close" : "Turn it down"}
         </button>
-        <button
-          class="primary"
-          data-approve-join
-          disabled={busy || (sealed && !secret) || !s.enrollment}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await s.approveJoin(j.code, j.cert, null, secret);
-              clearHash();
-            } catch (e) {
-              setErr((e as Error).message);
-              setBusy(false);
-              failed(e);
-            }
-          }}
-        >
-          Approve
+        <button class="primary" onClick={clearHash}>
+          Done
         </button>
       </div>
     </Modal>
   );
 }
 
-/** A CLI from before #1151 (plain `arugula login`) or a newer one with
- * `--device` asks to be one of the account's devices. A browser with no
- * device key can't approve that (aru-141, #1004): it says how to sign the
- * CLI in from a browser instead, `arugula login --browser` (which both an
- * older CLI and a newer one take), and turning this one down ends its
- * wait. */
+/** A CLI from before #1151 (plain `arugula login`) or one with `--device`
+ * (before #2308) asks to be one of the account's devices: the page says
+ * how to sign it in from a browser instead, `arugula login --browser`
+ * (which every CLI takes), and turning this one down ends its wait. */
 function CliFromBrowser({ s, j, cancel, refused }: DeviceJoin) {
   const host = j.cert.name.replace(/^(Arugula|illogical) CLI on /, "");
   // The hosted control is the CLI's default; another is named.
@@ -498,70 +454,3 @@ function CliFromBrowser({ s, j, cancel, refused }: DeviceJoin) {
 
 /** The hosted control, the CLI's default (`ssh::CONTROL`). */
 const HOSTED_URL = "https://control.arugula.io";
-
-function CliJoin(p: DeviceJoin) {
-  const { s, j, cancel, refused, failed, sealed, secret, whole } = p;
-  const [err, setErr] = useState("");
-  const [busy, setBusy] = useState(false);
-  if (!s.enrollment) return <CliFromBrowser {...p} />;
-  // Its name is "Arugula CLI on <host>" unless `--name` said otherwise:
-  // the machine, here, since the sentence says it's the command line.
-  const host = j.cert.name.replace(/^(Arugula|illogical) CLI on /, "");
-  return (
-    <Modal close={clearHash}>
-      <h2>Add a terminal?</h2>
-      {err ? (
-        <p class="control-error" data-join-error>
-          {err}
-        </p>
-      ) : null}
-      {sealed ? (
-        <p data-join-cli={j.cert.name} data-join-sealed>
-          The Arugula command line on <b>{host}</b> asks to be one of your devices.
-        </p>
-      ) : (
-        <>
-          <p data-join-cli={j.cert.name}>
-            The Arugula command line on <b>{host}</b> asks to be one of your devices, with code <b data-join-code={j.code}>{j.code}</b>. Check it's the
-            code it shows where you ran <code>arugula login</code>.
-          </p>
-          <p class="dim">Its key: {fingerprint(j.cert.device)}</p>
-        </>
-      )}
-      {whole}
-      {!sealed ? (
-        <p>
-          Your account:{" "}
-          <b class="fingerprint" data-join-account={s.enrollment.root}>
-            {fingerprint(s.enrollment.root)}
-          </b>
-          . Once you approve, it shows its account's fingerprint: check it's this one there.
-        </p>
-      ) : null}
-      <p class="dim">It reaches your machines (directly or through Arugula cloud's relay). To sign it in with no key instead, run <code>arugula login --browser</code> there.</p>
-      <div class="prompt-buttons">
-        <button class="secondary" data-cancel-join onClick={cancel}>
-          {refused ? "Close" : "Cancel"}
-        </button>
-        <button
-          class="primary"
-          data-approve-join
-          disabled={busy || (sealed && !secret)}
-          onClick={async () => {
-            setBusy(true);
-            try {
-              await s.approveJoin(j.code, j.cert, null, secret);
-              clearHash();
-            } catch (e) {
-              setErr((e as Error).message);
-              setBusy(false);
-              failed(e);
-            }
-          }}
-        >
-          Approve
-        </button>
-      </div>
-    </Modal>
-  );
-}
