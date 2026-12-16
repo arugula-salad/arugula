@@ -20,7 +20,6 @@
 //! then on it says the delegation ended ([`DelegationClosed`]), signed with
 //! the key the delegation names: the delegate giving up what it was given,
 //! which needs nobody's authority and only ever makes an answer a refusal.
-//! Whoever checks keeps that word ([`HeldClosures`]).
 //!
 //! What's signed is a fixed line format, as for certificates:
 //!
@@ -61,8 +60,6 @@
 //! created <ms>
 //! ```
 
-use std::collections::BTreeMap;
-
 use anyhow::ensure;
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -70,7 +67,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Cert, Kind, Revocation, Trust,
-    cert::{LegacyAppChildren, legacy_app_link, verify_hex},
+    cert::verify_hex,
     keys::{device_id, hex32},
     team::{AccountCerts, Roster, TeamRole},
 };
@@ -319,66 +316,6 @@ pub fn ends_listed(hosted: &serde_json::Value) -> (Vec<DelegationRevoke>, Vec<De
     (entries(&hosted["revocations"]), entries(&hosted["closed"]))
 }
 
-/// How many delegations' ends a client keeps. Each is of a delegation an
-/// owner signed, so this is far more than one client meets.
-pub const HELD_CLOSURES: usize = 512;
-
-/// Control's word that a delegation ended, as a client that once heard it
-/// keeps it, by delegation: control leaving it out later changes nothing. The
-/// earliest of each, and [`HELD_CLOSURES`] at most (the earliest-ended go
-/// first). A client that never heard one has none to keep.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct HeldClosures(BTreeMap<String, DelegationClosed>);
-
-impl HeldClosures {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// The one kept for delegation `id`.
-    pub fn get(&self, id: &str) -> Option<&DelegationClosed> {
-        self.0.get(id)
-    }
-
-    /// Keep those of `closed` that check out, when an owner signed `d`, as
-    /// `owners` says: nothing else can fill this.
-    pub fn take(&mut self, d: &Delegation, closed: &[DelegationClosed], owners: &Owners) {
-        if !closed.iter().any(|c| c.closes(d)) || !d.signed_for(owners) {
-            return;
-        }
-        for c in closed.iter().filter(|c| c.closes(d)) {
-            self.keep(c.clone());
-        }
-    }
-
-    /// Add what `other` holds: the earlier of each. It's checked when it's
-    /// used ([`accept`]), as anything read back from a file is.
-    pub fn merge(&mut self, other: &HeldClosures) {
-        for c in other.0.values() {
-            self.keep(c.clone());
-        }
-    }
-
-    fn keep(&mut self, c: DelegationClosed) {
-        match self.0.get_mut(&c.delegation) {
-            Some(held) if held.at <= c.at => {}
-            Some(held) => *held = c,
-            None => {
-                self.0.insert(c.delegation.clone(), c);
-            }
-        }
-        while self.0.len() > HELD_CLOSURES {
-            let first = self.0.values().min_by_key(|c| (c.at, c.delegation.clone())).map(|c| c.delegation.clone());
-            first.map(|id| self.0.remove(&id));
-        }
-    }
-}
-
 /// Control's hosted key: it signs hosted machines' certificates, public
 /// previews' grants (M187, [`crate::preview`]) and the end of a delegation
 /// ([`DelegationClosed`]), each under a first line of its own, and nothing
@@ -541,57 +478,6 @@ impl Owners<'_> {
         }
     }
 
-    /// [`Owners::may_sign`], by a device that's a browser all the way back
-    /// to its owner's root (`browser` decides each link, given the
-    /// certificate just below it in the chain, `None` for `device`;
-    /// recovery codes count on the way, `cert::browser_link`): what a
-    /// project's standing grant and its revokes take (M211), as a team's
-    /// owner or editor does. Never a CLI's or the app's, whose keys a
-    /// program on their computer may hold.
-    pub fn browser_signed_by(
-        &self,
-        owner: &str,
-        device: &str,
-        body: &str,
-        sig: &str,
-        browser: impl Fn(&Cert, Option<&Cert>) -> bool + Copy,
-    ) -> bool {
-        if !self.may_sign(owner, device, body, sig) {
-            return false;
-        }
-        let chained = |trust: &Trust, certs: &[Cert]| {
-            trust.chained_below(certs, device, |c, below| crate::cert::browser_link(c, device, |c| browser(c, below)))
-        };
-        match self {
-            Owners::Team { roster, certs } => roster.members.iter().filter(|m| m.role == TeamRole::Owner).any(|m| {
-                let c = certs.get(&m.account).map(|(c, _)| c.as_slice()).unwrap_or_default();
-                roster.devices(&m.account, certs).get(device).is_some()
-                    && chained(&Trust { account: m.account.clone(), root: m.root.clone() }, c)
-            }),
-            Owners::Account { trust, certs, .. } => chained(trust, certs),
-        }
-    }
-
-    /// [`Owners::browser_signed_by`] with a browser's or a phone's own
-    /// device on each link ([`Cert::is_browser`]), or the desktop app's
-    /// window from before it had a kind just above a browser it approved
-    /// back then (`children`, by account, [`legacy_app_link`]): never as
-    /// the device that signs, nor above anything else. A hosted machine's
-    /// check of a v1 standing grant against the set it pinned; one that
-    /// pinned none counts no app window.
-    pub fn browser_signed(
-        &self,
-        owner: &str,
-        device: &str,
-        body: &str,
-        sig: &str,
-        children: &LegacyAppChildren,
-    ) -> bool {
-        self.browser_signed_by(owner, device, body, sig, |c, below| {
-            c.is_browser() || children.get(&c.account).is_some_and(|l| legacy_app_link(c, below, l))
-        })
-    }
-
     /// `account`'s place in the project: its team role, or owner of its
     /// own account's project. `None` when it isn't in the project.
     pub fn role_of(&self, account: &str) -> Option<TeamRole> {
@@ -690,23 +576,6 @@ pub fn accept(
         return Err(HostedRefusal::Revoked);
     }
     Ok(Accepted { project: d.project.clone(), owner, workspace: cert.workspace.clone(), role })
-}
-
-/// [`accept`], by a client that keeps what it hears: `closed` that checks out
-/// goes into `held`, and what `held` has of `d` counts as though control sent
-/// it again.
-pub fn accept_holding(
-    me: &str,
-    cert: &HostedCert,
-    d: &Delegation,
-    revokes: &[DelegationRevoke],
-    closed: &[DelegationClosed],
-    owners: &Owners,
-    held: &mut HeldClosures,
-) -> Result<Accepted, HostedRefusal> {
-    held.take(d, closed, owners);
-    let all: Vec<DelegationClosed> = closed.iter().chain(held.get(&d.id())).cloned().collect();
-    accept(me, cert, d, revokes, &all, owners)
 }
 
 /// Whether control may enroll under `d` now: it checks out for `owners`
@@ -1030,62 +899,6 @@ mod tests {
         }
         assert!(good.closes(&d));
         assert_eq!(accept(&w.editor.account, &c, &d, &[], &[good], &owners), Err(HostedRefusal::Revoked));
-    }
-
-    /// A client keeps what it heard: control leaving it out later doesn't
-    /// change the answer, across a save and a load too. What doesn't check
-    /// out isn't kept, nor is anything of a delegation no owner signed.
-    #[test]
-    fn a_client_keeps_a_delegations_end() {
-        let w = world();
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (_, before) = machine(&d, &w.key, 20);
-        let (_, after) = machine(&d, &w.key, 40);
-        let word = w.key.close(&d, 30);
-        let mut held = HeldClosures::default();
-        let e = &w.editor.account;
-
-        assert!(accept_holding(e, &after, &d, &[], &[], &owners, &mut held).is_ok(), "heard nothing yet");
-        assert_eq!(
-            accept_holding(e, &after, &d, &[], std::slice::from_ref(&word), &owners, &mut held),
-            Err(HostedRefusal::Revoked)
-        );
-        assert_eq!(accept_holding(e, &after, &d, &[], &[], &owners, &mut held), Err(HostedRefusal::Revoked));
-        assert!(accept_holding(e, &before, &d, &[], &[], &owners, &mut held).is_ok());
-        let mut again: HeldClosures = serde_json::from_str(&serde_json::to_string(&held).unwrap()).unwrap();
-        let mut merged = HeldClosures::default();
-        merged.merge(&again);
-        assert_eq!(merged, held);
-        assert_eq!(accept_holding(e, &after, &d, &[], &[], &owners, &mut again), Err(HostedRefusal::Revoked));
-
-        // A later time changes nothing; an earlier one is kept in its place.
-        held.take(&d, &[w.key.close(&d, 90)], &owners);
-        assert_eq!(held.get(&d.id()).unwrap().at, 30);
-        held.take(&d, &[w.key.close(&d, 25)], &owners);
-        assert_eq!(held.get(&d.id()).unwrap().at, 25);
-
-        // Nothing that doesn't check out, nor of a delegation no owner signed.
-        let mut none = HeldClosures::default();
-        none.take(&d, &[HostedKey::generate().close(&d, 30)], &owners);
-        let unsigned = delegation("team:t1", &w.key, &w.outsider.keys, 10);
-        none.take(&unsigned, &[w.key.close(&unsigned, 30)], &owners);
-        assert!(none.is_empty());
-    }
-
-    #[test]
-    fn what_a_client_keeps_is_bounded() {
-        let w = world();
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let mut held = HeldClosures::default();
-        let mut first = None;
-        for n in 0..HELD_CLOSURES as u64 + 3 {
-            let d = delegation("team:t1", &w.key, &w.owner.keys, 10 + n);
-            held.take(&d, &[w.key.close(&d, 100 + n)], &owners);
-            first.get_or_insert(d.id());
-        }
-        assert_eq!(held.len(), HELD_CLOSURES);
-        assert!(held.get(&first.unwrap()).is_none(), "the earliest-ended goes first");
     }
 
     /// Each entry of a list reads on its own.

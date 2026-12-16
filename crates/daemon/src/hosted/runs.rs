@@ -60,7 +60,6 @@ use arugula_control_wire::{
     runs::{RunRevoke, RunStart},
 };
 use arugula_e2e::{
-    cert::LegacyAppChildren,
     hosted::{Owner, Owners},
     now_ms,
     passkey::{Log, Origins},
@@ -125,8 +124,6 @@ const UNREADABLE: Refused = Refused {
 /// No device's certificates (Arugula #2308): what a project's owners are
 /// checked by now is their passkeys alone.
 static NO_CERTS: std::sync::LazyLock<AccountCerts> = std::sync::LazyLock::new(AccountCerts::new);
-/// No app windows' approvals: none counts.
-static NO_CHILDREN: LegacyAppChildren = LegacyAppChildren::new();
 
 /// Who may sign for the machine's project, from what it pinned: the
 /// team's roster control sent, or the project's account. With no device's
@@ -159,7 +156,6 @@ pub fn signers<'a>(saved: &'a Saved, owners: &'a Owners<'a>) -> Signers<'a> {
             passkey_logs: pin.map_or(&NO_LOGS, |p| &p.passkey_logs),
             origins: pin.and_then(|p| p.passkey_origins.as_ref()).unwrap_or(&NO_ORIGINS),
         },
-        children: &NO_CHILDREN,
     }
 }
 

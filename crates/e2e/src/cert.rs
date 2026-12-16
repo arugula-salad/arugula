@@ -346,12 +346,6 @@ impl Trusted {
     pub fn get(&self, id: &str) -> Option<&Cert> {
         self.devices.get(id)
     }
-
-    /// The device whose Noise key this is.
-    pub fn by_noise(&self, key: &[u8]) -> Option<&Cert> {
-        let hex_key = hex::encode(key);
-        self.devices.values().find(|c| c.noise == hex_key)
-    }
 }
 
 impl Trust {
@@ -802,26 +796,6 @@ fn group_secret(raw: &str) -> String {
     raw.as_bytes().chunks(4).map(|c| std::str::from_utf8(c).unwrap_or_default()).collect::<Vec<_>>().join("-")
 }
 
-/// A join secret as typed: 16 letters and digits, any case, dashes and
-/// spaces ignored. `None` if it isn't one.
-pub fn normalize_secret(s: &str) -> Option<String> {
-    let c: String = s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).collect();
-    (c.len() == SECRET_LEN && c.bytes().all(|b| ALPHABET.contains(&b))).then(|| group_secret(&c))
-}
-
-/// A whole join code as the page or a person has it, `CODE.SECRET` or
-/// just `CODE`: the code (normalized) and the secret, if there is one.
-pub fn split_join_code(s: &str) -> anyhow::Result<(String, Option<String>)> {
-    match s.split_once('.') {
-        Some((code, secret)) => {
-            let secret = normalize_secret(secret)
-                .ok_or_else(|| anyhow::anyhow!("a join code's second half is 16 letters and digits"))?;
-            Ok((normalize_code(code)?, Some(secret)))
-        }
-        None => Ok((normalize_code(s)?, None)),
-    }
-}
-
 /// What the approving device MACs under the secret: the account it
 /// approves the machine into (its id and root device) and the machine's
 /// keys. Domain-separated from every other use of these keys.
@@ -978,7 +952,7 @@ mod tests {
         let (_, dc) = approved(&pk, "acct", Kind::Daemon, "geek");
         let t = trust(&rc).evaluate(&[rc.clone(), pc.clone(), dc.clone()], &[]);
         assert_eq!(t.devices.len(), 3);
-        assert_eq!(t.by_noise(&pk.noise_public).unwrap().name, "phone");
+        assert_eq!(t.get(&pk.id()).unwrap().name, "phone");
     }
 
     #[test]
@@ -1267,12 +1241,7 @@ mod tests {
         let machine = Cert::new(&k, "", Kind::Daemon, "box");
         let s = join_secret();
         assert_eq!(s.len(), 19);
-        assert_eq!(normalize_secret(&s.to_lowercase().replace('-', " ")).as_deref(), Some(s.as_str()));
-        assert!(normalize_secret("ILOU-ILOU-ILOU-ILOU").is_none(), "not in the alphabet");
-        let code = join_code(&machine);
-        assert_eq!(split_join_code(&format!("{code}.{s}")).unwrap(), (code.clone(), Some(s.clone())));
-        assert_eq!(split_join_code(&code.to_lowercase()).unwrap(), (code.clone(), None));
-        assert!(split_join_code(&format!("{code}.ABCD")).is_err());
+        assert!(s.bytes().filter(|&b| b != b'-').all(|b| ALPHABET.contains(&b)));
 
         let trust = Trust { account: "acct".into(), root: root.device.clone() };
         let mac = join_mac(&s, &trust, &machine);

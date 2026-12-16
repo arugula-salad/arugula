@@ -43,22 +43,18 @@
 //! **Before DK6** a grant was v1, signed by an owner's browser with its
 //! device key: the same lines, but `expires <ms|never>` and `by <device
 //! id>` in place of `account`; and a revoke was `arugula project grant
-//! revoke v2`, with `by <device id>` last. The platform takes neither now.
-//! A v1 grant it already holds still counts until it expires (at most 366
-//! days after it was made; the page offered 30, 90 or 365), checked as it
-//! was ([`Owners::browser_signed`]), and a device revoke kept or relayed
-//! still counts; DK8 (#389) drops them once every v1 has expired. A box
-//! bounds them itself, since a device key can still sign a v1 the platform
-//! won't take: none that never expires or lasts over 366 days
-//! ([`MAX_LIFE_MS`]), and none at all from [`V1_LAST_MS`]
-//! (2027-11-02T00:00:00Z). A v2's times are bounded the same way.
+//! revoke v2`, with `by <device id>` last. Both still parse, for the
+//! history the platform keeps, but neither counts on a box since device
+//! keys went (#1007, #2309): a v1 grant is [`GrantRefusal::Unsigned`], and
+//! a device's revoke takes nothing back. None was live by then (#1007).
+//! A box bounds a grant's times itself: none that lasts over 366 days
+//! ([`MAX_LIFE_MS`]), or is made ahead of its clock.
 //!
 //! - **Who grants.** An owner of the project now, by the roster (or the
 //!   account) the checker holds, with one of that account's passkeys that's
 //!   in its passkey log and not removed, from an origin the checker allows
 //!   for its RP, the person verified (aru-126). Which device the person
-//!   used plays no part. A v1's signer was a browser of one of the
-//!   project's owners, a browser all the way back to its account's root.
+//!   used plays no part.
 //! - **What it covers.** `runs.start` and `runs.instruct` ([`CAPS`]) on the
 //!   hosted workspaces of the project, under the delegation it names. A
 //!   run starts under `runs.start`; what tells an agent what to do needs
@@ -67,7 +63,7 @@
 //!   never covers a deploy (aru-101).
 //! - **Revoking** is S37's: a revoke by any owner, relayed by the platform.
 //!   It names no grant: it takes back every grant for the project under its
-//!   delegation made at or before its `at`, v1 or v2 (M211's first revoke
+//!   delegation made at or before its `at` (M211's first revoke
 //!   named one grant id, which whoever relays it could choose), so a grant
 //!   made after it is a new one. A hosted machine checks a revoke once,
 //!   when it first hears it, and keeps it ([`Revokes`]): the platform can't
@@ -96,9 +92,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    cert::LegacyAppChildren,
     deploy::Pinned,
-    hosted::{Delegation, Owner, Owners},
+    hosted::{Delegation, Owner},
     passkey::{Assertion, Log},
     team::TeamRole,
 };
@@ -115,13 +110,14 @@ pub const RESOURCE: &str = "hosted";
 pub const TO: &str = "platform";
 
 /// M211's grant: an owner's browser's device signature over its bytes.
-/// Checked until the last one expires (DK8, #389); never made now.
+/// Read for history; it counts on no box since device keys went (#1007).
 pub const V1: u8 = 1;
 /// DK6's (#387, aru-126): a user-verified passkey assertion over its bytes
 /// is the whole of its signature. The only kind the platform takes now.
 pub const V2: u8 = 2;
 /// M211's revoke (`arugula project grant revoke v2`), signed by an owner's
-/// browser's device key: kept and relayed ones still count.
+/// browser's device key: read for history; it counts on no box since
+/// device keys went (#1007).
 pub const REVOKE_DEVICE: u8 = 2;
 /// DK6's revoke (`arugula project grant revoke v3`): a passkey assertion
 /// over its bytes. It covers v1 grants as much as v2 ones.
@@ -135,12 +131,6 @@ pub const MAX_LIFE_MS: u64 = 366 * DAY_MS;
 /// How far ahead of a box's clock a grant's `made`, or a revoke's `at`, may
 /// be: the platform's slack for the page's clock.
 pub const SKEW_MS: u64 = 10 * 60 * 1000;
-/// From this moment no v1 grant counts on any box, whatever it says:
-/// 2027-11-02T00:00:00Z, DK6's ship date (2026-11-01) and 366 days, the
-/// longest a v1 the platform took could last. A device key can still sign a
-/// v1 the platform no longer takes, and a `made` can be backdated, so the
-/// box needs a date of its own. DK8 (#389) drops v1 altogether by then.
-pub const V1_LAST_MS: u64 = 1_825_113_600_000;
 
 fn v1() -> u8 {
     V1
@@ -337,21 +327,12 @@ impl ProjectGrant {
         challenge_of(&self.body())
     }
 
-    /// A v1 signed by a browser of one of its project's owners, a browser
-    /// all the way back, as `owners` and `children` say. Never a v2.
-    pub fn signed_for(&self, owners: &Owners, children: &LegacyAppChildren) -> bool {
-        self.v == V1
-            && self.well_formed()
-            && owners.browser_signed(&self.owner, &self.by, &self.body(), &self.sig, children)
-    }
-
-    /// Signed for its project, by the format it's in: a v1 by an owner's
-    /// browser ([`ProjectGrant::signed_for`]); a v2 by an owner's passkey
-    /// as `signers` pinned it, at `now`, with only the removals of
-    /// `carried` (the granter's log the platform sent) taken.
+    /// Signed for its project: a v2 by an owner's passkey as `signers`
+    /// pinned it, at `now`, with only the removals of `carried` (the
+    /// granter's log the platform sent) taken. A v1, a device's, counts no
+    /// more (#1007).
     pub fn signed(&self, signers: &Signers, carried: Option<&Log>, now: u64) -> Result<(), GrantRefusal> {
         match self.v {
-            V1 if self.signed_for(signers.pinned.owners, signers.children) => Ok(()),
             V2 => owner_passkey(
                 &self.account,
                 &self.passkey_challenge(),
@@ -367,12 +348,10 @@ impl ProjectGrant {
 
 /// What a machine pinned that grants and revokes are checked against: its
 /// project's owners, their passkey logs and the origins (a deploy's
-/// approval's [`Pinned`], DK4) for v2, and for a v1 the browsers the
-/// desktop app's old windows approved ([`Owners::browser_signed`]).
+/// approval's [`Pinned`], DK4).
 #[derive(Clone, Copy)]
 pub struct Signers<'a> {
     pub pinned: Pinned<'a>,
-    pub children: &'a LegacyAppChildren,
 }
 
 /// A revoke's signer (DK6): `assertion` is a passkey of `account`'s, over
@@ -579,30 +558,21 @@ impl GrantRevoke {
     }
 
     /// Signed for the project `owner` names (by any of its owners, not
-    /// only the one who granted): a device's by a browser all the way back,
-    /// trusted now; a passkey's by a passkey of one of the project's people
-    /// as `signers` pinned it, live at the revoke's own `at`
-    /// ([`revoker_passkey`]).
+    /// only the one who granted): by a passkey of one of the project's
+    /// people as `signers` pinned it, live at the revoke's own `at`
+    /// ([`revoker_passkey`]). A device's counts no more (#1007).
     pub fn signed_for(&self, owner: &str, signers: &Signers, now: u64) -> bool {
-        if !self.well_formed() {
-            return false;
-        }
-        match self.v {
-            REVOKE_DEVICE => {
-                signers.pinned.owners.browser_signed(owner, &self.by, &self.body(), &self.sig, signers.children)
-            }
-            _ => {
-                Owner::parse(owner) == Some(signers.pinned.owners.owner())
-                    && revoker_passkey(
-                        &self.account,
-                        &self.passkey_challenge(),
-                        self.passkey.as_ref(),
-                        &signers.pinned,
-                        self.at,
-                        now,
-                    )
-            }
-        }
+        self.well_formed()
+            && self.v == REVOKE_PASSKEY
+            && Owner::parse(owner) == Some(signers.pinned.owners.owner())
+            && revoker_passkey(
+                &self.account,
+                &self.passkey_challenge(),
+                self.passkey.as_ref(),
+                &signers.pinned,
+                self.at,
+                now,
+            )
     }
 
     /// It takes back `g`: it covers it, signed by one of the project's
@@ -640,7 +610,7 @@ pub enum GrantRefusal {
     Lifetime,
     /// It doesn't give what's asked.
     NotCovered,
-    /// Its expiry has passed, or it's a v1 and [`V1_LAST_MS`] has.
+    /// Its expiry has passed.
     Expired,
     /// An owner revoked the delegation it's under.
     DelegationRevoked,
@@ -728,11 +698,10 @@ pub struct Revokes<'a> {
 /// Whether a hosted machine enrolled under `d` may do `cap` under `g` at
 /// `now`: the grant is well formed, for `d`'s project and owner, names
 /// `d`, is signed by one of the project's owners as `signers` says (which
-/// the machine got from its own checks, not the platform's word: a v1 by
-/// an owner's browser, a v2 by an owner's passkey in the log it pinned,
-/// of `carried` only removals taken), has a grant's times (made by `now`
-/// with [`SKEW_MS`] of slack, expiring within [`MAX_LIFE_MS`] of it, and a
-/// v1 only before [`V1_LAST_MS`]), covers `cap`, hasn't expired; `d`
+/// the machine got from its own checks, not the platform's word: a v2 by
+/// an owner's passkey in the log it pinned, of `carried` only removals
+/// taken), has a grant's times (made by `now` with [`SKEW_MS`] of slack,
+/// expiring within [`MAX_LIFE_MS`] of it), covers `cap`, hasn't expired; `d`
 /// isn't revoked; and no revoke takes it back (a kept one, or a sent one
 /// that checks out). Revokes that don't check out are ignored: the
 /// platform may send junk, and only a refusal comes of it.
@@ -755,14 +724,9 @@ pub fn check(
     if g.delegation != d.id() {
         return Err(GrantRefusal::WrongDelegation);
     }
-    // Bounded on the box itself, not only where the platform takes it: a
-    // device key can sign a v1 that never expires, which the platform no
-    // longer takes but a box would.
+    // Bounded on the box itself, not only where the platform takes it.
     if g.made > now.saturating_add(SKEW_MS) || g.expires.is_none_or(|e| e.saturating_sub(g.made) > MAX_LIFE_MS) {
         return Err(GrantRefusal::Lifetime);
-    }
-    if g.v == V1 && now >= V1_LAST_MS {
-        return Err(GrantRefusal::Expired);
     }
     g.signed(signers, carried, now)?;
     if !g.caps.iter().any(|c| c == cap) {
@@ -784,13 +748,10 @@ pub fn check(
 mod tests {
     use super::*;
     use crate::{
-        Cert, DeviceKeys, Kind, Revocation, Trust,
-        hosted::HostedKey,
+        Cert, DeviceKeys, Kind, Trust,
+        hosted::{HostedKey, Owners},
         team::{AccountCerts, Member, Roster, TeamRole},
     };
-
-    /// A machine that pinned no grandfathered app windows' browsers.
-    const NONE: &LegacyAppChildren = &LegacyAppChildren::new();
 
     struct Person {
         account: String,
@@ -843,7 +804,8 @@ mod tests {
         d
     }
 
-    fn grant(d: &Delegation, by: &DeviceKeys) -> ProjectGrant {
+    /// A v1, signed by a device as before DK6.
+    fn device_grant(d: &Delegation, by: &DeviceKeys) -> ProjectGrant {
         let mut g = ProjectGrant::new(d, 100, Some(10_000));
         g.sign_with(by);
         g
@@ -873,151 +835,66 @@ mod tests {
         World { owner, other_owner, editor, roster, certs }
     }
 
+    /// #1007: a device's grant (v1) or revoke (M211's) counts no more,
+    /// though an owner's browser signed it and the box holds its
+    /// certificate: only an owner's passkey grants or revokes.
     #[test]
-    fn an_owners_grant_starts_and_instructs() {
+    fn a_devices_grant_or_revoke_counts_no_more() {
         let w = world();
+        let k = keys(&w);
         let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
+        let origins = origins_of_sites([HERE]);
+        let s = s2(&owners, &k.logs, &origins);
         let d = delegation("team:t1", &w.owner.keys, 10);
-        let g = grant(&d, &w.owner.keys);
-        assert_eq!(g.caps, ["runs.instruct", "runs.start"]);
-        for cap in CAPS {
-            assert_eq!(check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, cap, 200), Ok(()));
+        for by in [&w.owner.keys, &w.other_owner.keys] {
+            let g = device_grant(&d, by);
+            assert_eq!(check(&g, &d, Revokes::default(), &s, None, "runs.start", 200), Err(GrantRefusal::Unsigned));
         }
-        // Not a deploy, or anything else.
-        assert_eq!(
-            check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "deploys.apply", 200),
-            Err(GrantRefusal::NotCovered)
-        );
-        // Another owner's device's grant counts the same.
-        let g2 = grant(&d, &w.other_owner.keys);
-        assert_eq!(check(&g2, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
+        let g = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
+        let old = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &w.other_owner.keys);
+        assert!(!old.revokes(&g, &s, 200));
+        assert_eq!(check(&g, &d, sent(std::slice::from_ref(&old)), &s, None, "runs.start", 200), Ok(()));
+        // One a box kept before is still kept: it took it then.
+        let kept = Revokes { kept: std::slice::from_ref(&old), ..Default::default() };
+        assert_eq!(check(&g, &d, kept, &s, None, "runs.start", 200), Err(GrantRefusal::Revoked));
     }
 
-    #[test]
-    fn only_owners_devices_grant() {
-        let w = world();
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let d = delegation("team:t1", &w.owner.keys, 10);
-        // An editor's device, a stranger's, control's own key: none.
-        for by in [&w.editor.keys, &DeviceKeys::generate()] {
-            assert_eq!(
-                check(&grant(&d, by), &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-                Err(GrantRefusal::Unsigned)
-            );
-        }
-        // An owner's machine, recovery code, CLI or desktop app doesn't
-        // either, nor a browser one of those made: their keys may be a
-        // program's. Nor a revoke from them.
-        for kind in [Kind::Daemon, Kind::Recovery, Kind::Cli, Kind::App] {
-            let k = DeviceKeys::generate();
-            let mut kc = Cert::new(&k, &w.owner.account, kind, "x");
-            kc.sign_with(&w.owner.keys);
-            let mut certs = w.certs.clone();
-            certs.get_mut(&w.owner.account).unwrap().0.push(kc);
-            let owners = Owners::Team { roster: &w.roster, certs: &certs };
-            assert_eq!(
-                check(&grant(&d, &k), &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-                Err(GrantRefusal::Unsigned)
-            );
-        }
-        for kind in [Kind::Cli, Kind::App] {
-            let k = DeviceKeys::generate();
-            let mut kc = Cert::new(&k, &w.owner.account, kind, "x");
-            kc.sign_with(&w.owner.keys);
-            let mut certs = w.certs.clone();
-            certs.get_mut(&w.owner.account).unwrap().0.push(kc);
-            let owners = Owners::Team { roster: &w.roster, certs: &certs };
-            let g = grant(&d, &w.owner.keys);
-            assert_eq!(check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
-            let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &k);
-            assert!(!r.revokes(&g, &s1(&owners, NONE), 0), "a {} can't revoke it", kind.as_str());
-            let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &w.other_owner.keys);
-            assert!(r.revokes(&g, &s1(&owners, NONE), 0), "another owner's browser can");
-        }
-        // A browser a CLI signed (control keeps none now) isn't one.
-        let (ck, mut cc) =
-            (DeviceKeys::generate(), Cert::new(&DeviceKeys::generate(), &w.owner.account, Kind::Cli, "cli"));
-        cc = Cert { sign: hex::encode(ck.sign_public()), noise: hex::encode(ck.noise_public), device: ck.id(), ..cc };
-        cc.sign_with(&w.owner.keys);
-        let lk = DeviceKeys::generate();
-        let mut laundered = Cert::new(&lk, &w.owner.account, Kind::Browser, "laundered");
-        laundered.sign_with(&ck);
-        let mut certs = w.certs.clone();
-        certs.get_mut(&w.owner.account).unwrap().0.extend([cc, laundered]);
-        let owners = Owners::Team { roster: &w.roster, certs: &certs };
-        assert_eq!(
-            check(&grant(&d, &lk), &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Unsigned)
-        );
-        // An owner who's an editor now.
-        let later = roster(vec![member(&w.owner, TeamRole::Editor), member(&w.editor, TeamRole::Owner)], &w.owner);
-        let owners = Owners::Team { roster: &later, certs: &w.certs };
-        assert_eq!(
-            check(&grant(&d, &w.owner.keys), &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Unsigned)
-        );
-    }
-
-    /// The platform holds the grant: whatever it changes, the signature no
-    /// longer checks out, so it can't widen one or move it.
+    /// The platform holds the grant: whatever it changes, the passkey's
+    /// assertion no longer checks out, so it can't widen one or move it.
     #[test]
     fn the_platform_cant_widen_or_move_it() {
         let w = world();
+        let k = keys(&w);
         let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
+        let origins = origins_of_sites([HERE]);
+        let s = s2(&owners, &k.logs, &origins);
         let d = delegation("team:t1", &w.owner.keys, 10);
-        let g = grant(&d, &w.owner.keys);
-        let mut narrow = ProjectGrant { caps: vec!["runs.start".into()], ..g.clone() };
-        narrow.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&narrow, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.instruct", 200),
-            Err(GrantRefusal::NotCovered)
-        );
+        let at =
+            |g: &ProjectGrant, d: &Delegation, cap: &str, now: u64| check(g, d, Revokes::default(), &s, None, cap, now);
+        let g = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
+        // Not a deploy, or anything else.
+        assert_eq!(at(&g, &d, "deploys.apply", 200), Err(GrantRefusal::NotCovered));
+        let narrow = confirmed2(ProjectGrant { caps: vec!["runs.start".into()], ..g.clone() }, &k.k1);
+        assert_eq!(at(&narrow, &d, "runs.start", 200), Ok(()));
+        assert_eq!(at(&narrow, &d, "runs.instruct", 200), Err(GrantRefusal::NotCovered));
         let wider = ProjectGrant { caps: g.caps.clone(), ..narrow.clone() };
-        assert_eq!(
-            check(&wider, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.instruct", 200),
-            Err(GrantRefusal::Unsigned)
-        );
-        let mut short = ProjectGrant { expires: Some(150), ..g.clone() };
-        short.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&short, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Expired)
-        );
-        assert_eq!(check(&short, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 149), Ok(()));
-        // Made to last for ever: refused on the box, whoever signed it.
-        let mut longer = ProjectGrant { expires: None, ..short.clone() };
-        longer.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&longer, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Lifetime)
-        );
-        // An unknown power, signed or not, isn't well formed.
-        let mut odd = ProjectGrant { caps: vec!["deploys.apply".into(), "runs.start".into()], ..g.clone() };
-        odd.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&odd, &d, Revokes::default(), &s1(&owners, NONE), None, "deploys.apply", 200),
-            Err(GrantRefusal::Form)
-        );
+        assert_eq!(at(&wider, &d, "runs.instruct", 200), Err(GrantRefusal::Passkey));
+        let short = confirmed2(ProjectGrant { expires: Some(150), ..g.clone() }, &k.k1);
+        assert_eq!(at(&short, &d, "runs.start", 200), Err(GrantRefusal::Expired));
+        assert_eq!(at(&short, &d, "runs.start", 149), Ok(()));
+        // An unknown power, confirmed or not, isn't well formed.
+        let odd =
+            confirmed2(ProjectGrant { caps: vec!["deploys.apply".into(), "runs.start".into()], ..g.clone() }, &k.k1);
+        assert_eq!(at(&odd, &d, "deploys.apply", 200), Err(GrantRefusal::Form));
         // Another project, or another delegation of this one.
-        let mut other = ProjectGrant { project: "prj_2".into(), ..g.clone() };
-        other.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&other, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::WrongProject)
-        );
+        let other = confirmed2(ProjectGrant { project: "prj_2".into(), ..g.clone() }, &k.k1);
+        assert_eq!(at(&other, &d, "runs.start", 200), Err(GrantRefusal::WrongProject));
         let d2 = delegation("team:t1", &w.owner.keys, 11);
-        assert_eq!(
-            check(&g, &d2, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::WrongDelegation)
-        );
-        // Another team's project, signed by this team's owner.
-        let mut theirs = ProjectGrant { owner: "team:t2".into(), ..g.clone() };
-        theirs.sign_with(&w.owner.keys);
+        assert_eq!(at(&g, &d2, "runs.start", 200), Err(GrantRefusal::WrongDelegation));
+        // Another team's project, confirmed by this team's owner.
+        let theirs = confirmed2(ProjectGrant { owner: "team:t2".into(), ..g.clone() }, &k.k1);
         let dt = Delegation { owner: "team:t2".into(), ..d.clone() };
-        assert_eq!(
-            check(&theirs, &dt, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::WrongProject)
-        );
+        assert_eq!(at(&theirs, &dt, "runs.start", 200), Err(GrantRefusal::WrongProject));
     }
 
     fn sent(r: &[GrantRevoke]) -> Revokes<'_> {
@@ -1025,191 +902,28 @@ mod tests {
     }
 
     #[test]
-    fn any_owner_revokes_it_and_nobody_else() {
-        let w = world();
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let d = delegation("team:t1", &w.owner.keys, 10);
-        let g = grant(&d, &w.owner.keys);
-        let spite = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 150, &w.editor.keys);
-        assert_eq!(
-            check(&g, &d, sent(std::slice::from_ref(&spite)), &s1(&owners, NONE), None, "runs.start", 200),
-            Ok(())
-        );
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &w.other_owner.keys);
-        assert_eq!(
-            check(&g, &d, sent(&[spite, r.clone()]), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Revoked)
-        );
-        // It names no grant: every grant of the project under the
-        // delegation made by then is revoked, and one made after isn't.
-        let mut before = ProjectGrant::new(&d, 140, Some(10_000));
-        before.sign_with(&w.other_owner.keys);
-        assert_eq!(
-            check(&before, &d, sent(std::slice::from_ref(&r)), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Revoked)
-        );
-        let mut after = ProjectGrant::new(&d, 151, Some(10_000));
-        after.sign_with(&w.owner.keys);
-        assert_eq!(
-            check(&after, &d, sent(std::slice::from_ref(&r)), &s1(&owners, NONE), None, "runs.start", 200),
-            Ok(())
-        );
-        // The platform can't move it to another project or delegation, or
-        // turn a finish into a stop.
-        let moved = GrantRevoke { delegation: "other".into(), ..r.clone() };
-        assert!(!moved.revokes(&g, &s1(&owners, NONE), 0));
-        let harsher = GrantRevoke { running: Running::Stop, ..r.clone() };
-        assert!(!harsher.revokes(&g, &s1(&owners, NONE), 0));
-    }
-
-    /// A revoke the machine checked and kept counts after the platform
-    /// drops its signer's certificate; one sent with a start only counts
-    /// while its signer is trusted.
-    #[test]
-    fn a_kept_revoke_outlives_its_signers_certificate() {
-        let w = world();
-        let d = delegation("team:t1", &w.owner.keys, 10);
-        // Signed by device A (the owner's), revoked by device B (the other
-        // owner's).
-        let g = grant(&d, &w.owner.keys);
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &w.other_owner.keys);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        assert!(r.revokes(&g, &s1(&owners, NONE), 0), "checked when it's heard");
-        // A refresh from the platform without B's certificate.
-        let mut certs = w.certs.clone();
-        certs.remove(&w.other_owner.account);
-        let refreshed = Owners::Team { roster: &w.roster, certs: &certs };
-        assert_eq!(
-            check(&g, &d, sent(std::slice::from_ref(&r)), &s1(&refreshed, NONE), None, "runs.start", 200),
-            Ok(()),
-            "sent: no longer checks out"
-        );
-        let kept = Revokes { kept: std::slice::from_ref(&r), ..Default::default() };
-        assert_eq!(check(&g, &d, kept, &s1(&refreshed, NONE), None, "runs.start", 200), Err(GrantRefusal::Revoked));
-    }
-
-    #[test]
     fn a_revoked_delegation_stops_its_grants() {
         let w = world();
+        let k = keys(&w);
         let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
+        let origins = origins_of_sites([HERE]);
+        let s = s2(&owners, &k.logs, &origins);
         let d = delegation("team:t1", &w.owner.keys, 10);
-        let g = grant(&d, &w.owner.keys);
+        let g = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
         let gone = [crate::hosted::DelegationRevoke::new(&d, 120, &w.other_owner.keys)];
         let revokes = Revokes { delegation: &gone, ..Default::default() };
-        assert_eq!(
-            check(&g, &d, revokes, &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::DelegationRevoked)
-        );
+        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Err(GrantRefusal::DelegationRevoked));
         // Not by an editor.
         let spite = [crate::hosted::DelegationRevoke::new(&d, 120, &w.editor.keys)];
         let revokes = Revokes { delegation: &spite, ..Default::default() };
-        assert_eq!(check(&g, &d, revokes, &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
+        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Ok(()));
         // Control's word that it ended stops them too. Nobody else's does.
         let word = [HostedKey::from_seed(&[1; 32]).close(&d, 120)];
         let revokes = Revokes { closed: &word, ..Default::default() };
-        assert_eq!(
-            check(&g, &d, revokes, &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::DelegationRevoked)
-        );
+        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Err(GrantRefusal::DelegationRevoked));
         let other = [HostedKey::from_seed(&[2; 32]).close(&d, 120)];
         let revokes = Revokes { closed: &other, ..Default::default() };
-        assert_eq!(check(&g, &d, revokes, &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
-    }
-
-    #[test]
-    fn a_personal_project() {
-        let me = person("me");
-        let d = delegation("account:me", &me.keys, 10);
-        let g = grant(&d, &me.keys);
-        let t = Trust { account: "me".into(), root: me.cert.device.clone() };
-        let owners = Owners::Account { trust: &t, certs: std::slice::from_ref(&me.cert), revocations: &[] };
-        assert_eq!(check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
-        // A phone of mine, removed since: its grant stops counting.
-        let pk = DeviceKeys::generate();
-        let mut pc = Cert::new(&pk, "me", Kind::Browser, "phone");
-        pc.sign_with(&me.keys);
-        let g = grant(&d, &pk);
-        let both = [me.cert.clone(), pc.clone()];
-        let owners = Owners::Account { trust: &t, certs: &both, revocations: &[] };
-        assert_eq!(check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200), Ok(()));
-        let gone = [Revocation::new("me", &pc.device, &me.keys)];
-        let owners = Owners::Account { trust: &t, certs: &both, revocations: &gone };
-        assert_eq!(
-            check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 200),
-            Err(GrantRefusal::Unsigned)
-        );
-    }
-
-    /// The desktop app's window from before it had a kind (a `browser`
-    /// certificate it named) counts only as #1394 lets it (M253): as the
-    /// link just above a browser it approved back then, by the set the
-    /// machine pinned for that account. Never as the device that signs,
-    /// nor above what it certifies now; and a machine that pinned no set
-    /// counts no window at all.
-    #[test]
-    fn an_app_window_counts_only_just_above_a_grandfathered_browser() {
-        let mk = |name: &str, account: &str, by: Option<&DeviceKeys>| {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, account, Kind::Browser, name);
-            c.sign_with(by.unwrap_or(&k));
-            (k, c)
-        };
-        let (phone, root) = mk("Pixel", "me", None);
-        let (chrome, chrome_cert) = mk("Chrome on Mac", "me", Some(&phone));
-        let (window, window_cert) = mk("Arugula app on jake-air", "me", Some(&phone));
-        let (firefox, firefox_cert) = mk("Firefox on Mac", "me", Some(&window));
-        let (later, later_cert) = mk("Firefox on Linux", "me", Some(&firefox));
-        let (edge, edge_cert) = mk("Edge", "me", Some(&window));
-        let certs = [root, chrome_cert, window_cert, firefox_cert, later_cert, edge_cert];
-        let t = Trust { account: "me".into(), root: phone.id() };
-        let owners = Owners::Account { trust: &t, certs: &certs, revocations: &[] };
-        let d = delegation("account:me", &phone, 10);
-        let pinned = |account: &str, ks: &[&DeviceKeys]| {
-            LegacyAppChildren::from([(account.to_owned(), ks.iter().map(|k| k.id()).collect())])
-        };
-        let ff = pinned("me", &[&firefox]);
-        let start = |by: &DeviceKeys, children: &LegacyAppChildren| {
-            check(&grant(&d, by), &d, Revokes::default(), &s1(&owners, children), None, "runs.start", 200)
-        };
-        // A browser all the way back, with or without a set pinned.
-        assert_eq!(start(&chrome, NONE), Ok(()));
-        assert_eq!(start(&chrome, &ff), Ok(()));
-        // What the window approved back then, and what that approves now.
-        assert_eq!(start(&firefox, &ff), Ok(()));
-        assert_eq!(start(&later, &ff), Ok(()));
-        // The window itself never signs, whatever's pinned.
-        for children in [NONE, &ff, &pinned("me", &[&window])] {
-            assert_eq!(start(&window, children), Err(GrantRefusal::Unsigned));
-        }
-        // Not through the window to what it certifies now, nor when the
-        // machine pinned none (or another account's).
-        assert_eq!(start(&edge, &ff), Err(GrantRefusal::Unsigned), "not a grandfathered child");
-        assert_eq!(start(&firefox, NONE), Err(GrantRefusal::Unsigned), "pinned none");
-        assert_eq!(start(&later, NONE), Err(GrantRefusal::Unsigned), "pinned none");
-        assert_eq!(start(&firefox, &pinned("you", &[&firefox])), Err(GrantRefusal::Unsigned), "another account's");
-        // Its revokes the same.
-        let g = grant(&d, &chrome);
-        let by = |k: &DeviceKeys| GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 150, k);
-        assert!(!by(&window).revokes(&g, &s1(&owners, &ff), 0));
-        assert!(!by(&edge).revokes(&g, &s1(&owners, &ff), 0));
-        assert!(!by(&firefox).revokes(&g, &s1(&owners, NONE), 0));
-        assert!(by(&firefox).revokes(&g, &s1(&owners, &ff), 0));
-        assert!(by(&chrome).revokes(&g, &s1(&owners, NONE), 0));
-
-        // A team's owner, by the set pinned for that owner's account.
-        let mut w = world();
-        let (ow, ow_cert) = mk("illogical app", &w.owner.account, Some(&w.owner.keys));
-        let (ob, ob_cert) = mk("Firefox", &w.owner.account, Some(&ow));
-        w.certs.get_mut(&w.owner.account).unwrap().0.extend([ow_cert, ob_cert]);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let d = delegation("team:t1", &w.owner.keys, 10);
-        let start = |by: &DeviceKeys, children: &LegacyAppChildren| {
-            check(&grant(&d, by), &d, Revokes::default(), &s1(&owners, children), None, "runs.start", 200)
-        };
-        assert_eq!(start(&ob, &pinned(&w.owner.account, &[&ob])), Ok(()));
-        assert_eq!(start(&ob, NONE), Err(GrantRefusal::Unsigned));
-        assert_eq!(start(&ob, &pinned(&w.other_owner.account, &[&ob])), Err(GrantRefusal::Unsigned));
-        assert_eq!(start(&ow, &pinned(&w.owner.account, &[&ob])), Err(GrantRefusal::Unsigned));
+        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Ok(()));
     }
 
     #[test]
@@ -1225,7 +939,7 @@ mod tests {
                 assert_eq!(GrantRevoke::parse(&r.body(), &r.sig), Some(r));
             }
         }
-        let g = grant(&d, &me.keys);
+        let g = device_grant(&d, &me.keys);
         let body = g.body();
         for bad in [
             body.replace("resource hosted", "resource machine"),
@@ -1250,14 +964,13 @@ mod tests {
     const NO_LOGS: &BTreeMap<String, Log> = &BTreeMap::new();
     const NO_ORIGINS: &Origins = &Origins::new();
 
-    /// What a machine pinned when it checks v1 grants only: no passkey
-    /// logs, no origins.
-    pub(super) fn s1<'a>(owners: &'a Owners<'a>, children: &'a LegacyAppChildren) -> Signers<'a> {
-        Signers { pinned: Pinned { owners, passkey_logs: NO_LOGS, origins: NO_ORIGINS }, children }
+    /// What a machine pinned with no passkey logs and no origins.
+    pub(super) fn s1<'a>(owners: &'a Owners<'a>) -> Signers<'a> {
+        Signers { pinned: Pinned { owners, passkey_logs: NO_LOGS, origins: NO_ORIGINS } }
     }
 
     fn s2<'a>(owners: &'a Owners<'a>, logs: &'a BTreeMap<String, Log>, origins: &'a Origins) -> Signers<'a> {
-        Signers { pinned: Pinned { owners, passkey_logs: logs, origins }, children: NONE }
+        Signers { pinned: Pinned { owners, passkey_logs: logs, origins } }
     }
 
     const RP: &str = "control.test";
@@ -1482,33 +1195,26 @@ mod tests {
         assert_eq!(start(&g, Some(&k.logs[&w.other_owner.account])), Err(GrantRefusal::PasskeyLog));
     }
 
-    /// DK6: a passkey revoke (v3) takes back v1 and v2 grants alike; only an
-    /// owner's passkey makes one, over exactly its bytes; kept, it outlives
-    /// its passkey.
+    /// DK6: a passkey revoke (v3) takes back a grant; only an owner's
+    /// passkey makes one, over exactly its bytes; kept, it outlives its
+    /// passkey.
     #[test]
-    fn a_passkey_revoke_takes_back_v1_and_v2_grants() {
+    fn a_passkey_revoke_takes_back_a_grant() {
         let w = world();
         let k = keys(&w);
         let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
         let origins = origins_of_sites([HERE]);
         let s = s2(&owners, &k.logs, &origins);
         let d = delegation("team:t1", &w.owner.keys, 10);
-        let v1 = grant(&d, &w.owner.keys);
         let v2 = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
-        for g in [&v1, &v2] {
-            assert_eq!(check(g, &d, Revokes::default(), &s, None, "runs.start", 200), Ok(()), "{}", g.v);
-        }
+        assert_eq!(check(&v2, &d, Revokes::default(), &s, None, "runs.start", 200), Ok(()));
         let r = passkey_revoke(&v2, &w.other_owner.account, &k.k3, 150);
         assert!(r.body().starts_with("arugula project grant revoke v3\n") && r.body().ends_with("\naccount own2\n"));
-        for g in [&v1, &v2] {
-            assert!(r.revokes(g, &s, 200));
-            assert_eq!(
-                check(g, &d, sent(std::slice::from_ref(&r)), &s, None, "runs.start", 200),
-                Err(GrantRefusal::Revoked),
-                "{}",
-                g.v
-            );
-        }
+        assert!(r.revokes(&v2, &s, 200));
+        assert_eq!(
+            check(&v2, &d, sent(std::slice::from_ref(&r)), &s, None, "runs.start", 200),
+            Err(GrantRefusal::Revoked)
+        );
         // A grant made after it isn't.
         let mut after = ProjectGrant::v2(&d, &w.owner.account, 151, 10_000);
         after.passkey = Some(k.k1.over(&after.passkey_challenge(), HERE, UV));
@@ -1550,42 +1256,15 @@ mod tests {
         // One dated after the passkey's removal doesn't.
         let late = passkey_revoke(&v2, &w.other_owner.account, &k.k3, 190);
         assert!(!late.revokes(&v2, &s_later, 200));
-        // A device's revoke (M211) still takes back a v2.
-        let old = GrantRevoke::new(&v2.project, &v2.delegation, Running::Finish, 150, &w.other_owner.keys);
-        assert!(old.revokes(&v2, &s, 200));
     }
 
-    /// DK6: a box bounds a grant's times itself. A v1 shaped as Jake's
-    /// live one (made 2026-10-23, for 90 days) counts until it expires; a
-    /// v1 that never expires, lasts over 366 days, or is used from
-    /// [`V1_LAST_MS`] on, doesn't, whoever signed it. A v2 made ahead of the
-    /// box's clock, or longer than 366 days, doesn't either.
+    /// DK6: a box bounds a grant's times itself: one made ahead of the
+    /// box's clock, or longer than 366 days, doesn't count.
     #[test]
     fn a_box_bounds_a_grants_times() {
         let w = world();
         let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
         let d = delegation("team:t1", &w.owner.keys, 10);
-        let made = 1_792_756_800_000; // 2026-10-23T12:00:00Z
-        let v1 = |made: u64, expires: Option<u64>| {
-            let mut g = ProjectGrant::new(&d, made, expires);
-            g.sign_with(&w.owner.keys);
-            g
-        };
-        let at =
-            |g: &ProjectGrant, now: u64| check(g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", now);
-        let jakes = v1(made, Some(made + 90 * DAY_MS));
-        for now in [made + 9 * DAY_MS, made + 89 * DAY_MS] {
-            assert_eq!(at(&jakes, now), Ok(()));
-        }
-        assert_eq!(at(&jakes, made + 90 * DAY_MS), Err(GrantRefusal::Expired));
-        assert_eq!(at(&v1(made, None), made + DAY_MS), Err(GrantRefusal::Lifetime), "never expires");
-        assert_eq!(at(&v1(made, Some(made + MAX_LIFE_MS + 1)), made + DAY_MS), Err(GrantRefusal::Lifetime));
-        assert_eq!(at(&v1(made, Some(made + MAX_LIFE_MS)), made + DAY_MS), Ok(()), "366 days");
-        // Signed (or backdated) to last past the hard date: not after it.
-        let last = v1(V1_LAST_MS - 100 * DAY_MS, Some(V1_LAST_MS + 100 * DAY_MS));
-        assert_eq!(at(&last, V1_LAST_MS - 1), Ok(()));
-        assert_eq!(at(&last, V1_LAST_MS), Err(GrantRefusal::Expired));
-        // A v2 is bounded the same, and may not be made ahead of the clock.
         let k = keys(&w);
         let origins = origins_of_sites([HERE]);
         let s = s2(&owners, &k.logs, &origins);
@@ -1595,9 +1274,6 @@ mod tests {
         assert_eq!(at2(&v2(1_000, 1_000 + MAX_LIFE_MS + 1), 2_000), Err(GrantRefusal::Lifetime));
         assert_eq!(at2(&v2(1_000 + SKEW_MS, 2 * SKEW_MS), 1_000), Ok(()), "within the clocks' slack");
         assert_eq!(at2(&v2(1_001 + SKEW_MS, 2 * SKEW_MS), 1_000), Err(GrantRefusal::Lifetime), "made ahead");
-        // A v2 isn't held to the v1 date.
-        let late = v2(V1_LAST_MS, V1_LAST_MS + DAY_MS);
-        assert_eq!(at2(&late, V1_LAST_MS + 1), Ok(()));
     }
 
     fn confirmed2(mut g: ProjectGrant, pk: &Pk) -> ProjectGrant {
@@ -1637,10 +1313,11 @@ mod tests {
 #[cfg(test)]
 mod fixed {
     use super::{tests::s1, *};
-    use crate::{Cert, DeviceKeys, Kind, Trust, hosted::HostedKey};
+    use crate::{
+        Cert, DeviceKeys, Kind, Trust,
+        hosted::{HostedKey, Owners},
+    };
     use ed25519_dalek::SigningKey;
-
-    const NONE: &LegacyAppChildren = &LegacyAppChildren::new();
 
     fn keys(sign: u8, noise: u8) -> DeviceKeys {
         DeviceKeys { noise_private: [0; 32], noise_public: [noise; 32], sign: SigningKey::from_bytes(&[sign; 32]) }
@@ -1688,13 +1365,15 @@ mod fixed {
         assert_eq!(got, want, "ARUGULA_WRITE_FIXTURE=1 writes it again, if the formats changed on purpose");
         let t = Trust { account: "acct1".into(), root: root.device.clone() };
         let owners = Owners::Account { trust: &t, certs: std::slice::from_ref(&root), revocations: &[] };
-        // `g` never expires: the box refuses it (DK6). `e` expires.
+        // `g` never expires: the box refuses it (DK6). `e` expires, but a
+        // device's grant counts no more (#1007).
         assert_eq!(
-            check(&g, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 3500),
+            check(&g, &d, Revokes::default(), &s1(&owners), None, "runs.start", 3500),
             Err(GrantRefusal::Lifetime)
         );
-        assert_eq!(check(&e, &d, Revokes::default(), &s1(&owners, NONE), None, "runs.start", 3500), Ok(()));
-        let sent = Revokes { sent: std::slice::from_ref(&r), ..Default::default() };
-        assert_eq!(check(&e, &d, sent, &s1(&owners, NONE), None, "runs.start", 3500), Err(GrantRefusal::Revoked));
+        assert_eq!(
+            check(&e, &d, Revokes::default(), &s1(&owners), None, "runs.start", 3500),
+            Err(GrantRefusal::Unsigned)
+        );
     }
 }
