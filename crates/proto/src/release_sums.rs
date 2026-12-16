@@ -5,8 +5,8 @@
 //! are checked against sums no one else could have written.
 //!
 //! What checks it: `arugulad update` and the web notice's Update now
-//! (`selfupdate::fetch`), install.sh
-//! (with openssl, where it has Ed25519) and `scripts/release sidecars`
+//! (`selfupdate::fetch`), `arugula ssh`'s download of a box's binaries,
+//! install.sh (with openssl, where it has Ed25519) and `scripts/release sidecars`
 //! (the daemon the desktop app carries). The public key is below, and the
 //! same key, as PEM, is in scripts/install.sh and scripts/release; a test
 //! checks they agree.

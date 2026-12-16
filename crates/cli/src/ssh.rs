@@ -21,6 +21,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use arugula_proto::release_sums;
 use serde_json::{Value, json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -449,7 +450,9 @@ fn compatible(theirs: &str, ours: &str) -> bool {
 /// A directory with `arugula` and `arugulad` for `triple`:
 /// ARUGULA_SSH_BINARIES (`DIR/TRIPLE/` or `DIR/`), else this build's own
 /// when it's a static build for the same platform, else the release
-/// tarball, downloaded once and checked against the release's SHA256SUMS.
+/// tarball, downloaded once and checked against the release's SHA256SUMS,
+/// whose signature (`SHA256SUMS.sig`) must be the release key's
+/// (`arugula_proto::release_sums`).
 fn binaries(triple: &str) -> anyhow::Result<PathBuf> {
     let has = |d: &Path| d.join("arugula").is_file() && d.join("arugulad").is_file();
     if let Some(dir) = std::env::var_os("ARUGULA_SSH_BINARIES").map(PathBuf::from) {
@@ -481,14 +484,19 @@ fn own_triple() -> Option<&'static str> {
 }
 
 fn download(triple: &str) -> anyhow::Result<PathBuf> {
-    let name = format!("arugula-{VERSION}-{triple}");
     let cache = cache_dir().join("releases").join(VERSION);
+    download_from(&format!("{RELEASES}/v{VERSION}"), &cache, &release_sums::public_key(), triple)
+}
+
+/// [`download`] from the release at `base`, into `cache`, with its
+/// `SHA256SUMS` signed by `key`.
+fn download_from(base: &str, cache: &Path, key: &[u8; 32], triple: &str) -> anyhow::Result<PathBuf> {
+    let name = format!("arugula-{VERSION}-{triple}");
     let dir = cache.join(&name);
     if dir.join("arugula").is_file() && dir.join("arugulad").is_file() {
         return Ok(dir);
     }
-    fs::create_dir_all(&cache)?;
-    let base = format!("{RELEASES}/v{VERSION}");
+    fs::create_dir_all(cache)?;
     let tarball = cache.join(format!("{name}.tar.gz"));
     let sums = cache.join("SHA256SUMS");
     eprintln!("arugula: downloading {name}");
@@ -498,8 +506,17 @@ fn download(triple: &str) -> anyhow::Result<PathBuf> {
             bail!("couldn't download {url} (needs curl and a release for {VERSION})");
         }
     }
+    let sig = cache.join(release_sums::SIG_FILE);
+    let url = format!("{base}/{}", release_sums::SIG_FILE);
+    let ok = Command::new("curl").args(["-fsSL", "-o"]).arg(&sig).arg(&url).status().is_ok_and(|s| s.success());
+    if !ok {
+        bail!("release v{VERSION}'s SHA256SUMS isn't signed (couldn't download {url}): not using it");
+    }
+    let sums = fs::read(&sums)?;
+    release_sums::verify_with(key, &sums, &fs::read(&sig)?)
+        .map_err(|e| anyhow::anyhow!("release v{VERSION}: {e}: not using it"))?;
     // `HASH  FILE` (or `HASH *FILE`, binary mode) per line.
-    let want = fs::read_to_string(&sums)?
+    let want = String::from_utf8_lossy(&sums)
         .lines()
         .find_map(|l| {
             let (hash, file) = l.split_once(char::is_whitespace)?;
@@ -511,7 +528,7 @@ fn download(triple: &str) -> anyhow::Result<PathBuf> {
         let _ = fs::remove_file(&tarball);
         bail!("{name}.tar.gz doesn't match the release's SHA256SUMS");
     }
-    let ok = Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(&cache).status().is_ok_and(|s| s.success());
+    let ok = Command::new("tar").arg("-xzf").arg(&tarball).arg("-C").arg(cache).status().is_ok_and(|s| s.success());
     if !ok || !dir.join("arugula").is_file() {
         bail!("couldn't unpack {}", tarball.display());
     }
@@ -746,6 +763,51 @@ mod tests {
     fn quoting() {
         assert_eq!(sh_quote("https://c.example"), "'https://c.example'");
         assert_eq!(sh_quote("it's"), "'it'\\''s'");
+    }
+
+    /// The release tarball counts only when the release's SHA256SUMS is
+    /// signed by the release key: with no signature, or another key's,
+    /// nothing is unpacked.
+    #[cfg(unix)]
+    #[test]
+    fn downloads_only_with_signed_sums() {
+        use base64::Engine as _;
+        use ed25519_dalek::{Signer as _, SigningKey};
+        let tmp = std::env::temp_dir().join(format!("arugula-ssh-download-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let release = tmp.join("release");
+        let name = format!("arugula-{VERSION}-test-triple");
+        fs::create_dir_all(release.join(&name)).unwrap();
+        for bin in ["arugula", "arugulad"] {
+            fs::write(release.join(&name).join(bin), "#!/bin/sh\n").unwrap();
+        }
+        let tarball = release.join(format!("{name}.tar.gz"));
+        let ok = Command::new("tar").arg("-czf").arg(&tarball).arg("-C").arg(&release).arg(&name).status().unwrap();
+        assert!(ok.success());
+        let sums = format!("{}  {name}.tar.gz\n", sha256(&tarball).unwrap());
+        fs::write(release.join("SHA256SUMS"), &sums).unwrap();
+        let base = format!("file://{}", release.display());
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let pk = key.verifying_key().to_bytes();
+        let sign = |k: &SigningKey| {
+            let sig = base64::engine::general_purpose::STANDARD.encode(k.sign(sums.as_bytes()).to_bytes());
+            fs::write(release.join(release_sums::SIG_FILE), sig + "\n").unwrap();
+        };
+        let cache = |case: &str| tmp.join(case);
+
+        let err = download_from(&base, &cache("unsigned"), &pk, "test-triple").unwrap_err();
+        assert!(format!("{err:#}").contains("isn't signed"), "{err:#}");
+        assert!(!cache("unsigned").join(&name).exists());
+
+        sign(&SigningKey::from_bytes(&[8; 32]));
+        let err = download_from(&base, &cache("other-key"), &pk, "test-triple").unwrap_err();
+        assert!(format!("{err:#}").contains("isn't signed by the release key"), "{err:#}");
+        assert!(!cache("other-key").join(&name).exists());
+
+        sign(&key);
+        let dir = download_from(&base, &cache("signed"), &pk, "test-triple").unwrap();
+        assert!(dir.join("arugulad").is_file());
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     #[test]
