@@ -3,7 +3,7 @@
   "commit": "ecf54ad44d0e7c30cb00b759b990a53d85702b85",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-16T10:58:37Z",
+  "at": "2026-12-16T10:59:39Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -198,13 +198,13 @@
       ]
     },
     "windows-desktop": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "desktop",
           "id": 153356096660,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/49778624781/job/153356096660"
         }
       ]
