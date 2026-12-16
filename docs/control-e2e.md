@@ -108,16 +108,13 @@ terminal traffic is TLS to the relay.
   from before #1005 keep following the team until it takes a version on
   control's word; those stop there, and need this release.
 - **Signing in is the whole flow** (#1004). No page asks another device
-  to approve it: there's no *Approve this browser*, *New device?*, recovery
-  code, device reset or passkey-derived device key any more, and a page the
-  account stopped trusting works on with machine tokens. Only a control
-  that signs no tokens (a dev or test hub), or a page with
-  `localStorage["arugula.machine-tokens"] = "off"`, still makes the
-  account's first browser its first device, self-signed, with no screen.
-  A page that is one of the account's devices keeps its key, and is still
-  what approves the phone app; a page without one points the CLI at
-  `arugula login --browser`. The CLI has no `--device` any more (#1007):
-  it signs in only from a browser.
+  to approve it, and since #1007 no page makes or keeps a device key:
+  every page reaches machines with machine tokens, a control that signs
+  none (a dev or test hub) included, and deletes the keys a page from
+  before kept. Nothing approves a device: an older CLI's join
+  (`arugula login --device`) is pointed at `arugula login --browser`, and
+  an older phone app's at a newer app. The CLI has no `--device` any more
+  (#1007): it signs in only from a browser.
   Plain `arugula login` signs in from a browser (#1151), with a CLI's own
   kind of session (#1018): control lets it reach what a CLI device's
   signature reaches and refuses it every route that only the page calls
@@ -258,8 +255,8 @@ Of the device-key design; for what holds for every machine now, see
   mux, `relay_ws.rs`) and splices clients onto it. It keeps connection
   metadata and byte counts. With machine tokens it can read what it splices
   (see above).
-- **Read-only links:** a link carries a one-off device key in its fragment
-  (`#link=…`). The daemon lists that key as a viewer of one session until the
+- **Read-only links:** a link carries a one-off key in its fragment
+  (`#link=…`), the channel's static key. The daemon lists that key as a viewer of one session until the
   link expires.
 - **Push:**
   - the daemon encrypts the notification (RFC 8291) to a subscription
@@ -896,8 +893,8 @@ fingerprint:
 
 Since #1004 Allow sends no certificate, and the app's window doesn't take
 the keys an older page signed for it: it reaches machines with tokens, as
-any new browser does. What follows is how it made the window a device
-before.
+any new browser does. Since #1007 the app's sign-in page makes no keys at
+all. What follows is how it made the window a device before.
 
 The desktop app's window signs in through the person's browser
 (`crates/control/src/app_login.rs`), and since #758 nothing is compared:
@@ -950,6 +947,10 @@ The desktop app's window signs in through the person's browser
   it; that control's page never signs, so the window asks to be approved.
 
 ### Sharing with a person: their key on first use
+
+Since #2309 a share goes on control's word: the page pins no one's root,
+warns of no key change and verifies no one. What follows is how it did
+before.
 
 Sharing a session with someone found by their login (#763) is Signal's
 model: control says who `@name` is, and there's no other channel here, so
@@ -1489,10 +1490,9 @@ run `arugulad leave`, and reach it from its own page over your tailnet.
   only say who may open the channel. A channel opened with a machine token
   (aru-141) carries `{"machine_token": "<jwt>"}` there (`TokenHello`),
   under a static key made for that channel, which the daemon ignores. The
-  web shell does this when the browser isn't one of the account's devices
-  (or `localStorage["arugula.machine-tokens"]` is `first`; `off` never
-  does): it takes each machine's Noise key from the directory's `noise`,
-  else the certificate listed beside it, and asks control for a token
+  web shell does this for every machine (#1007): it takes each machine's
+  Noise key from the directory's `noise` (a hosted machine's from its
+  certificate), and asks control for a token
   (`POST /api/machines/{id}/token`) for every try that sends message 1,
   since the daemon takes each `jti` once. A `machine-token` refusal
   (expired, already used) gets a fresh token and one more try on the same

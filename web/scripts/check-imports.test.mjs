@@ -15,9 +15,9 @@ const script = join(dirname(fileURLToPath(import.meta.url)), "check-imports.mjs"
 function tree(files) {
   const src = mkdtempSync(join(tmpdir(), "check-imports-"));
   const base = {
-    "shell/e2e/keys.ts": "export const sign = 1;",
-    "shell/client.ts": 'import { sign } from "./e2e/keys";\nexport const client = sign;',
-    "shell/control.ts": 'import { sign } from "./e2e/keys.ts";\nexport const control = sign;',
+    "shell/e2e/channel.ts": "export const channel = 1;",
+    "shell/client.ts": 'import { channel } from "./e2e/channel";\nexport const client = channel;',
+    "shell/control.ts": 'import { channel } from "./e2e/channel.ts";\nexport const control = channel;',
     "shell/fleet.ts": 'import { client } from "./client";\nexport const fleet = client;',
     "shell/main.tsx": 'import { room } from "../platform/chat/room";\nimport { tokens } from "../shared/tokens";\nconsole.log(room, tokens);',
     "shared/tokens.ts": "export const tokens = {};",
@@ -40,34 +40,29 @@ test("the tree as it should be passes", () => {
   assert.deepEqual(tree({}), []);
 });
 
-test("platform/ importing the key code fails", () => {
-  const bad = tree({ "platform/chat/room.tsx": 'import { sign } from "../../shell/e2e/keys";\nexport const room = sign;' });
-  assert.ok(bad.some((b) => b.includes("platform/chat/room.tsx imports shell/e2e/keys.ts (the key code")), bad.join("\n"));
-});
-
-test("platform/ importing the daemon client, control's trust client or the fleet fails, type imports too", () => {
-  for (const [spec, what] of [
-    ["../../shell/client", "the daemon client"],
-    ["../../shell/control", "control's trust client"],
-    ["../../shell/fleet", "the fleet"],
+test("platform/ importing the shell fails, type imports too", () => {
+  for (const [spec, file] of [
+    ["../../shell/e2e/channel", "shell/e2e/channel.ts"],
+    ["../../shell/client", "shell/client.ts"],
+    ["../../shell/control", "shell/control.ts"],
+    ["../../shell/fleet", "shell/fleet.ts"],
   ]) {
     const bad = tree({ "platform/chat/room.tsx": `import type { X } from "${spec}";\nexport type Y = X;` });
-    assert.ok(bad.some((b) => b.includes(what)), `${spec}: ${bad.join("\n")}`);
+    assert.ok(bad.some((b) => b === `platform/chat/room.tsx imports ${file}: platform/ imports only platform/ and shared/`), `${spec}: ${bad.join("\n")}`);
   }
 });
 
 test("dynamic imports and export-from count", () => {
-  assert.ok(tree({ "platform/a.ts": 'export const k = () => import("../shell/e2e/keys");' }).length);
-  assert.ok(tree({ "platform/a.ts": 'export { sign } from "../shell/e2e/keys.ts";' }).length);
-  assert.ok(tree({ "platform/a.ts": 'export type K = import("../shell/e2e/keys").K;' }).length);
+  assert.ok(tree({ "platform/a.ts": 'export const k = () => import("../shell/e2e/channel");' }).length);
+  assert.ok(tree({ "platform/a.ts": 'export { channel } from "../shell/e2e/channel.ts";' }).length);
+  assert.ok(tree({ "platform/a.ts": 'export type K = import("../shell/e2e/channel").K;' }).length);
 });
 
-test("shared/ importing shell/ fails, and the platform file reaching through it is named", () => {
+test("shared/ importing shell/ fails", () => {
   const bad = tree({
     "shared/tokens.ts": 'import { fleet } from "../shell/fleet";\nexport const tokens = fleet;',
   });
   assert.ok(bad.some((b) => b.startsWith("shared/tokens.ts imports shell/fleet.ts")), bad.join("\n"));
-  assert.ok(bad.some((b) => b.includes("platform/chat/room.tsx reaches shell/fleet.ts") && b.includes("shared/tokens.ts")), bad.join("\n"));
 });
 
 test("shared/ importing platform/ fails", () => {
@@ -96,11 +91,11 @@ test("the command exits 1 on a bad import and 0 on a good tree", () => {
   try {
     mkdirSync(join(src, "platform"), { recursive: true });
     mkdirSync(join(src, "shell/e2e"), { recursive: true });
-    writeFileSync(join(src, "shell/e2e/keys.ts"), "export const sign = 1;");
+    writeFileSync(join(src, "shell/e2e/channel.ts"), "export const channel = 1;");
     writeFileSync(join(src, "platform/a.ts"), 'export const a = 1;');
     execFileSync(process.execPath, [script, src], { stdio: "pipe" });
-    writeFileSync(join(src, "platform/a.ts"), 'import { sign } from "../shell/e2e/keys";\nexport const a = sign;');
-    assert.throws(() => execFileSync(process.execPath, [script, src], { stdio: "pipe" }), (e) => e.status === 1 && /shell\/e2e\/keys\.ts/.test(e.stderr.toString()));
+    writeFileSync(join(src, "platform/a.ts"), 'import { channel } from "../shell/e2e/channel";\nexport const a = channel;');
+    assert.throws(() => execFileSync(process.execPath, [script, src], { stdio: "pipe" }), (e) => e.status === 1 && /shell\/e2e\/channel\.ts/.test(e.stderr.toString()));
   } finally {
     rmSync(src, { recursive: true, force: true });
   }

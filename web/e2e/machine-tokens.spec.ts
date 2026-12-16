@@ -1,15 +1,14 @@
-// aru-141 (#997): a browser that isn't one of the account's devices works
-// on its machine with machine tokens. Signed in to control (a stand-in,
-// routed on the page), with an account that already has a device, it
-// doesn't ask to be approved: it lists the machine from the directory's
-// Noise key, asks control for a token, and opens a channel to the real
-// daemon with it. The daemon is joined to a stand-in control that publishes
+// aru-141 (#997): a browser works on its machine with machine tokens; it
+// has no device key (#1007). Signed in to control (a stand-in, routed on
+// the page), with an account from before that has a device, it doesn't ask
+// to be approved: it lists the machine from the directory's Noise key, asks
+// control for a token, and opens a channel to the real daemon with it. The daemon is joined to a stand-in control that publishes
 // the issuer's key; the first token it's handed has run out, so the page
 // asks for a fresh one and tries again. The daemon's own checks are
 // crates/arugulad/tests/integration/machine_tokens.rs.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { createPrivateKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import { mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,14 +18,43 @@ import { ANY, daemonPort, listen } from "./ports";
 import { labs } from "./labs";
 import { controlPanel, ready, run } from "./helpers";
 import { keyHeaders } from "./local-token";
-import { certBody, deviceId, hex, joinCode, oneClickMac, unhex, type Cert } from "../src/shell/e2e/cert.ts";
-import { generateKeys, signText } from "../src/shell/e2e/keys.ts";
+import { hex, joinCode, oneClickMac, type Cert } from "../src/shell/e2e/cert.ts";
 
 // Control's routes are on the page, and a service worker would take them.
 test.use({ serviceWorkers: "block" });
 
 const b64 = (b: Uint8Array | string) => Buffer.from(b).toString("base64url");
 const raw = (k: { export(o: { format: "jwk" }): { d?: string; x?: string } }, part: "d" | "x") => hex(new Uint8Array(Buffer.from(k.export({ format: "jwk" })[part]!, "base64url")));
+
+/** A device's keys as Rust makes them (`DeviceKeys`): X25519 and Ed25519,
+ * their public halves hex, and its id (`keys::device_id`). */
+function newKeys() {
+  const nk = generateKeyPairSync("x25519");
+  const sk = generateKeyPairSync("ed25519");
+  const noise = raw(nk.publicKey, "x");
+  const signPub = raw(sk.publicKey, "x");
+  const id = createHash("sha256")
+    .update(Buffer.concat([Buffer.from("illogical device id"), Buffer.from(noise, "hex"), Buffer.from(signPub, "hex")]))
+    .digest("hex")
+    .slice(0, 16);
+  return { nk, sk, noise, signPub, id };
+}
+
+/** `Cert::body`, signed by `by`: what the daemon's stand-in control hands
+ * it as the account's trust (crates/e2e/src/cert.rs). */
+const signedCert = (c: Omit<Cert, "sig">, by: ReturnType<typeof newKeys>): Cert => {
+  const body =
+    `illogical device v1\naccount ${c.account}\ndevice ${c.device}\nkind ${c.kind}\nname ${c.name}\n` +
+    `noise ${c.noise}\nsign ${c.sign}\ncreated ${c.created}\napprover ${c.approver}\n`;
+  return { ...c, sig: sign(null, Buffer.from(body), by.sk.privateKey).toString("hex") };
+};
+
+/** A machine waiting to join, with its code. */
+const waiting = async (kind: Cert["kind"], name: string) => {
+  const k = newKeys();
+  const c: Cert = { v: 1, account: "", device: k.id, kind, name, noise: k.noise, sign: k.signPub, created: Date.now(), approver: "", sig: "" };
+  return { c, code: await joinCode(c) };
+};
 
 let state = "";
 let daemon: ChildProcess | undefined;
@@ -42,20 +70,16 @@ const jwks = () => ({ keys: [{ kty: "OKP", crv: "Ed25519", kid: "k1", alg: "EdDS
 test.beforeAll(async () => {
   state = labs(mkdtempSync(join(tmpdir(), "arugula-e2e-tokens-")));
   // The machine's keys, made here so its id and certificate can be.
-  const nk = generateKeyPairSync("x25519");
-  const sk = generateKeyPairSync("ed25519");
-  const noise = raw(nk.publicKey, "x");
-  const signPub = raw(sk.publicKey, "x");
-  writeFileSync(join(state, "daemon.key"), `illogical-device-key 1\nnoise ${raw(nk.privateKey, "d")} ${noise}\nsign ${raw(sk.privateKey, "d")}\n`, { mode: 0o600 });
-  machine = { id: await deviceId(unhex(noise), unhex(signPub)), noise };
+  const m = newKeys();
+  writeFileSync(join(state, "daemon.key"), `illogical-device-key 1\nnoise ${raw(m.nk.privateKey, "d")} ${m.noise}\nsign ${raw(m.sk.privateKey, "d")}\n`, { mode: 0o600 });
+  machine = { id: m.id, noise: m.noise };
 
-  // The account's first device, which approved the machine (and never this
-  // browser).
-  const root = await generateKeys(true);
+  // The account's first device from before (#1007), which approved the
+  // machine (and never this browser).
+  const root = newKeys();
   rootDevice = root.id;
-  const signed = async (c: Omit<Cert, "sig">) => ({ ...c, sig: await signText(root, certBody({ ...c, sig: "" })) }) as Cert;
-  const rootCert = await signed({ v: 1, account: "a1", device: root.id, kind: "browser", name: "laptop", noise: root.noisePub, sign: root.signPub, created: 1, approver: root.id });
-  const cert = await signed({ v: 1, account: "a1", device: machine.id, kind: "daemon", name: "box", noise, sign: signPub, created: 2, approver: root.id });
+  const rootCert = signedCert({ v: 1, account: "a1", device: root.id, kind: "browser", name: "laptop", noise: root.noise, sign: root.signPub, created: 1, approver: root.id }, root);
+  const cert = signedCert({ v: 1, account: "a1", device: machine.id, kind: "daemon", name: "box", noise: m.noise, sign: m.signPub, created: 2, approver: root.id }, root);
   const certs = [rootCert, cert];
 
   // Control as the daemon sees it: its issuer's key, and the account's trust.
@@ -125,7 +149,7 @@ function token(ago = 0): string {
   return `${head}.${b64(sign(null, Buffer.from(head), createPrivateKey(issuer.privateKey.export({ format: "pem", type: "pkcs8" }))))}`;
 }
 
-test("a browser with no device key opens a pane with machine tokens", async ({ page }) => {
+test("a browser opens a pane with machine tokens", async ({ page }) => {
   const asked: string[] = [];
   const enrolled: string[] = [];
   // Control on the page's origin: signed in, the account has a device
@@ -150,7 +174,6 @@ test("a browser with no device key opens a pane with machine tokens", async ({ p
 
   await page.goto(`${origin}/`);
   await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
-  expect(await page.evaluate(() => [window.__arugula.control?.tokens, !!window.__arugula.control?.enrollment])).toEqual([true, false]);
   await expect.poll(() => page.evaluate((id) => window.__arugula.client.e2e?.daemon.id === id && window.__arugula.client.connected, machine.id), { timeout: 20_000 }).toBe(true);
   // The machine refused the token that ran out, and let in the next.
   expect(asked.length).toBeGreaterThanOrEqual(2);
@@ -165,51 +188,76 @@ test("a browser with no device key opens a pane with machine tokens", async ({ p
   await run(page, pane, "echo token-$((6*7))", "token-42");
 });
 
-// #1004: no screen asks for an approval any more. Where control signs no
-// tokens (a dev or test hub), only the account's first browser becomes a
-// device, signing itself; any other browser of the account just signs in.
-for (const root of [null, "other"] as const) {
-  test(`with a control that signs no tokens, a new browser ${root ? "of an account with a device isn't asked to be approved" : "is the account's first device, with no screen"}`, async ({ page }) => {
-    const enrolled: string[] = [];
-    await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
-    await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ status: 404, json: { error: "no issuer" } }));
-    await page.route(/\/api\//, async (r) => {
-      const url = new URL(r.request().url());
-      const method = r.request().method();
-      if (url.pathname === "/api/me") return r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: root && rootDevice, passkeys: 0 } });
-      if (url.pathname === "/api/devices" && method === "POST") enrolled.push((r.request().postDataJSON() as { cert: Cert }).cert.approver);
-      return r.fulfill({ status: 404, json: { error: "not here" } });
-    });
-
-    await page.goto(`${origin}/`);
-    if (root) {
-      await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
-      expect(enrolled).toEqual([]);
-      expect(await page.evaluate(() => [window.__arugula.control!.tokens, !!window.__arugula.control!.enrollment])).toEqual([true, false]);
-    } else {
-      // It signs its own certificate (here control refuses, so it goes no
-      // further), and nothing waits to approve it.
-      await expect.poll(() => enrolled.length).toBeGreaterThan(0);
-      expect(enrolled[0]).toBe(await page.evaluate(() => window.__arugula.control!.keys.id));
-    }
-    await expect(page.locator("[data-waiting-line], [data-device-code], [data-recovery-code]")).toHaveCount(0);
+// #1007: no browser makes a device key any more, not even where control
+// signs no tokens (a dev or test hub, which used to make the account's
+// first browser its first device), and the keys and place a browser from
+// before kept are deleted.
+test("a browser makes no device key, and deletes one it kept from before", async ({ page }) => {
+  const enrolled: string[] = [];
+  await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
+  await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ status: 404, json: { error: "no issuer" } }));
+  await page.route(/\/api\//, async (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname === "/api/me") return r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: null, passkeys: 0 } });
+    if (url.pathname.startsWith("/api/devices") && r.request().method() === "POST") enrolled.push(url.pathname);
+    return r.fulfill({ status: 404, json: { error: "not here" } });
   });
-}
+  const stored = () =>
+    page.evaluate(
+      () =>
+        new Promise<string[]>((res, rej) => {
+          const o = indexedDB.open("illogical-device", 1);
+          o.onupgradeneeded = () => o.result.createObjectStore("kv");
+          o.onerror = () => rej(o.error);
+          o.onsuccess = () => {
+            const q = o.result.transaction("kv", "readonly").objectStore("kv").getAllKeys();
+            q.onsuccess = () => res((q.result as string[]).map(String).sort());
+          };
+        }),
+    );
 
-// #1003: Getting started's link (`#join=CODE.SECRET`) on a browser with no
-// device key: it isn't asked to be approved, and adds the machine with one
+  await page.goto(`${origin}/`);
+  await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
+  await expect.poll(stored).not.toContain("keys");
+  // What a browser from before kept, as it kept it.
+  await page.evaluate(
+    (origin) =>
+      new Promise<void>((res, rej) => {
+        const o = indexedDB.open("illogical-device", 1);
+        o.onerror = () => rej(o.error);
+        o.onsuccess = () => {
+          const tx = o.result.transaction("kv", "readwrite");
+          const kv = tx.objectStore("kv");
+          kv.put({ id: "0123456789abcdef" }, "keys");
+          kv.put({ control: origin, account: "a1" }, `enrollment:${origin}`);
+          kv.put([], "worker-directory");
+          tx.oncomplete = () => res();
+        };
+      }),
+    origin,
+  );
+  await page.evaluate(() => localStorage.setItem("arugula.control.pins", '{"a2":"r"}'));
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
+  // The worker's directory stays; the keys and the place go.
+  await expect.poll(stored).toEqual(["worker-directory"]);
+  expect(await page.evaluate(() => localStorage.getItem("arugula.control.pins"))).toBeNull();
+  expect(enrolled).toEqual([]);
+  await expect(page.locator("[data-waiting-line], [data-device-code], [data-recovery-code]")).toHaveCount(0);
+});
+
+// #1003: Getting started's link (`#join=CODE.SECRET`): the browser isn't
+// asked to be approved, and adds the machine with one
 // click, as the signed-in person: no certificate and no fingerprint, but a
 // MAC under the link's secret over the account and the machine's keys,
 // which the machine checks. With the code alone, it asks for the rest of
 // the code before it offers Add.
 for (const whole of [true, false]) {
-  test(`a browser with no device key adds a machine's join in one click${whole ? "" : ", from the code and the rest typed"}`, async ({ page }) => {
+  test(`a browser adds a machine's join in one click${whole ? "" : ", from the code and the rest typed"}`, async ({ page }) => {
     const enrolled: string[] = [];
     const added: unknown[] = [];
     // Another machine, waiting with its code.
-    const k = await generateKeys(true);
-    const joining: Cert = { v: 1, account: "", device: k.id, kind: "daemon", name: "new-box", noise: k.noisePub, sign: k.signPub, created: Date.now(), approver: "", sig: "" };
-    const code = await joinCode(joining);
+    const { c: joining, code } = await waiting("daemon", "new-box");
     await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
     await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
     await page.route(/\/api\//, async (r) => {
@@ -230,7 +278,6 @@ for (const whole of [true, false]) {
 
     await page.goto(whole ? `${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS` : `${origin}/#join=${code}`);
     await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
-    expect(await page.evaluate(() => [window.__arugula.control?.tokens, !!window.__arugula.control?.enrollment])).toEqual([true, false]);
     const dialog = page.getByRole("dialog", { name: "Add a machine?" });
     await expect(dialog).toContainText("new-box asks to join your account.");
     await expect(dialog).not.toContainText(/fingerprint|Its key/);
@@ -266,9 +313,7 @@ for (const [owner, via] of [
   test(`signing in (${via}) from a machine's join link ${owner ? "with a team to pick still asks where it goes" : "adds it with one line, no dialog and no teams"}`, async ({ page }) => {
     const added: unknown[] = [];
     let signedIn = false;
-    const k = await generateKeys(true);
-    const joining: Cert = { v: 1, account: "", device: k.id, kind: "daemon", name: "new-box", noise: k.noisePub, sign: k.signPub, created: Date.now(), approver: "", sig: "" };
-    const code = await joinCode(joining);
+    const { c: joining, code } = await waiting("daemon", "new-box");
     const team = {
       team: "tm1",
       pin: { team: "tm1", founder: "a1", founder_root: "-" },
@@ -352,19 +397,16 @@ for (const app of [false, true]) {
 
     await page.goto(`${origin}/`);
     await expect.poll(() => page.evaluate(() => window.__arugula?.control?.phase)).toBe("ready");
-    expect(await page.evaluate(() => [window.__arugula.control?.tokens, !!window.__arugula.control?.enrollment, window.__arugula.control?.recoveryCodes ?? null])).toEqual([true, false, null]);
     await expect.poll(() => page.evaluate((id) => window.__arugula.client.e2e?.daemon.id === id && window.__arugula.client.connected, machine.id), { timeout: 20_000 }).toBe(true);
     expect(enrolled).toEqual([]);
   });
 }
 
-// #997, #1004: a CLI's join still needs a device's signature, which a
-// browser with no device key can't give: it says how to sign the CLI in
-// from a browser instead, and turning it down ends the CLI's wait.
-test("a browser with no device key can't approve a CLI, and points it at arugula login --browser", async ({ page }) => {
-  const k = await generateKeys(true);
-  const cli: Cert = { v: 1, account: "", device: k.id, kind: "cli", name: "Arugula CLI on laptop", noise: k.noisePub, sign: k.signPub, created: Date.now(), approver: "", sig: "" };
-  const code = await joinCode(cli);
+// #997, #1004, #1007: an older CLI's join asks to be one of the account's
+// devices, which nothing approves now: the page says how to sign the CLI
+// in from a browser instead, and turning it down ends the CLI's wait.
+test("a CLI's device join isn't approved, and points it at arugula login --browser", async ({ page }) => {
+  const { c: cli, code } = await waiting("cli", "Arugula CLI on laptop");
   await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
   await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
   await page.route(/\/api\//, async (r) => {
@@ -380,6 +422,36 @@ test("a browser with no device key can't approve a CLI, and points it at arugula
   await expect(dialog.locator("[data-join-cli-command]")).toContainText(`arugula login --browser ${origin}`);
   await expect(dialog.locator("[data-approve-join]")).toHaveCount(0);
   await expect(dialog.getByRole("button", { name: "Turn it down" })).toBeVisible();
+});
+
+// aru-131, #1007: an older phone app's join the same way: it's told to
+// update and sign in there, and turning it down ends its wait.
+test("a phone app's device join isn't approved, and says to update the app", async ({ page }) => {
+  const { c: app, code } = await waiting("browser", "Arugula on iPhone");
+  const rejected: unknown[] = [];
+  await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
+  await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
+  await page.route(/\/api\//, async (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname === "/api/me") return r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: rootDevice, passkeys: 0 } });
+    if (url.pathname === "/api/directory") return r.fulfill({ json: { daemons: [] } });
+    if (url.pathname === `/api/joins/${code}`) return r.fulfill({ json: { code, cert: app, urls: [], created: Date.now(), team: null, features: "join-secret" } });
+    if (url.pathname === `/api/joins/${code}/reject`) {
+      rejected.push(r.request().postDataJSON());
+      return r.fulfill({ json: {} });
+    }
+    return r.fulfill({ status: 404, json: { error: "not here" } });
+  });
+  await page.goto(`${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS`);
+  const dialog = page.getByRole("dialog", { name: "Sign in the Arugula app?" });
+  await expect(dialog.locator("[data-join-app-update]")).toHaveText(
+    "Arugula on iPhone asks to be one of your devices. This needs a newer Arugula app: update it on the phone, then sign in there.",
+  );
+  await expect(dialog.locator("[data-approve-join]")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Turn it down" }).click();
+  await expect(dialog).toBeHidden();
+  // It names no device: this browser has none.
+  await expect.poll(() => rejected).toEqual([{}]);
 });
 
 // Arugula #960: a panel opened right after signing in, while the page is

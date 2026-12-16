@@ -15,14 +15,9 @@
 //! the grant and the verifier, which signs the window in (control's
 //! `app_login.rs`). Nothing to compare: the loopback is the check (#758).
 //!
-//! The app's sign-in page also makes the window's device keys and sends
-//! their public half with the ask. A browser that's one of the account's
-//! devices signs the app's certificate when it allows the sign-in, and hands
-//! it over with the grant; the window then takes the keys and the
-//! certificate, and is a device at once. Without a certificate it's a new
-//! device, which a trusted device approves on control's page as any browser
-//! is. All of that is control's page's own code; this module only routes
-//! the window and runs the ticket.
+//! The window reaches machines with machine tokens, as any browser does:
+//! it makes no device keys (#1007). This module only routes the window and
+//! runs the ticket.
 //!
 //! #326: the machine's join comes first, and is its own approval (a code,
 //! approved on a device the person uses, where the team is picked). A
@@ -554,39 +549,11 @@ pub struct Started {
     url: String,
 }
 
-/// The window's device keys, made by the sign-in page (WebCrypto): the
-/// public halves (raw) and the private ones (PKCS#8), hex. The private
-/// halves only go to control's page in this window, in the redeem link's
-/// fragment, and only with a certificate for them.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Keys {
-    noise: String,
-    sign: String,
-    secret_noise: String,
-    secret_sign: String,
-}
-
-impl Keys {
-    fn ok(&self) -> bool {
-        let hex = |s: &str, n: std::ops::RangeInclusive<usize>| {
-            n.contains(&s.len())
-                && s.len().is_multiple_of(2)
-                && s.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
-        };
-        // PKCS#8 is 48 bytes, or more where an engine adds the public key.
-        hex(&self.noise, 64..=64)
-            && hex(&self.sign, 64..=64)
-            && hex(&self.secret_noise, 96..=512)
-            && hex(&self.secret_sign, 96..=512)
-    }
-}
-
 /// Start signing in: a verifier and a loopback port, a ticket from
 /// control, its page in the browser, and a listener that sends `window` to
 /// redeem it once the person's browser hands over the grant.
 #[tauri::command]
-pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow, keys: Option<Keys>) -> Result<Started, String> {
+pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow) -> Result<Started, String> {
     use sha2::{Digest, Sha256};
     let control = control().ok_or("this machine isn't joined to Arugula cloud")?;
     let mut secret = [0u8; 32];
@@ -596,11 +563,7 @@ pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow, keys: Op
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen for the sign-in: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let keys = keys.filter(Keys::ok);
-    let mut ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
-    if let Some(k) = &keys {
-        ask["device"] = json!({ "noise": k.noise, "sign": k.sign });
-    }
+    let ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
     let c = control.clone();
     let t: Value = tauri::async_runtime::spawn_blocking(move || {
         let mut r = agent()
@@ -627,16 +590,8 @@ pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow, keys: Op
     }
     let label = window.label().to_owned();
     std::thread::spawn(move || {
-        let Some((grant, cert)) = await_grant(&listener, &id) else { return };
-        let redeem = match (cert, &keys) {
-            // Signed by the browser that allowed it: the window takes its
-            // keys, and is a device at once.
-            (Some(cert), Some(k)) => {
-                format!("{control}/#app-redeem={id}.{grant}.{verifier}.{}.{}.{cert}", k.secret_noise, k.secret_sign)
-            }
-            _ => format!("{control}/#app-redeem={id}.{grant}.{verifier}"),
-        };
-        let redeem: tauri::Url = redeem.parse().unwrap();
+        let Some(grant) = await_grant(&listener, &id) else { return };
+        let redeem: tauri::Url = format!("{control}/#app-redeem={id}.{grant}.{verifier}").parse().unwrap();
         set_signed_in(&app, &control, true);
         set_local_only(&app, None);
         let a = app.clone();
@@ -655,12 +610,10 @@ fn hex(b: &[u8]) -> String {
 }
 
 /// The grant for ticket `id`, when the person's browser brings it to the
-/// loopback port (`GET /arugula-signin?ticket=…&grant=…[&cert=…]`), and
-/// the certificate it signed for the window's keys, if it did (base64url,
-/// passed on as it is: control's page in the window checks it); none if
-/// ten minutes pass. The browser gets `DONE_PAGE`, which brings the app
-/// forward (#2161).
-fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<(String, Option<String>)> {
+/// loopback port (`GET /arugula-signin?ticket=…&grant=…`; a certificate an
+/// older page adds is ignored); none if ten minutes pass. The browser gets
+/// `DONE_PAGE`, which brings the app forward (#2161).
+fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
     let deadline = std::time::Instant::now() + Duration::from_secs(600);
     listener.set_nonblocking(true).ok()?;
@@ -696,13 +649,8 @@ fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<(String, Op
             None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned(),
         };
         let _ = (&conn).write_all(reply.as_bytes());
-        if let Some(grant) = grant {
-            let cert = param("cert").filter(|c| {
-                !c.is_empty()
-                    && c.len() <= 8192
-                    && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            });
-            return Some((grant, cert));
+        if grant.is_some() {
+            return grant;
         }
     }
     None
@@ -872,21 +820,6 @@ mod tests {
         assert!(moves(Some("https://control.test"), None, None, &url("https://control.test/"), false));
     }
 
-    #[test]
-    fn the_window_keys_are_taken_only_when_they_are_hex_of_the_right_size() {
-        let k = |noise: &str, secret: &str| Keys {
-            noise: noise.into(),
-            sign: "b".repeat(64),
-            secret_noise: secret.into(),
-            secret_sign: "c".repeat(96),
-        };
-        assert!(k(&"a".repeat(64), &"d".repeat(96)).ok());
-        assert!(!k(&"a".repeat(63), &"d".repeat(96)).ok(), "a public key is 32 bytes");
-        assert!(!k(&"A".repeat(64), &"d".repeat(96)).ok(), "lowercase hex only");
-        assert!(!k(&"a".repeat(64), &"d".repeat(40)).ok(), "too short for PKCS#8");
-        assert!(!k(&"a".repeat(64), "d.e").ok(), "nothing that would break the redeem link");
-    }
-
     /// #2161: a join the app watched starts the next sign-in page's sign-in,
     /// once; a later one waits for its button.
     #[test]
@@ -929,7 +862,7 @@ mod tests {
         let page = ask("/arugula-signin?ticket=t1&grant=ab12&cert=c-_9");
         assert!(page.starts_with("HTTP/1.1 200 OK\r\n"), "{page}");
         assert!(page.ends_with(DONE_PAGE), "{page}");
-        assert_eq!(waiting.join().unwrap(), Some(("ab12".to_owned(), Some("c-_9".to_owned()))));
+        assert_eq!(waiting.join().unwrap(), Some("ab12".to_owned()), "a certificate an older page adds is ignored");
     }
 
     #[test]

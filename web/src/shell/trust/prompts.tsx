@@ -56,13 +56,13 @@ export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
           )}
           {native ? (
             <p data-app-login-native>
-              It reaches your machines, chat and projects, as this page does. It can't approve sign-ins, devices or deploys, or add passkeys: do those
+              It reaches your machines, chat and projects, as this page does. It can't approve sign-ins or deploys, or add passkeys: do those
               in a browser.
             </p>
           ) : null}
           {cli ? (
             <p data-app-login-cli>
-              It reaches your machines and does what the command line does. It can't approve sign-ins, devices or deploys, add passkeys or change a
+              It reaches your machines and does what the command line does. It can't approve sign-ins or deploys, add passkeys or change a
               team's members: agents on that computer can read its sign-in.
             </p>
           ) : null}
@@ -357,12 +357,11 @@ export function PresignedPrompt({ s, team, seed }: { s: ControlSession; team: st
  * works if they ask again. */
 export function AdmitPrompt({ s, team, req }: { s: ControlSession; team: Team; req: Team["requests"][number] }) {
   const [err, setErr] = useState("");
-  const whose = req.by === s.account ? "your" : `${team.names?.[req.by] ?? team.roster.members.find((m) => m.account === req.by)?.name ?? "an owner"}'s`;
   return (
     <Modal>
       <h2>Add to {team.roster.name}?</h2>
       <p data-admit={req.account}>
-        <b>{req.name}</b> used {whose} invite link (made <AddedAt at={req.invite.made} />, for {roleFor(req.invite.role)}).
+        <b>{req.name}</b> used an owner's invite link (made <AddedAt at={req.invite.made} />, for {roleFor(req.invite.role)}).
       </p>
       {err ? <p class="control-error">{err}</p> : null}
       <div class="prompt-buttons">

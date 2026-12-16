@@ -471,7 +471,7 @@ export function ShareDialog({ client }: { client: Client }) {
         </p>
         {control && client.e2e
           ? control.teams
-              .filter((t) => t.verified && t.role !== null && !mine.some((g) => g.principal === `team:${t.team}`))
+              .filter((t) => t.role !== null && !mine.some((g) => g.principal === `team:${t.team}`))
               .map((t) =>
                 // A team's share counts only while the session is in one of
                 // the team's projects (#1162): elsewhere it offers the move

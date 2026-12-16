@@ -1,17 +1,15 @@
 // Machines (M17; the device list went with aru-141, #1004): the account's
-// machines, each with when it was added and who approved it (#759) where
-// this browser holds a device key, its team (*Move to…*, #100), and
-// removing one; hosted machines and runs on cloud workspaces.
+// machines, each with its team (*Move to…*, #100), and removing one;
+// hosted machines and runs on cloud workspaces.
 
-import { PasskeyResetWarning } from "./reset";
 import { useState } from "preact/hooks";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { Modal } from "../../shared/ui/modal";
-import { shownName, type ControlSession, type DirDaemon } from "../control";
-import { fingerprint, type Cert } from "../e2e/cert.ts";
+import type { ControlSession, DirDaemon } from "../control";
+import type { Cert } from "../e2e/cert.ts";
 import { directory } from "../hosts";
 import { machinePlace, machineState, placeMeans } from "../ui/hosts";
-import { AddedAt, openPanel, since } from "./common";
+import { openPanel } from "./common";
 import { HostedMachines } from "./hosted";
 import { RunGrants } from "./run-grants";
 import { WhosePicker } from "./whose";
@@ -117,43 +115,6 @@ function MoveMachine({ s, c, team, online }: { s: ControlSession; c: Cert; team:
   );
 }
 
-/** What labels a machine in its row (#759): when it was added, where the
- * page knows (its certificate, checked by this browser's device key; a
- * machine reached with tokens has none), and *Details*. */
-function DeviceLabel({ s, c }: { s: ControlSession; c: Cert }) {
-  if (!c.created) return null;
-  return (
-    <span class="dim control-device-label">
-      added <AddedAt at={c.created} /> <DeviceDetails s={s} c={c} />
-    </span>
-  );
-}
-
-export function DeviceDetails({ s, c }: { s: ControlSession; c: Cert }) {
-  return (
-    <details class="control-details" data-details={c.device}>
-      <summary>Details</summary>
-      <span class="control-details-body">
-        <span>
-          Fingerprint <span class="fingerprint-inline">{fingerprint(c.device)}</span>
-        </span>
-        {/* Who approved it, while the account still trusts it: a banner's
-            device may be one it doesn't. */}
-        {s.trusted.has(c.device) ? <span>{approvedText(s, c)}</span> : null}
-      </span>
-    </details>
-  );
-}
-
-/** When a machine was added and which device approved it (#327), in its
- * row's *Details*. */
-function approvedText(s: ControlSession, c: Cert): string {
-  if (c.approver === c.device) return `Added ${since(c.created)}, the account's first device`;
-  const by = s.trusted.get(c.approver);
-  const on = !by ? "on a device since removed" : by.kind === "recovery" ? `with ${by.name}` : `on ${shownName(by.name)}${by.device === s.keys.id ? " (this browser)" : ""}`;
-  return `Added ${since(c.created)}, approved ${on}`;
-}
-
 /** The account's machines (not someone else's shared with it, and not a
  * cloud workspace's box), as the directory lists them, by name. */
 function ownMachines(s: ControlSession): DirDaemon[] {
@@ -168,17 +129,13 @@ export function Devices({ s, close }: { s: ControlSession; close: () => void }) 
   return (
     <Modal close={close}>
       <h2>Machines</h2>
-      {s.enrollment ? <PasskeyResetWarning s={s} /> : null}
       <p class="dim">
         Signed in as <b data-account={s.account}>{s.login}</b>. Your machines run your terminals.
       </p>
-      {s.rootMismatch ? (
-        <p class="control-error">Arugula cloud reports a different first device for this account than this browser pinned. New machines won't be trusted here.</p>
-      ) : null}
       {machines.length === 0 ? <p class="dim">None yet.</p> : null}
       <ul class="control-devices" data-machines>
         {machines.map((d) => {
-          const c = s.trusted.get(d.id) ?? d.cert;
+          const c = d.cert;
           const team = d.team ? s.teams.find((t) => t.team === d.team)?.roster.name ?? "a team" : null;
           const path = d.name === directory.current && directory.path ? directory.path : d.urls.length ? "direct" : "relayed";
           return (
@@ -190,7 +147,6 @@ export function Devices({ s, close }: { s: ControlSession; close: () => void }) 
                   {machineState(d.name)}
                   {d.online ? ` · ${path}` : ""}
                 </span>
-                <DeviceLabel s={s} c={c} />
               </span>
               <button class="secondary danger small" data-remove={d.id} onClick={() => setRemoving({ ...c, name: d.name })}>
                 Remove
@@ -232,7 +188,7 @@ export function Devices({ s, close }: { s: ControlSession; close: () => void }) 
             <code>arugulad join</code>, which makes a new key.
           </p>
           <div data-remove-which>
-            <b>{shownName(removing.name)}</b> <DeviceLabel s={s} c={removing} />
+            <b>{removing.name}</b>
           </div>
         </ConfirmRemove>
       ) : null}

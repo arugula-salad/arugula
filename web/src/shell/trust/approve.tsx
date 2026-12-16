@@ -1,16 +1,14 @@
-// A join, by its code: a machine's, added in one click by a browser with no
-// device key (#1003) or approved with this browser's key; an older Arugula
-// CLI's (M49) or phone app's (aru-131), which the page sends to sign in
-// another way (`arugula login --browser`, or a newer app). A code with a
-// secret (#760) is typed rather than compared; one from before codes
-// shows a fingerprint to check. No browser asks to be approved any more
-// (aru-141, #1004).
+// A join, by its code: a machine's, added in one click (#1003); an older
+// Arugula CLI's (M49) or phone app's (aru-131), which the page sends to
+// sign in another way (`arugula login --browser`, or a newer app). A code
+// with a secret (#760) is typed in whole. Nothing approves a device any
+// more (aru-141, #1004, #1007).
 
 import { useEffect, useState } from "preact/hooks";
 import { CopyText } from "../../shared/ui/copy";
 import { Modal } from "../../shared/ui/modal";
 import { forgetSignInJoin, RefusedError, signedInForJoin, takesSecret, type ControlSession, type JoinRequest } from "../control";
-import { fingerprint, normalizeCode, normalizeSecret, splitJoinCode } from "../e2e/cert.ts";
+import { normalizeCode, normalizeSecret, splitJoinCode } from "../e2e/cert.ts";
 import { addsInOneClick, cantAdd } from "../../shared/team-adds.ts";
 import { WhosePicker } from "./whose";
 import { clearHash } from "./common";
@@ -18,19 +16,12 @@ import { noteAdded } from "../ui/added-note";
 
 /** A machine's join, by its code: from its approval link, or typed in.
  *
- * #1003: a browser that isn't one of the account's devices adds a machine
- * in one click (aru-141): nothing to compare, since control decides who
- * reaches the machine. A machine whose link carries a secret takes the Add
- * only with a MAC under it, so it's added from the whole link (or the
- * whole code typed in), not the code alone.
- *
- * #760: from a device, a machine whose link carries a secret
- * (`CODE.SECRET`) is approved with a MAC under it, and there's nothing to
- * compare: the code was recomputed from its key, and the machine checks the
- * account itself. One that made a secret but reached this page without it
- * (the code alone) asks for the rest of the code. An older machine makes
- * none, and its code and the account's fingerprint are compared, as
- * before. */
+ * #1003: added in one click (aru-141): nothing to compare, since control
+ * decides who reaches the machine. #760: a machine whose link carries a
+ * secret (`CODE.SECRET`) takes the Add only with a MAC under it, so it's
+ * added from the whole link (or the whole code typed in), not the code
+ * alone; one that reached this page without it asks for the rest of the
+ * code. */
 export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string }) {
   const parts = splitJoinCode(whole);
   const code = parts?.code ?? whole;
@@ -42,7 +33,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
   // 15 minutes.
   const [unknown, setUnknown] = useState(false);
   const [busy, setBusy] = useState(false);
-  // Control refused an approval from here (#327): closing then isn't
+  // Control refused an Add from here (#327): closing then isn't
   // turning the machine down. It keeps waiting for one that works.
   const [refused, setRefused] = useState(false);
   // "" is just me; else a team's id.
@@ -54,7 +45,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
     // Another code: nothing typed for the last one carries over.
     setTyped({ rest: "", bad: null });
     setUnknown(false);
-    // This browser's own trust, fresh, before it offers Approve (#327).
+    // The teams, fresh, before it offers them (#327).
     void s.refresh();
     s.showJoin(code).then(
       (j) => {
@@ -93,7 +84,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
   // for is still being looked up.
   if (askless || quiet === "adding" || (!j && !err && signedInForJoin(code))) return null;
   // A code control doesn't know says so, in words, with nothing to approve
-  // (UI audit #179: it showed "no such code (expired?)" over Approve).
+  // (UI audit #179: it showed "no such code (expired?)" over Add).
   if (unknown && !j)
     return (
       <Modal close={clearHash}>
@@ -109,13 +100,10 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
         </div>
       </Modal>
     );
-  // #1003: no device key here: Add, as this signed-in person.
-  const oneClick = !!j && j.cert.kind === "daemon" && !s.enrollment;
   // Teams I can add it to (#332, #1184), and the one it asked for even if
-  // I can't, with why not (#1183).
-  // In one click, control lets a team's owners and editors add machines,
-  // and only its owners while it's locked.
-  const teams = oneClick ? s.teams.filter(addsInOneClick) : s.addableTeams();
+  // I can't, with why not (#1183): control lets a team's owners and
+  // editors add machines, and only its owners while it's locked.
+  const teams = s.teams.filter(addsInOneClick);
   const asked = j?.team && !teams.some((t) => t.team === j.team!.team) ? j.team : null;
   const team = teams.find((t) => t.team === to);
   const cant = !!to && !team;
@@ -145,7 +133,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
         cli={j.cert.kind === "cli"}
         prompt={
           <>
-            Enter the rest of <b>{j.cert.name}</b>'s code to approve.
+            Enter the rest of <b>{j.cert.name}</b>'s code to add it.
           </>
         }
       />
@@ -154,20 +142,12 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
   if (j?.cert.kind === "browser") return <AppFromBrowser s={s} j={j} cancel={cancel} refused={refused} />;
   // M49: an older Arugula CLI on a machine, asking to be one of your devices.
   if (j?.cert.kind === "cli") return <CliFromBrowser s={s} j={j} cancel={cancel} refused={refused} />;
+  // #1003: added in one click, as this signed-in person: nothing to
+  // compare, since control decides who reaches the machine.
   const machine = j ? (
-    sealed || oneClick ? (
-      <p data-join-sealed>
-        <b>{j.cert.name}</b> asks to join {j.team ? <>the team <b data-join-team={j.team.team}>{j.team.name}</b></> : "your account"}.
-      </p>
-    ) : (
-      <>
-        <p>
-          <b>{j.cert.name}</b> asks to join {j.team ? <>the team <b data-join-team={j.team.team}>{j.team.name}</b></> : "your account"} with code{" "}
-          <b data-join-code={j.code}>{j.code}</b>. Check it's the code the machine shows (in Getting started, or where you ran <code>arugulad join</code>).
-        </p>
-        <p class="dim">Its key: {fingerprint(j.cert.device)}</p>
-      </>
-    )
+    <p data-join-sealed>
+      <b>{j.cert.name}</b> asks to join {j.team ? <>the team <b data-join-team={j.team.team}>{j.team.name}</b></> : "your account"}.
+    </p>
   ) : null;
   return (
     <Modal close={clearHash}>
@@ -181,15 +161,6 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
         <>
           {machine}
           {askWhole}
-          {s.enrollment && !sealed ? (
-            <p>
-              Your account:{" "}
-              <b class="fingerprint" data-join-account={s.enrollment.root}>
-                {fingerprint(s.enrollment.root)}
-              </b>
-              . Once you approve, the machine shows its account's fingerprint: check it's this one there.
-            </p>
-          ) : null}
           {teams.length || asked ? (
             <>
               {/* #778: someone already in a team, before they pick: what each
@@ -256,16 +227,14 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
             if (!j) return;
             setBusy(true);
             try {
-              // The machine, then the devices that came with it.
-              if (oneClick) await s.addJoin(j.code, j.cert, team?.team ?? null, teamBox, sealed ? secret : null);
-              else await s.approveJoin(j.code, j.cert, team?.team ?? null, secret, teamBox);
+              await s.addJoin(j.code, j.cert, team?.team ?? null, teamBox, sealed ? secret : null);
               clearHash();
             } catch (e) {
               failed(e);
             }
           }}
         >
-          {oneClick ? "Add" : "Approve"}
+          Add
         </button>
       </div>
     </Modal>
@@ -275,12 +244,12 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
 /** Arugula #2160: a join that needs no answer from the person. They
  * signed in on this page from the machine's own link (the gate said "Sign
  * in to add this machine."), it's a machine's join with its secret, added
- * in one click (no device key here), it asks for no team, and there's no
+ * in one click, it asks for no team, and there's no
  * team to offer. Anything else asks, as before: a link opened by a browser
  * already signed in, someone who can put it in a team, a team it asked
  * for. */
 function asksNothing(s: ControlSession, j: JoinRequest | null, secret: string | null): boolean {
-  if (!j || !secret || j.cert.kind !== "daemon" || j.team || s.enrollment) return false;
+  if (!j || !secret || j.cert.kind !== "daemon" || j.team) return false;
   if (!s.teamsLoaded || s.teams.some(addsInOneClick)) return false;
   return signedInForJoin(j.code);
 }
@@ -336,7 +305,7 @@ function RestOfCode({
   set,
   cli = false,
   hint,
-  prompt = "Enter the rest of its code to approve.",
+  prompt = "Enter the rest of its code to add it.",
 }: {
   code: string;
   rest: string;

@@ -136,7 +136,7 @@ export class AppSession implements MachineSource {
     // A machine control gives no Noise key for (a control from before
     // #994) can't be reached with a token from here, and is left out.
     this.daemons = dir.daemons.flatMap((d) => {
-      const entry = tokenEntry(d, [], me?.account ?? "", this.teams);
+      const entry = tokenEntry(d, me?.account ?? "", this.teams);
       return entry ? [entry] : [];
     });
     this.login = me?.login ?? "";

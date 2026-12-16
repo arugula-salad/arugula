@@ -7,7 +7,6 @@
 // in a strict queue: nonces must go out (and be read) in order.
 
 import { cat, deviceKey, Initiator, type Cipher } from "./noise.ts";
-import type { DeviceKeys } from "./keys.ts";
 import { tokenHello, TOKEN_REFUSED, type MachineTokens } from "./machine-token.ts";
 import { unhex } from "./cert.ts";
 import { fullReason, RelayMux, type SocketLike, type WakeSaid } from "./relaymux.ts";
@@ -79,42 +78,22 @@ export function decodeMsg(b: Uint8Array): Msg {
 export interface DaemonRef {
   /** Its device id (in the prologue). */
   id: string;
-  /** Its Noise public key, hex: from a certificate this browser checked,
-   * or (with machine tokens, aru-141) as control's directory gives it. */
+  /** Its Noise public key, hex, as control's directory gives it (aru-141). */
   noise: string;
 }
 
-/** What a channel opens with: this browser's device keys, or machine
- * tokens from control (aru-141), a new token and a key of its own for each
- * try. */
-export type Credential = DeviceKeys | MachineTokens;
+/** A read-only link's one-off key (M19): the channel's static key, whose
+ * private half came in the link's fragment. The daemon knows its public
+ * half from when the link was made. */
+export interface LinkKey {
+  noise: CryptoKeyPair;
+}
+
+/** What a channel opens with: machine tokens from control (aru-141), a new
+ * token and a key of its own for each try; or a read-only link's key. */
+export type Credential = MachineTokens | LinkKey;
 
 export const usesTokens = (c: Credential): c is MachineTokens => typeof (c as MachineTokens).token === "function";
-
-/** Whether a device should reach the machine with its key after trying
- * tokens first: control gives no tokens at all (one without an issuer key
- * answers 404, as a dev or test control does), or the machine's daemon is
- * from before tokens. Anything else (signed out, not let in, a refused
- * token) the key wouldn't fix. */
-export function keyAfterTokens(e: unknown): boolean {
-  const err = e as { noToken?: boolean; status?: number; byDaemon?: boolean; code?: string };
-  return (err.noToken === true && err.status === 404) || (err.byDaemon === true && err.code === "malformed");
-}
-
-/** Open a channel with `tokens` when given, and with this device's `keys`
- * if tokens can't reach it ([`keyAfterTokens`]) or there are none. */
-export async function connectWith(urls: Route[], daemon: DaemonRef, tokens: MachineTokens | undefined, keys: DeviceKeys | undefined): Promise<E2ESocket> {
-  if (tokens) {
-    try {
-      return await E2ESocket.connect(urls, daemon, tokens);
-    } catch (e) {
-      if (keys && keyAfterTokens(e)) return E2ESocket.connect(urls, daemon, keys);
-      throw e;
-    }
-  }
-  if (keys) return E2ESocket.connect(urls, daemon, keys);
-  throw new Error("no device key and no token to reach it with");
-}
 
 export interface Response {
   status: number;
@@ -185,7 +164,7 @@ export function daemonNow(c: DaemonClock, perfNow = performance.now()): number {
   return Math.round(c.now + Math.max(0, perfNow - c.at));
 }
 
-/** What message 2's payload says: a clock (a device's channel), or a
+/** What message 2's payload says: a clock, or a
  * refusal (`{"ok":false,"refused":…}`: its message, and its code, such as
  * `machine-token`). Anything else is nothing. */
 export function readWelcome(payload: Uint8Array, at: number): { clock?: DaemonClock; refused?: string; code?: string } {
@@ -306,7 +285,7 @@ export class E2ESocket {
             try {
               // The daemon ignores a token channel's static key: one made for
               // it, so nothing ties this channel to another.
-              const s = token === null ? (cred as DeviceKeys).noise : await deviceKey();
+              const s = token === null ? (cred as LinkKey).noise : await deviceKey();
               const payload = token === null ? new Uint8Array() : tokenHello(token);
               return await E2ESocket.handshake(ws, daemon, s, payload, route.timeoutMs, () => {
                 sent = true;
@@ -323,11 +302,10 @@ export class E2ESocket {
             if (err.noToken) throw e;
             // The daemon refused the token: a new one, once, the same way.
             if (tokens && sent && err.byDaemon && err.code === TOKEN_REFUSED && tries < 2) continue;
-            // The daemon itself said no (#913: it doesn't trust this device
-            // yet, say). Every way reaches the same daemon, so another one
-            // would only hear the same, or, a moment later, be let in on a
-            // worse way than the first and stay there: try again later, from
-            // the first.
+            // The daemon itself said no (a link that ended, say). Every way
+            // reaches the same daemon, so another one would only hear the
+            // same, or, a moment later, be let in on a worse way than the
+            // first and stay there: try again later, from the first.
             if (err.byDaemon) throw e;
             if (route.mux && err.refused) refused = true;
             break;
@@ -342,7 +320,7 @@ export class E2ESocket {
   }
 
   /** Noise IK with static key `s`, `payload` in message 1 (a token's
-   * hello, or nothing for a device); `sent` hears that message 1 went. */
+   * hello, or nothing for a link); `sent` hears that message 1 went. */
   private static handshake(ws: SocketLike, daemon: DaemonRef, s: CryptoKeyPair, payload: Uint8Array, timeoutMs: number, sent: () => void): Promise<E2ESocket> {
     const token = payload.length > 0;
     return new Promise((res, rej) => {
@@ -383,7 +361,7 @@ export class E2ESocket {
         void reading.then(() => {
           clearTimeout(t);
           if (full) rej(Object.assign(new Error(full), { full: true }));
-          else rej(new Error(token ? "closed during the handshake" : "closed during the handshake (not an approved device?)"));
+          else rej(new Error(token ? "closed during the handshake" : "closed during the handshake (a link that ended?)"));
         });
       };
       void ik

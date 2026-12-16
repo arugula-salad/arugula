@@ -1,9 +1,9 @@
 // A team's roster and its invite links, as both control's page and the
 // app's Settings change them (Arugula https://app.arugula.io/issues/iss_e40bd4fd2e5488c4ce07e160bd67752b):
 // the next version of a roster, and an invite link with its one-time key.
-// Neither signs: control's page signs with its device key where it has one
-// (shell/control.ts, shell/e2e/team.ts), and everything else goes on
-// control's word (aru-141, Arugula #1005), unsigned. The shapes are
+// Neither signs: a change goes on control's word (aru-141, Arugula #1005),
+// unsigned; a redeemed link's version is signed by its one-time key
+// (shell/e2e/team.ts). The shapes are
 // `arugula_e2e::team`'s.
 
 export type TeamRole = "owner" | "editor" | "viewer";
@@ -159,9 +159,8 @@ export interface MadeInvite {
  * owner), so whoever opens it is in as soon as they accept; else one that
  * asks an owner first. Either kind's one-time key seed goes only into the
  * link's fragment, and the link opens on `origin`, control's page, which
- * signs the person in and redeems it. `sign` is the device's, where it
- * signs for the team; without it the invite is control's word (aru-141),
- * which control takes from an owner signed in. `post` sends a JSON body
+ * signs the person in and redeems it. The invite is control's word
+ * (aru-141), which control takes from an owner signed in. `post` sends a JSON body
  * and throws an error with the answer's `status`: control makes a
  * presigned one only once every machine checking the team's rosters
  * understands it, and says 409 until then. */
@@ -171,7 +170,6 @@ export async function makeInvite(o: {
   askFirst: boolean;
   origin: string;
   post: (path: string, body: unknown) => Promise<unknown>;
-  sign?: { invite: (i: Omit<Invite, "by" | "sig">) => Promise<Invite>; ask: (i: Omit<AskInvite, "by" | "sig">) => Promise<AskInvite> };
 }): Promise<MadeInvite> {
   const { team, role } = o;
   // #762: an Ask me first link carries a one-time key too, so a request
@@ -180,14 +178,14 @@ export async function makeInvite(o: {
     const { seed, key } = await newInviteKey();
     const made = Date.now();
     const draft = { team, role, made, expires: made + ASK_TTL_MS, key };
-    const ask = o.sign ? await o.sign.ask(draft) : { ...draft, by: "", sig: "" };
+    const ask: AskInvite = { ...draft, by: "", sig: "" };
     await o.post(`/api/teams/${team}/invites`, { role, ask });
     return { link: `${o.origin}/#askinvite=${team}.${seed}`, asks: true, why };
   };
   if (o.askFirst || role === "owner") return old();
   const { seed, key } = await newInviteKey();
   const draft = { team, role, expires: Date.now() + PRESIGNED_TTL_MS, key };
-  const presigned = o.sign ? await o.sign.invite(draft) : { ...draft, by: "", sig: "" };
+  const presigned: Invite = { ...draft, by: "", sig: "" };
   try {
     await o.post(`/api/teams/${team}/invites`, { role, presigned });
   } catch (e) {

@@ -3310,34 +3310,12 @@ button.agent-image {
   margin: 0;
 }
 
-/* What labels a device (#759): its kind and when it was added on a line
-   of its own, and its fingerprint behind Details. */
+/* A label on a line of its own under a row's name (a Labs flag's). */
 .control-device-label {
   display: block;
   font-size: var(--text-meta);
 }
 
-.control-details {
-  display: inline;
-}
-
-.control-details > summary {
-  display: inline;
-  cursor: pointer;
-  text-decoration: underline dotted;
-}
-
-.control-details[open] {
-  display: block;
-}
-
-.control-details-body {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
-}
 
 /* Move to… (#100): its own row under the machine. */
 .control-devices li .control-move {

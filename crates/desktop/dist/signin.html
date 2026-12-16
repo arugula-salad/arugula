@@ -67,31 +67,11 @@
     }
     if (s.auto) $("go").click();
   });
-  // #758: this window's device keys, made here and handed to control's
-  // page in this window once the browser that allows the sign-in has
-  // signed a certificate for them. Without WebCrypto's X25519 and Ed25519,
-  // none: the window then asks to be approved, as before.
-  const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, "0")).join("");
-  async function deviceKeys() {
-    try {
-      const s = crypto.subtle;
-      const noise = await s.generateKey({ name: "X25519" }, true, ["deriveBits"]);
-      const sign = await s.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-      return {
-        noise: hex(await s.exportKey("raw", noise.publicKey)),
-        sign: hex(await s.exportKey("raw", sign.publicKey)),
-        secretNoise: hex(await s.exportKey("pkcs8", noise.privateKey)),
-        secretSign: hex(await s.exportKey("pkcs8", sign.privateKey)),
-      };
-    } catch {
-      return null;
-    }
-  }
   $("go").onclick = async () => {
     $("err").hidden = true;
     $("go").disabled = true;
     try {
-      const r = await invoke("cloud_signin", { keys: await deviceKeys() });
+      const r = await invoke("cloud_signin");
       // A control from before #758 still has the person compare a code.
       $("code").textContent = r.code || "";
       $("old-code").hidden = !r.code;

@@ -34,7 +34,7 @@ import { AddPasskeyAgain, AdmitPrompt, AppLoginDone, AppLoginPrompt, ConfirmPass
 import { Teams } from "./teams";
 
 /** Control's address that opens Teams (where a team is made, and its
- * owners changed, which take this device's key). */
+ * owners changed, which take a passkey). */
 const TEAMS_HASH = "#teams";
 
 /** Control's addresses for the rest of the account's dialogs, where

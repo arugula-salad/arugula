@@ -3,8 +3,7 @@
 // account's first device went with device approvals (aru-141, #1004).
 
 import { useEffect, useState } from "preact/hooks";
-import { agreeWith, api, type ControlSession, type PasskeyRemoval } from "../control";
-import { signText } from "../e2e/keys.ts";
+import { agreeWith, api, type PasskeyRemoval } from "../control";
 import { Time } from "../../shared/ui/time";
 
 interface ResetState {
@@ -24,16 +23,11 @@ interface ResetState {
 // - `PasskeyResetOffer`, under Passkeys in *Sign-in and account*, where the
 //   "last passkey" and "can't remove" refusals point: what it does, the
 //   start (a fresh GitHub sign-in), then the wait with Cancel.
-// - `PasskeyResetWarning`, in *Machines* on a browser that holds a device
-//   key: one is waiting, with "This wasn't me: cancel", signed by that key.
 
 interface PasskeyResetState extends ResetState {
   /** While one waits: what a passkey signs to cancel it. */
   cancel?: PasskeyRemoval | null;
 }
-
-/** The text a device signs to cancel (control's `reset::passkey_cancel_body`). */
-const passkeyCancelBody = (account: string, startedAt: number) => `arugula passkey reset cancel v1\n${account}\n${startedAt}`;
 
 function usePasskeyReset() {
   const [r, setR] = useState<PasskeyResetState | null>(null);
@@ -106,37 +100,6 @@ export function PasskeyResetOffer({ done, back }: { done: () => void; back: stri
           </button>
         </>
       )}
-      {err ? <p class="control-error">{err}</p> : null}
-    </div>
-  );
-}
-
-export function PasskeyResetWarning({ s }: { s: ControlSession }) {
-  const [r, load] = usePasskeyReset();
-  const [err, setErr] = useState("");
-  if (!r?.pending) return null;
-  const p = r.pending;
-  const cancel = async () => {
-    setErr("");
-    try {
-      const sig = await signText(s.keys, passkeyCancelBody(s.account, p.started_at));
-      await api("/api/me/passkeys/reset/cancel", { device: s.keys.id, sig });
-      await load();
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  };
-  return (
-    <div class="control-dropped" role="alert" data-passkey-reset-warning>
-      <p>
-        <b>A reset of your passkeys is waiting.</b> It started <Time at={p.started_at} on /> from a GitHub sign-in, and happens <Time at={p.due} on />:
-        every passkey is removed. If it wasn't you, cancel it.
-      </p>
-      <div class="control-dropped-actions">
-        <button class="primary" data-passkey-reset-warning-cancel onClick={() => void cancel()}>
-          This wasn't me: cancel
-        </button>
-      </div>
       {err ? <p class="control-error">{err}</p> : null}
     </div>
   );

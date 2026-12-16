@@ -5,8 +5,8 @@
 // failure or a finished command with Dismiss (M24). Those are answered from
 // here, without opening the app: on the daemon's own page with a request to
 // it, and through Arugula control over an end-to-end channel the worker
-// opens itself, with this device's key and the daemon's Noise key from the
-// directory the page checked (S18). A pane that wants you, with room for
+// opens itself, with a machine token and the daemon's Noise key from the
+// directory the page saved (S18). A pane that wants you, with room for
 // another button, also gets Share, which opens the pane with its session's
 // share picker (#237). It also keeps the last copy of the page
 // itself, used only when the daemon that serves it doesn't answer: the page
@@ -17,10 +17,10 @@
 //
 // Built by itself into dist/sw.js as a classic worker (vite.sw.config.ts).
 
-import { connectWith } from "./e2e/channel.ts";
+import { E2ESocket } from "./e2e/channel.ts";
 import { KEY_CACHE } from "./local-key-cache.ts";
 import type { ActRequest } from "../shared/proto";
-import { existingKeys, loadWorkerDirectory } from "./e2e/keys.ts";
+import { loadWorkerDirectory } from "./worker-directory.ts";
 import { controlTokens, gatedTokens } from "./e2e/machine-token.ts";
 import { chatTap, platformOf, platformTap, shareUrl, tapUrl, turnActions, withShare } from "./tap.ts";
 
@@ -191,19 +191,15 @@ async function act(daemon: string | undefined, body: ActRequest): Promise<boolea
       });
       return res.ok;
     }
-    const [keys, dir] = await Promise.all([existingKeys(), loadWorkerDirectory()]);
-    const d = dir.find((x) => x.id === daemon);
+    const d = (await loadWorkerDirectory()).find((x) => x.id === daemon);
     if (!d) return false;
     // aru-141: with machine tokens as the page uses them (this worker is
-    // on control's origin, so its session cookie goes along); else with
-    // the device key.
-    const tokens = d.tokens ? workerTokens : undefined;
-    if (!tokens && !keys) return false;
+    // on control's origin, so its session cookie goes along).
     const urls = [
       ...d.direct.map((u) => ({ url: `${u.replace(/^http/, "ws").replace(/\/$/, "")}/e2e`, timeoutMs: 1500 })),
       { url: d.relay, timeoutMs: 10_000 },
     ];
-    const sock = await connectWith(urls, { id: d.id, noise: d.noise }, tokens, keys ?? undefined);
+    const sock = await E2ESocket.connect(urls, { id: d.id, noise: d.noise }, workerTokens);
     try {
       sock.start();
       const res = await sock.request("POST", "/api/attention/act", body);

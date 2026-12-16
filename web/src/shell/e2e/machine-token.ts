@@ -1,6 +1,6 @@
-// Machine tokens (aru-141): control's word for who may reach a machine, in
-// place of this browser's device key. A channel opened with one carries
-// `{"machine_token": "<jwt>"}` (control-wire's `TokenHello`) in its first
+// Machine tokens (aru-141): control's word for who may reach a machine,
+// which replaced browsers' device keys (#1007). A channel opened with one
+// carries `{"machine_token": "<jwt>"}` (control-wire's `TokenHello`) in its first
 // Noise message, under a static key made for that channel alone: the
 // daemon checks the token and ignores the key. The daemon takes each
 // token once, so every try that sends message 1 asks control for a new one
@@ -156,61 +156,16 @@ export function controlBlockGrants(origin = "", send: typeof fetch = (i, o) => f
   };
 }
 
-/** Whether control at `origin` signs machine tokens: it publishes its
- * issuer's keys. A control without an issuer (a self-host or a test hub
- * started without one) answers 404, and a browser that isn't a device yet
- * asks to be approved instead of waiting on tokens that never come. */
-export async function controlIssues(origin = "", send: typeof fetch = (i, o) => fetch(i, o)): Promise<boolean> {
-  try {
-    const res = await send(`${origin}/.well-known/jwks.json`, { credentials: "omit" });
-    if (!res.ok) return false;
-    const j = (await res.json()) as { keys?: unknown };
-    return Array.isArray(j.keys) && j.keys.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/** How this browser reaches its machines: `first` (the default since
- * every machine runs 0.70.4 or newer, Jake 2026-11-14) uses tokens even
- * when it's one of the account's devices; `no-key` uses them only when it
- * isn't. `off` reaches them by the device key when it has one, and makes
- * the account's first browser its first device even where control signs
- * tokens (a test's way to make one); since #1004 no other browser becomes
- * a device, so one that isn't uses tokens in every mode. */
-export type TokenMode = "no-key" | "first" | "off";
-
-/** Where a person (or a test) can say which, until the device path goes
- * (#1007): no Labs flag, since it's about this browser, not the account. */
-export const TOKEN_MODE_KEY = "arugula.machine-tokens";
-
-/** The default for every browser that hasn't said. */
-export const TOKEN_MODE_DEFAULT: TokenMode = "first";
-
-export function tokenMode(read: () => string | null = () => localStorage.getItem(TOKEN_MODE_KEY)): TokenMode {
-  try {
-    const v = read();
-    if (v === "first" || v === "off" || v === "no-key") return v;
-  } catch {
-    // no storage here
-  }
-  return TOKEN_MODE_DEFAULT;
-}
-
-/** A directory entry as a browser with machine tokens takes it: its Noise
- * key as control gives it (#994), else from the certificate listed beside
- * it (a hosted machine's, another account's chain, or the account's own
- * `certs`). With none, it can't be reached from here, and is left out.
- * Nothing is checked against a root: control decides who reaches it. A
- * hosted machine is reached through the relay only, as from a device. */
-export function tokenEntry(d: ForeignEntry, certs: Cert[], account: string, teams: { team: string; roster: { members: { account: string; role: TeamRole }[] } }[]): DirDaemon | null {
-  const { chain, hosted: proof, noise: given, ...entry } = d;
-  const listed = proof ? undefined : [...(chain?.certs ?? []), ...certs].find((c) => c.device === d.id && c.kind === "daemon");
-  const noise = (given ?? proof?.cert.noise ?? listed?.noise)?.toLowerCase();
+/** A directory entry as this browser takes it: its Noise key as control
+ * gives it (#994), or a hosted machine's from its certificate. With none,
+ * it can't be reached from here, and is left out. Nothing is checked
+ * against a root: control decides who reaches it. A hosted machine is
+ * reached through the relay only. */
+export function tokenEntry(d: ForeignEntry, account: string, teams: { team: string; roster: { members: { account: string; role: TeamRole }[] } }[]): DirDaemon | null {
+  const { chain: _chain, hosted: proof, noise: given, ...entry } = d;
+  const noise = (given ?? proof?.cert.noise)?.toLowerCase();
   if (!noise || !/^[0-9a-f]{64}$/.test(noise)) return null;
-  const cert: Cert = listed
-    ? { ...listed, noise }
-    : { v: 1, account: proof?.cert.project ?? d.account ?? account, device: d.id, kind: "daemon", name: d.name, noise, sign: proof?.cert.sign.toLowerCase() ?? "", created: proof?.cert.created ?? 0, approver: "", sig: "" };
+  const cert: Cert = { v: 1, account: proof?.cert.project ?? d.account ?? account, device: d.id, kind: "daemon", name: d.name, noise, sign: proof?.cert.sign.toLowerCase() ?? "", created: proof?.cert.created ?? 0, approver: "", sig: "" };
   if (!proof) return { ...entry, cert };
   // The role it's shown with, as the project's owner names it; the machine
   // goes by the one in each token, which control decides.

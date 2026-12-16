@@ -65,8 +65,8 @@ import { accountBackend, localBackend, setSeenBackend } from "../shared/seen";
 import { askAccount, followMachine, machineTelemetryChanged, MachineTelemetryLayer } from "./ui/machine-telemetry";
 import { watchWork } from "./ui/work-ran";
 
-// Served by Arugula control (M17), not a daemon: sign in, enroll this
-// browser, and reach daemons through end-to-end channels. A read-only link
+// Served by Arugula control (M17), not a daemon: sign in, and reach
+// daemons through end-to-end channels with machine tokens. A read-only link
 // (M19, `#link=…`) needs no account: its key is in the fragment.
 // This device's palette and finish, before anything draws.
 applyAppearance();
@@ -127,8 +127,7 @@ if (info && linkMatch) {
   pkcs8.set(unhex(seed), 16);
   const privateKey = await crypto.subtle.importKey("pkcs8", pkcs8, { name: "X25519" }, false, ["deriveBits"]);
   const publicKey = await crypto.subtle.importKey("raw", unhex(pub), { name: "X25519" }, true, []);
-  const keys = { noise: { privateKey, publicKey }, sign: undefined as unknown as CryptoKeyPair, id: "link", noisePub: pub, signPub: "" };
-  linkTarget = { daemon: { id: daemon, noise }, direct: [], relay: `${info.url.replace(/^http/, "ws")}/api/relay/link/${daemon}`, keys };
+  linkTarget = { daemon: { id: daemon, noise }, direct: [], relay: `${info.url.replace(/^http/, "ws")}/api/relay/link/${daemon}`, link: { noise: { privateKey, publicKey } } };
   // Keep the key out of the address bar (and of anything that reads it).
   history.replaceState(null, "", "/");
 }
@@ -142,7 +141,7 @@ if (session) {
   setAccount({
     login: () => session.login || null,
     items: () => accountItems(session),
-    signOut: () => void session.signOut(false),
+    signOut: () => void session.signOut(),
     subscribe: (fn) => session.subscribe(fn),
   });
   // A tapped notice from control (#104): what waits shows now.
@@ -231,7 +230,7 @@ setupDesktop();
 // Chat's unread on the app's Dock badge (#498).
 followChatBadge(chat);
 installKeys(() => machines.client);
-/** Hand a machine of yours the teams this browser pinned (#233), and drop
+/** Hand a machine of yours the teams this account is in (#233), and drop
  * those it has that this account isn't in now (only once the teams have
  * loaded: a failed load isn't "none"). */
 async function syncPins(c: Client, session: ControlSession) {
@@ -266,9 +265,9 @@ const connect = () => {
     c.subscribe(() => {
       if (c !== machines.client) return;
       directory.setPath(c.connected ? c.path : null);
-      // A machine of yours learns the teams this browser pinned (#233), so
+      // A machine of yours learns the teams this account is in (#233), so
       // their members can be invited there, and forgets those this account
-      // left; it checks each roster itself.
+      // left.
       const id = c.e2e?.daemon.id;
       if (c.connected && c.state && !c.state.roles && !pinned && id && session.owns(id)) {
         pinned = true;
