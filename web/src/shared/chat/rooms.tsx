@@ -480,7 +480,16 @@ export function RoomsView({ route, store, fit = {}, scope }: { route: ChatRoute;
         <p class="chat-none" data-chat-no-team>
           {scope && scope.team === null
             ? "Your machines' threads show here: a pane's or a session's. A team's channels and messages are in the team's project."
-            : "Chat is a team's: its channels and messages. Make one (New team…, at the top of the rail) or join one, and a pane's thread shows here too."}
+            : "Chat is a team's: its channels and messages. Make a team or join one, and a pane's thread shows here too."}
+          {/* In no team at all: where to make one, here where people talk (Arugula #2335). */}
+          {api.newTeam && api.teams().length === 0 && (
+            <>
+              {" "}
+              <button type="button" class="link" data-chat-new-team onClick={() => api.newTeam!()}>
+                New team…
+              </button>
+            </>
+          )}
         </p>
       )}
       {groups.map((g) => {

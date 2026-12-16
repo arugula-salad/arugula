@@ -138,6 +138,9 @@ export interface PlatformApi {
    * a chief of staff's session is named by its project's id, and shown by
    * this. None: such a name shows as it is. */
   projectName?(id: string): string | undefined;
+  /** New team… (Arugula #2335): where the page can make one, chat's word
+   * for someone in no team ends with it. None: no such word. */
+  newTeam?(): void;
   /** A session's name, when this page sees it; "" otherwise. */
   sessionName(machine: string | null | undefined, session: number | string): string;
   /** Show a pane (with the quote found in it), or a session. Says why not

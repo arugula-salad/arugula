@@ -7,6 +7,8 @@
 //   the team they write Docs in (`moveDocsToTeam`), or asks which when there are several, and confirms first
 //   (`MoveConfirm`, Arugula #863): the team owns it, and nobody keeps a copy.
 // - A team's Doc has nowhere to go: no Share.
+// - A Doc of their own while they're in no team: Share says once what a team
+//   is and offers New team… (../team-nudge, Arugula #2335); answered, no Share.
 //
 // A Doc in the person's own project also has Download in ⋯ (Arugula #865):
 // the Doc as Markdown, built here (shared/docs/download.ts). Delete is last
@@ -25,6 +27,7 @@ import { projectDocs } from "../../shared/docs/store";
 import { TITLE_MAX, titleRefusal } from "../../shared/docs/doc-title.ts";
 import { revokePublic, sharePublic } from "../../shared/docs/public-link";
 import { useSubscribe } from "../../shared/ui/hooks";
+import { subscribeSeen } from "../../shared/seen";
 import { IconButton, MoreIcon } from "../../shared/ui/icons";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { Modal } from "../../shared/ui/modal";
@@ -32,6 +35,7 @@ import { menuBelow, openMenu, type MenuItem } from "../../shared/ui/menu";
 import { names } from "../links";
 import { pathOf } from "../router";
 import { session, type PlatformProject } from "../session";
+import { nudgeTeam, TeamNudge } from "../team-nudge";
 import { toast } from "../toast";
 import { mayWrite } from "./issues";
 
@@ -67,10 +71,13 @@ interface Rename {
 
 function useDocActions(p: PlatformProject, doc: ProjectDoc, eager: boolean, reload?: () => void, remove: Remove = {}, rename: Rename = {}) {
   useSubscribe((fn) => session.subscribe(fn));
+  useSubscribe(subscribeSeen);
   const mine = !p.team;
   const teams = session.projects.filter((t) => t.team && mayWrite(t));
   const [deleting, setDeleting] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  /** Share with no team to share in: the word about teams (Arugula #2335). */
+  const [nudging, setNudging] = useState(false);
   /** The team Move to… asks about. */
   const [moving, setMoving] = useState<PlatformProject | null>(null);
   const busy = useRef(false);
@@ -106,8 +113,9 @@ function useDocActions(p: PlatformProject, doc: ProjectDoc, eager: boolean, relo
   };
   /** Move to `team`, once confirmed. */
   const ask = (team: PlatformProject) => setMoving(team);
-  /** What Share is: Move to a team, for a Doc of the person's own; none for a team's Doc. */
+  /** What Share is: Move to a team, for a Doc of the person's own; none for a team's Doc. In no team, until it's answered, the word about teams. */
   const shareOf = (): Share | undefined => {
+    if (mine && nudgeTeam()) return { title: "Share", word: "Share…", run: () => setNudging(true) };
     if (!mine || teams.length === 0) return undefined;
     if (teams.length === 1) {
       const only = teams[0];
@@ -203,7 +211,9 @@ function useDocActions(p: PlatformProject, doc: ProjectDoc, eager: boolean, relo
       toast(`Couldn't restore it: ${(err as Error).message}`);
     }
   };
-  const dialogs: ComponentChildren = renaming ? (
+  const dialogs: ComponentChildren = nudging ? (
+    <TeamNudge close={() => setNudging(false)} />
+  ) : renaming ? (
     <RenameDialog
       p={p}
       doc={doc}

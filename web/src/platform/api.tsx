@@ -11,6 +11,7 @@ import { names, roomPath } from "./links";
 import { current, go, pathOf, type Route } from "./router";
 import { controlOrigin, session } from "./session";
 import { toast } from "./toast";
+import { openNewTeam } from "./new-team";
 import { answerItem, memberName, useProjectInbox } from "./inbox";
 import { barProject } from "./where";
 
@@ -26,6 +27,7 @@ export const platformApi: PlatformApi = {
     session.projects.flatMap((p) => (p.team ? [{ team: p.team.id, role: p.team.role, roster: { name: p.team.name, members: p.team.members } }] : [])),
   subscribe: (fn) => session.subscribe(fn),
   projectName: (id) => session.project(id)?.name,
+  newTeam: () => openNewTeam(),
   toast,
   nav: {
     openChat() {
