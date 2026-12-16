@@ -49,6 +49,9 @@ pub enum Refused {
     NoKeys,
     /// This machine lets nobody in: a deploy's box.
     Closed,
+    /// Control said what it let in has ended (`tokens.ended`): its
+    /// sign-in ended, or its role here changed.
+    Ended,
 }
 
 impl std::fmt::Display for Refused {
@@ -67,6 +70,7 @@ impl std::fmt::Display for Refused {
             Refused::BeforeStart => "issued before this machine started: ask control for a new one",
             Refused::NoKeys => "this machine couldn't fetch control's keys",
             Refused::Closed => "this machine lets nobody in",
+            Refused::Ended => "control ended what it let in: ask control for a new one",
         })
     }
 }

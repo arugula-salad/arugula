@@ -372,7 +372,8 @@ async fn serve_token(
         };
         let device = claims.from.clone().unwrap_or(id);
         let caller = Caller { account: claims.sub.clone(), device, name: claims.name.clone() };
-        return serve_machine(app, inbound, out, principal, caller, full, changed, |_: &App| None).await;
+        let still = move |app: &App| app.control.token_ended(&claims).then_some(TOKEN_ENDED);
+        return serve_machine(app, inbound, out, principal, caller, full, changed, still).await;
     }
     let switch = arugula_proto::sharing::remote_input(app.control.state_dir());
     let input = own || switch;
@@ -396,28 +397,21 @@ async fn serve_token(
         by: if own { "window" } else { "token" },
         held: Some((id.clone(), hold)),
     };
+    let name = claims.name.clone();
     // A channel that opened with remote input on ends when it goes off,
     // whatever its token's role: a share can make a viewer or a guest an
     // editor of a session. The client opens a new channel, held to a
-    // viewer's.
+    // viewer's. So does one whose token control ended (Arugula #2311):
+    // its sign-in ended, or its role here changed, and a client still let
+    // in opens a new channel with a new token.
     let still = move |app: &App| {
+        if app.control.token_ended(&claims) {
+            return Some(TOKEN_ENDED);
+        }
         (!own && switch && !arugula_proto::sharing::remote_input(app.control.state_dir()))
             .then_some("remote input turned off")
     };
-    run_client(
-        app,
-        inbound,
-        out,
-        grant.principal,
-        caller,
-        (id, claims.name.clone()),
-        log,
-        relayed,
-        changed,
-        true,
-        still,
-    )
-    .await
+    run_client(app, inbound, out, grant.principal, caller, (id, name), log, relayed, changed, true, still).await
 }
 
 /// What a machine token gives on this machine.
@@ -745,6 +739,9 @@ async fn serve_machine(
 }
 
 pub(crate) const UNTRUSTED: &str = "device no longer trusted";
+
+/// Why a token's channel closes when control ends what its token let in.
+const TOKEN_ENDED: &str = "control ended its token";
 
 /// Why a channel opened as `was` closes now that its device resolves to
 /// `now` (None: no longer trusted): it's gone, or it's someone else or has
@@ -1127,6 +1124,7 @@ mod token_grants {
             exp: 300,
             jti: "j".into(),
             from: None,
+            sid: None,
         }
     }
 

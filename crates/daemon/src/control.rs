@@ -69,6 +69,7 @@ use std::{
 use anyhow::{Context, bail};
 use arugula_control_wire::{
     self as wire,
+    machine_token::{CLOCK_SKEW_SECS, MAX_LIFETIME_SECS, TokensEnded},
     maintenance::{self, Patience},
 };
 use arugula_core::Role;
@@ -1614,6 +1615,10 @@ pub struct Control {
     holds: watch::Sender<u32>,
     /// The hub's keys and the machine tokens already taken (aru-141).
     tokens: crate::machine_token::Verifier,
+    /// Control's word that some machine tokens' access ended
+    /// (`tokens.ended`), each kept as long as one of those tokens could
+    /// still open a channel ([`ENDED_KEPT`]).
+    ended: std::sync::Mutex<Vec<(std::time::Instant, TokensEnded)>>,
     /// Characters' credentials (Arugula #1910): what a character's
     /// session's calls carry.
     credentials: crate::acting::Credentials,
@@ -1958,6 +1963,7 @@ impl Control {
             resumes: Default::default(),
             holds: watch::channel(0).0,
             tokens: Default::default(),
+            ended: Default::default(),
             connects: watch::channel(0).0,
             credentials: Default::default(),
         });
@@ -2114,8 +2120,29 @@ impl Control {
     ) -> Result<arugula_control_wire::machine_token::MachineClaims, crate::machine_token::Refused> {
         let (e, keys, now) = self.token_keys(token).await?;
         let claims = crate::machine_token::verify(token, &keys, |iss| self.takes_issuer(&e, iss), &e.keys.id(), now)?;
+        if self.token_ended(&claims) {
+            return Err(crate::machine_token::Refused::Ended);
+        }
         self.tokens.take(&claims, now)?;
         Ok(claims)
+    }
+
+    /// Control said what these tokens let in has ended (`tokens.ended`):
+    /// the channels they opened close (their `still` asks
+    /// [`Control::token_ended`] when `changed` is bumped), and no more open
+    /// with them.
+    pub fn tokens_ended(&self, t: TokensEnded) {
+        info!(account = t.account, sessions = ?t.sessions, before = t.before, "control ended machine tokens");
+        let mut ended = self.ended.lock().unwrap();
+        ended.retain(|(at, _)| at.elapsed() < ENDED_KEPT);
+        ended.push((std::time::Instant::now(), t));
+        drop(ended);
+        self.changed.send_modify(|v| *v += 1);
+    }
+
+    /// Whether control said what a token with `claims` let in has ended.
+    pub fn token_ended(&self, claims: &arugula_control_wire::machine_token::MachineClaims) -> bool {
+        self.ended.lock().unwrap().iter().any(|(at, t)| at.elapsed() < ENDED_KEPT && t.ends(claims))
     }
 
     /// A start ticket (aru-143): its claims, once it's checked against the
@@ -3955,6 +3982,11 @@ fn file_stamp(dir: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(dir.join(FILE)).and_then(|m| m.modified()).ok()
 }
 
+/// How long control's word that tokens ended is kept: past it, every token
+/// it names has run out ([`MAX_LIFETIME_SECS`] after it was issued, give or
+/// take [`CLOCK_SKEW_SECS`]), so none can open a channel anyway.
+const ENDED_KEPT: Duration = Duration::from_secs(MAX_LIFETIME_SECS + 2 * CLOCK_SKEW_SECS);
+
 /// A socket dialed this recently is kept through a resume's signal: it was
 /// dialed after the pause.
 const RESUME_QUIET: Duration = Duration::from_secs(2);
@@ -4097,6 +4129,11 @@ async fn relay_once(
     let (answers, queue) = mpsc::unbounded_channel();
     let ops_app = app.clone();
     let on_text = move |t: &str| {
+        // A sign-in that ended, or a role that changed (Arugula #2311).
+        if let Ok(ended) = serde_json::from_str::<TokensEnded>(t) {
+            control.tokens_ended(ended);
+            return;
+        }
         if !crate::lab_hooks::labs().heard_from_control(t) && !crate::forges::op_from_control(&ops_app, t, &answers) {
             crate::forges::from_control(t);
         }

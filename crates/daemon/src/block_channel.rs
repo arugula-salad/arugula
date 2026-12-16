@@ -102,7 +102,7 @@ fn token_refused(why: crate::machine_token::Refused) -> Refused {
         T::Audience => Refused::OtherDaemon,
         T::Expired => Refused::Expired,
         T::Lifetime => Refused::TooLong,
-        T::Issuer | T::NoKeys | T::Closed | T::Replayed | T::BeforeStart => Refused::Untrusted,
+        T::Issuer | T::NoKeys | T::Closed | T::Replayed | T::BeforeStart | T::Ended => Refused::Untrusted,
     }
 }
 

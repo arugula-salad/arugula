@@ -204,6 +204,13 @@
         "role": {
           "$ref": "#/$defs/TokenRole"
         },
+        "sid": {
+          "description": "The sign-in it was made under: its short id, as the hub lists the\naccount's sign-ins. None for a signature's token or a machine's.\n[`TokensEnded`] names it when that sign-in ends.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "sub": {
           "description": "The account's id.",
           "type": "string"
@@ -296,6 +303,41 @@
           "type": "string"
         }
       ]
+    },
+    "TokensEnded": {
+      "description": "`{\"t\": \"tokens.ended\", ...}`, hub to daemon, a text frame on its relay\nsocket: what an account's machine tokens let in has ended (a sign-in\nended, or its role here changed). The daemon closes the channels those\ntokens opened and lets no more in with them. A client still let in\nopens a new channel with a new token, as the hub says it is now.",
+      "properties": {
+        "account": {
+          "description": "The account's id (a token's `sub`).",
+          "type": "string"
+        },
+        "before": {
+          "description": "Tokens issued at or before this (`iat`, the hub's clock, seconds\nsince the epoch); later ones are the hub's word since.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sessions": {
+          "description": "Only the tokens made under these sign-ins (their `sid`); None: all\nof the account's.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "t": {
+          "const": "tokens.ended",
+          "type": "string"
+        }
+      },
+      "required": [
+        "t",
+        "account",
+        "before"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

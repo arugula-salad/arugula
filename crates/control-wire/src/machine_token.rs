@@ -96,6 +96,64 @@ pub struct MachineClaims {
     /// ([`TokenRole::is_machine`]): its id, to show who called.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// The sign-in it was made under: its short id, as the hub lists the
+    /// account's sign-ins. None for a signature's token or a machine's.
+    /// [`TokensEnded`] names it when that sign-in ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
+}
+
+/// `"tokens.ended"`: serializes as it, and parses only from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokensEndedTag;
+
+impl Serialize for TokensEndedTag {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str("tokens.ended")
+    }
+}
+
+impl<'de> Deserialize<'de> for TokensEndedTag {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let t = String::deserialize(d)?;
+        if t == "tokens.ended" { Ok(TokensEndedTag) } else { Err(serde::de::Error::custom("not a tokens.ended")) }
+    }
+}
+
+#[cfg(feature = "schema")]
+crate::const_schema!(TokensEndedTag = "tokens.ended");
+
+/// `{"t": "tokens.ended", ...}`, hub to daemon, a text frame on its relay
+/// socket: what an account's machine tokens let in has ended (a sign-in
+/// ended, or its role here changed). The daemon closes the channels those
+/// tokens opened and lets no more in with them. A client still let in
+/// opens a new channel with a new token, as the hub says it is now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct TokensEnded {
+    pub t: TokensEndedTag,
+    /// The account's id (a token's `sub`).
+    pub account: String,
+    /// Only the tokens made under these sign-ins (their `sid`); None: all
+    /// of the account's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sessions: Option<Vec<String>>,
+    /// Tokens issued at or before this (`iat`, the hub's clock, seconds
+    /// since the epoch); later ones are the hub's word since.
+    pub before: u64,
+}
+
+impl TokensEnded {
+    pub fn new(account: &str, sessions: Option<Vec<String>>, before: u64) -> Self {
+        TokensEnded { t: TokensEndedTag, account: account.to_owned(), sessions, before }
+    }
+
+    /// Whether a token with `claims` is one of those that ended.
+    pub fn ends(&self, claims: &MachineClaims) -> bool {
+        claims.sub == self.account
+            && claims.iat <= self.before
+            && self.sessions.as_ref().is_none_or(|s| claims.sid.as_ref().is_some_and(|sid| s.contains(sid)))
+    }
 }
 
 /// The hub's answer to `POST /api/machines/{id}/token`.
@@ -276,17 +334,54 @@ mod tests {
             exp: 301,
             jti: "j".into(),
             from: None,
+            sid: None,
         };
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["use"], "machine");
         assert_eq!(v["role"], "editor");
         assert_eq!(serde_json::from_value::<MachineClaims>(v.clone()).unwrap(), c);
         assert!(v.get("from").is_none(), "a person's token names no machine");
+        assert!(v.get("sid").is_none(), "nor a sign-in, when it has none");
         for (r, spelt) in [(TokenRole::Agents, "agents"), (TokenRole::Drives, "drives")] {
             assert_eq!(serde_json::to_value(r).unwrap(), spelt);
             assert!(r.is_machine());
         }
         assert!(!TokenRole::Owner.is_machine() && !TokenRole::Guest.is_machine());
         assert_eq!(machine_token_path("m1"), "/api/machines/m1/machine-token");
+    }
+
+    #[test]
+    fn tokens_ended_names_the_tokens_it_ends() {
+        let token = |sub: &str, sid: Option<&str>, iat| MachineClaims {
+            iss: "i".into(),
+            sub: sub.into(),
+            aud: "m".into(),
+            use_: USE.into(),
+            role: TokenRole::Owner,
+            name: "n".into(),
+            iat,
+            exp: iat + TOKEN_SECS,
+            jti: "j".into(),
+            from: None,
+            sid: sid.map(Into::into),
+        };
+        let all = TokensEnded::new("a", None, 100);
+        assert!(all.ends(&token("a", Some("s1"), 100)) && all.ends(&token("a", None, 5)));
+        assert!(!all.ends(&token("a", Some("s1"), 101)), "made after: the hub's word since");
+        assert!(!all.ends(&token("b", Some("s1"), 5)), "another account's");
+        let one = TokensEnded::new("a", Some(vec!["s1".into()]), 100);
+        assert!(one.ends(&token("a", Some("s1"), 50)));
+        assert!(!one.ends(&token("a", Some("s2"), 50)), "another sign-in's");
+        assert!(!one.ends(&token("a", None, 50)), "a signature's: no sign-in to end");
+        let v = serde_json::to_value(&one).unwrap();
+        assert_eq!(v, serde_json::json!({ "t": "tokens.ended", "account": "a", "sessions": ["s1"], "before": 100 }));
+        assert_eq!(serde_json::from_value::<TokensEnded>(v).unwrap(), one);
+        assert!(serde_json::to_value(&all).unwrap().get("sessions").is_none());
+        // Other frames on the relay socket aren't one.
+        assert!(serde_json::from_str::<TokensEnded>("trust").is_err());
+        assert!(
+            serde_json::from_value::<TokensEnded>(serde_json::json!({ "t": "ops", "account": "a", "before": 1 }))
+                .is_err()
+        );
     }
 }
