@@ -122,6 +122,9 @@ final class ChiefCall: ObservableObject {
     /// What the bar says of your chief of staff until it's on with its
     /// notes (`CallJoining.words`); none once it is.
     @Published private(set) var joining: String?
+    /// When you last joined: the bar shows the cards raised for you since
+    /// (Arugula #2331).
+    private(set) var since = Date()
 
     /// On the call, or on the way.
     var isOn: Bool { phase == .joining || phase == .on || phase == .reconnecting }
@@ -223,6 +226,7 @@ final class ChiefCall: ObservableObject {
         reset()
         wantsAsk = held
         phase = .joining
+        since = Date()
         self.place = place
         let got: (ticket: CallTicket, chief: CallCharacter?, noChief: Bool)
         do {

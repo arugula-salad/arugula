@@ -156,6 +156,7 @@ struct ChiefCallBar: View {
                         .accessibilityIdentifier("chief-call-use-here")
                 }
             }
+            if call.phase == .on { CallCardRow(control: control, since: call.since, id: "chief-call-card") }
             HStack(spacing: 10) {
                 Button { call.setMuted(!call.muted) } label: {
                     Label(call.muted ? "Unmute" : "Mute", systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
@@ -253,6 +254,8 @@ struct RoomCallBar: View {
     @ObservedObject var call: ChiefCall
     /// The room's guided session.
     var guide: GuidedSource?
+    /// For the card waiting on you (Arugula #2331); none: no card row.
+    var control: Control?
 
     var body: some View {
         if call.roomID == room.id, call.isOn || ended != nil {
@@ -307,6 +310,7 @@ struct RoomCallBar: View {
                         .accessibilityIdentifier("room-call-use-here")
                 }
             }
+            if call.phase == .on, let control { CallCardRow(control: control, since: call.since, id: "room-call-card") }
             HStack(spacing: 10) {
                 Button { call.setMuted(!call.muted) } label: {
                     Label(call.muted ? "Unmute" : "Mute", systemImage: call.muted ? "mic.slash.fill" : "mic.fill")
@@ -342,5 +346,72 @@ struct RoomCallBar: View {
     private func name(_ p: CallPerson) -> String {
         let who = p.me ? "You" : p.name
         return p.muted ? "\(who) (muted)" : p.speaking ? "\(who) (speaking)" : who
+    }
+}
+
+/// The card waiting on you that was raised since you joined the call
+/// (Arugula #2331), on its bar: its one line, how many more, and Approve
+/// for an approval card, so the chief of staff on the call isn't left
+/// waiting while you look for it in chat. Older ones are the Inbox's.
+struct CallCardRow: View {
+    let control: Control
+    let since: Date
+    let id: String
+    @ObservedObject private var inbox = InboxModel.shared
+    @State private var busy = false
+    @State private var failed: String?
+
+    /// A card raised this long before you joined still shows: it was
+    /// raised as you joined.
+    static let before: TimeInterval = 60
+    static let kinds: Set<String> = ["approval", "todo", "board_ask"]
+
+    /// The newest card for you raised since `since`, and how many more.
+    static func waiting(_ items: [InboxModel.Item], since: Date) -> (item: InboxModel.Item, more: Int)? {
+        let from = Int((since.timeIntervalSince1970 - before) * 1000)
+        let mine = items
+            .filter { kinds.contains($0.kind) && $0.counts && $0.waitsOn == nil && $0.done_at == nil && $0.since >= from }
+            .sorted { $0.since > $1.since }
+        guard let first = mine.first else { return nil }
+        return (first, mine.count - 1)
+    }
+
+    var body: some View {
+        if let w = Self.waiting(inbox.shown, since: since) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(w.more > 0 ? "Waiting on you: \(w.item.title) (+\(w.more) more)" : "Waiting on you: \(w.item.title)")
+                        .font(Face.ui(12)).foregroundStyle(Palette.fg).lineLimit(2)
+                        .accessibilityIdentifier(id)
+                    Spacer(minLength: 0)
+                    if approves(w.item) {
+                        Button(busy ? "Approving…" : "Approve") { approve(w.item) }
+                            .font(Face.ui(12, "SemiBold"))
+                            .disabled(busy)
+                            .accessibilityIdentifier("\(id)-approve")
+                    }
+                }
+                if let failed {
+                    Text("Couldn't answer it: \(failed)").font(Face.ui(12)).foregroundStyle(Palette.warn)
+                }
+            }
+        }
+    }
+
+    private func approves(_ item: InboxModel.Item) -> Bool {
+        item.kind == "approval" && item.answer?.via == "card" && (item.answer?.options ?? []).contains("Approve")
+    }
+
+    private func approve(_ item: InboxModel.Item) {
+        busy = true
+        failed = nil
+        Task {
+            do {
+                try await inbox.answer(control, item: item.id, choice: "Approve")
+            } catch {
+                failed = describe(error)
+            }
+            busy = false
+        }
     }
 }

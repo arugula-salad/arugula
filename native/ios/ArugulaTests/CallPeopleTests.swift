@@ -62,4 +62,29 @@ final class CallPeopleTests: XCTestCase {
         XCTAssertFalse(CallRegion.callKit(storefront: "USA", region: "CN"))
         XCTAssertTrue(CallRegion.callKit(storefront: "HKG", region: "HK"), "Hong Kong's store isn't China's")
     }
+
+    /// A call's bar shows the newest card raised for you since you joined,
+    /// and how many more (Arugula #2331).
+    @MainActor
+    func testTheCallBarShowsTheCardRaisedSinceYouJoined() throws {
+        let joined = Date(timeIntervalSince1970: 1_000)
+        let ms = 1_000_000
+        func item(_ id: String, _ kind: String, _ since: Int, extra: String = "") throws -> InboxModel.Item {
+            try JSONDecoder().decode(InboxModel.Item.self, from: Data("""
+            {"id":"\(id)","kind":"\(kind)","group":"asks","counts":true,"title":"\(id)","subject":{"type":"card","id":"\(id)","url":""},"since":\(since)\(extra)}
+            """.utf8))
+        }
+        let items = [
+            try item("prp_old", "approval", ms - 600_000),
+            try item("prp_joining", "approval", ms - 30_000),
+            try item("prp_new", "approval", ms + 5_000),
+            try item("todo_done", "todo", ms + 6_000, extra: #","done_at":1"#),
+            try item("ask_aaron", "board_ask", ms + 7_000, extra: #","for":"acc_aaron""#),
+            try item("pr_review", "review_requested", ms + 8_000),
+        ]
+        let w = try XCTUnwrap(CallCardRow.waiting(items, since: joined))
+        XCTAssertEqual(w.item.id, "prp_new")
+        XCTAssertEqual(w.more, 1, "one raised as you joined counts; an older one doesn't")
+        XCTAssertNil(CallCardRow.waiting(Array(items.dropFirst(3)), since: joined), "done, someone else's, or not a card")
+    }
 }
