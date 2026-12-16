@@ -386,6 +386,62 @@ pub struct CallCharacterOff {
     pub character: String,
 }
 
+/// `POST` a [`CallCharacterJoining`]: where the machine holding the call's
+/// lease is in starting the call's worker for the character `calls.talk`
+/// asked on (Arugula #2303), so the call bar can say why a slow join is
+/// slow, and on which machine. Signed by the lease's holder; answered 204.
+/// Control keeps it on the character ([`CallCharacter::joining`]) until
+/// the character is on or off, and tells the room's bars to read their
+/// characters again. A character the call no longer has asked on stays as
+/// it is.
+pub fn agent_room_call_character_joining(room: &str) -> String {
+    format!("/api/daemon/chat/rooms/{room}/call/character/joining")
+}
+
+/// What a machine says of a character's join with
+/// ([`agent_room_call_character_joining`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallCharacterJoining {
+    /// The call's lease, as `calls.talk` gave it.
+    pub lease: String,
+    /// The character `calls.talk` asked on
+    /// ([`crate::forge::CallTalkAsk::character`]).
+    pub character: String,
+    pub stage: JoinStage,
+}
+
+/// Where a machine is in starting a call's worker for a character
+/// (Arugula #2303).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum JoinStage {
+    /// The worker's warm-up, which runs as the daemon starts (so after
+    /// each update, Arugula #2281), is still going: the worker waits on it.
+    Warming,
+    /// No warm-up finished here, so the worker builds its own environment
+    /// first: about a minute.
+    Building,
+    /// The worker is warm, and only starting.
+    #[default]
+    Starting,
+}
+
+/// A character's join as its machine last said ([`CallCharacterJoining`],
+/// Arugula #2303).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct CallJoining {
+    pub stage: JoinStage,
+    /// The machine's name as people read it ("dust"); "" for one that's
+    /// gone.
+    pub machine_name: String,
+}
+
 /// `POST` a [`CallTranscript`]: a batch of `room`'s call transcript
 /// (Arugula #1922), posted as a [`TRANSCRIPT_VIA`] message and answered
 /// [`ChatPosted`]. Signed by the machine holding the call's lease.
@@ -1123,6 +1179,12 @@ pub struct CallCharacter {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub cant: Option<String>,
+    /// While it's asked on and not yet on: where its machine is in
+    /// starting the call's worker, as that machine last said (Arugula
+    /// #2303). None once it's on or off, or before its machine says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub joining: Option<CallJoining>,
 }
 
 /// `POST` [`chat_room_call_characters`]: which character to add.

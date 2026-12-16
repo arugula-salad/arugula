@@ -1368,7 +1368,13 @@ on: boolean,
  * Why it can't join now (its machine is offline, or doesn't run
  * talkers); none when it can.
  */
-cant?: string, };
+cant?: string, 
+/**
+ * While it's asked on and not yet on: where its machine is in
+ * starting the call's worker, as that machine last said (Arugula
+ * #2303). None once it's on or off, or before its machine says.
+ */
+joining?: CallJoining, };
 
 /**
  * `POST` [`chat_room_call_characters`]: which character to add.
@@ -1396,6 +1402,17 @@ item: string,
  * Where it is, for a link.
  */
 url?: string, };
+
+/**
+ * A character's join as its machine last said ([`CallCharacterJoining`],
+ * Arugula #2303).
+ */
+export type CallJoining = { stage: JoinStage, 
+/**
+ * The machine's name as people read it ("dust"); "" for one that's
+ * gone.
+ */
+machine_name: string, };
 
 /**
  * One thing done while a call ran (Arugula #2060), in its room or its
@@ -5892,6 +5909,12 @@ queued?: boolean, };
 export type ItemKind = "pr" | "issue";
 
 export type ItemState = "open" | "closed" | "merged";
+
+/**
+ * Where a machine is in starting a call's worker for a character
+ * (Arugula #2303).
+ */
+export type JoinStage = "warming" | "building" | "starting";
 
 export type Layout = { panes: Array<[number, Rect]>, splits: Array<SplitRect>, };
 

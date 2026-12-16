@@ -22,7 +22,8 @@
 // A guided session on the call (Arugula #2241) shows under its line, with
 // "Guided session…" in its actions to start one (./guided-pane).
 // A character asked on says "Chief is joining…" until its talker is on,
-// then why if it's slow, and while it reads its notes (Arugula #2285).
+// then why if it's slow, on which machine when it says (Arugula #2303),
+// and while it reads its notes (Arugula #2285).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -405,10 +406,10 @@ function CharacterJoining({ call }: { call: CallState }) {
     const t = setTimeout(() => setSlow(true), JOIN_SLOW_MS);
     return () => clearTimeout(t);
   }, [waiting, row?.key]);
-  const words = row && joiningWords(row.name, { joined, reading: call.reading, worker: !!call.transcriber, slow });
+  const words = row && joiningWords(row.name, { joined, reading: call.reading, worker: !!call.transcriber, slow, joining: row.joining });
   if (!row || !words) return null;
   return (
-    <span class="chat-call-joining m-meta" data-call-joining={row.key} data-call-joining-stage={joined ? "reading" : slow && !call.transcriber ? "machine" : "joining"}>
+    <span class="chat-call-joining m-meta" data-call-joining={row.key} data-call-joining-stage={joined ? "reading" : slow && !call.transcriber ? (row.joining?.stage ?? "machine") : "joining"}>
       {words}
     </span>
   );

@@ -8645,6 +8645,17 @@
               "null"
             ]
           },
+          "joining": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallJoining"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "While it's asked on and not yet on: where its machine is in\nstarting the call's worker, as that machine last said (Arugula\n#2303). None once it's on or off, or before its machine says."
+          },
           "key": {
             "description": "Control's handle for it in this room, to add or remove it by. Don't\nparse it: to anyone but its owner it isn't the `chr_…`.",
             "type": "string"
@@ -8723,6 +8734,23 @@
         },
         "required": [
           "item"
+        ],
+        "type": "object"
+      },
+      "CallJoining": {
+        "description": "A character's join as its machine last said ([`CallCharacterJoining`],\nArugula #2303).",
+        "properties": {
+          "machine_name": {
+            "description": "The machine's name as people read it (\"dust\"); \"\" for one that's\ngone.",
+            "type": "string"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/JoinStage"
+          }
+        },
+        "required": [
+          "stage",
+          "machine_name"
         ],
         "type": "object"
       },
@@ -14772,6 +14800,26 @@
           "cert"
         ],
         "type": "object"
+      },
+      "JoinStage": {
+        "description": "Where a machine is in starting a call's worker for a character\n(Arugula #2303).",
+        "oneOf": [
+          {
+            "const": "warming",
+            "description": "The worker's warm-up, which runs as the daemon starts (so after\neach update, Arugula #2281), is still going: the worker waits on it.",
+            "type": "string"
+          },
+          {
+            "const": "building",
+            "description": "No warm-up finished here, so the worker builds its own environment\nfirst: about a minute.",
+            "type": "string"
+          },
+          {
+            "const": "starting",
+            "description": "The worker is warm, and only starting.",
+            "type": "string"
+          }
+        ]
       },
       "Kind": {
         "oneOf": [
