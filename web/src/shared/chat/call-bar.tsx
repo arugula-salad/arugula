@@ -21,6 +21,8 @@
 // says so, with Resume; the others' bars say whose paused.
 // A guided session on the call (Arugula #2241) shows under its line, with
 // "Guided session…" in its actions to start one (./guided-pane).
+// A character asked on says "Chief is joining…" until its talker is on,
+// then why if it's slow, and while it reads its notes (Arugula #2285).
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
@@ -51,7 +53,7 @@ import {
   type CallPerson,
   type CallState,
 } from "./call";
-import { type CallCharacterRow, addControl, onCall, onCallWho, othersPausedWords } from "./call-people.ts";
+import { type CallCharacterRow, JOIN_SLOW_MS, addControl, joiningWords, onCall, onCallWho, othersPausedWords } from "./call-people.ts";
 import { CallGuided, GuidedStartButton } from "./guided-pane";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
@@ -252,6 +254,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           ) : (
             PHASE[call.phase]
           )}
+          {on && <CharacterJoining call={call} />}
           {call.transcriber?.pausedBy ? (
             <span class="chat-call-transcribed m-meta" title="Nothing said now is written into the thread" data-call-paused={call.transcriber.pausedBy}>
               ⏸ Transcript paused by {call.transcriber.pausedBy}
@@ -385,6 +388,29 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
       )}
       {on && call.transcriber && <CallTranscript call={call} />}
     </div>
+  );
+}
+
+/** The character asked onto the call, from the click (`adding`) until its
+ * talker is on with its notes (Arugula #2285): "joining…", and why once
+ * it's slow. Nothing for one that's on, or none asked. */
+function CharacterJoining({ call }: { call: CallState }) {
+  const row = call.adding ? (call.characters.find((c) => c.key === call.adding) ?? null) : onCall(call.characters);
+  const joined = !!row && call.people.some((p) => p.agent && p.account === row.key);
+  const waiting = !!row && !joined;
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!waiting) return;
+    const t = setTimeout(() => setSlow(true), JOIN_SLOW_MS);
+    return () => clearTimeout(t);
+  }, [waiting, row?.key]);
+  const words = row && joiningWords(row.name, { joined, reading: call.reading, worker: !!call.transcriber, slow });
+  if (!row || !words) return null;
+  return (
+    <span class="chat-call-joining m-meta" data-call-joining={row.key} data-call-joining-stage={joined ? "reading" : slow && !call.transcriber ? "machine" : "joining"}>
+      {words}
+    </span>
   );
 }
 

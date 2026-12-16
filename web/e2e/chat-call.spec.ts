@@ -638,6 +638,55 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await talker?.context().close();
 });
 
+test("a character asked on says it's joining at once, why once it's slow, and while it reads its notes (Arugula #2285)", async ({ browser }) => {
+  test.setTimeout(90_000);
+  let on = false;
+  // Control, as cloud answers: the add comes back at once, and the
+  // character's machine brings its talker on later.
+  const control: Characters = async (method) => {
+    if (method === "POST") on = true;
+    return [200, method === "GET" ? { characters: [{ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on }] } : { key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on }];
+  };
+  const sam = await person(browser, "acct_a", "Sam", [], true, control);
+  await join(sam);
+  const joining = bar(sam).locator('[data-call-joining="chr_1"]');
+  await expect(joining).toHaveCount(0);
+  await bar(sam).locator('[data-call-add="chr_1"]').click();
+  await expect(joining).toHaveText("Chief is joining…", { timeout: 1_000 });
+  // No call worker in the call yet: its machine is getting ready.
+  await expect(joining).toHaveText("Chief is joining: getting its machine ready…", { timeout: 8_000 });
+  const worker = await transcriber(browser);
+  await expect(joining).toHaveText("Chief is joining…", { timeout: 15_000 });
+
+  // Its talker on, before its notes are in; then on with them.
+  const talker = await (await browser.newContext()).newPage();
+  const body = await fixturePage("./call-transcriber-page.tsx");
+  await talker.route(/\/call-transcriber-fixture$/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await talker.goto("/call-transcriber-fixture");
+  const token = jwt({
+    sub: `character:chr_1:${randomBytes(4).toString("hex")}`,
+    name: "Chief",
+    metadata: JSON.stringify({ kind: "character", id: "chr_1", owner: "acct_a", zone: "team:tm_1", chat_room: GENERAL }),
+    video: { room: lkRoom(GENERAL), roomJoin: true, canPublish: true, canPublishSources: ["microphone"], canSubscribe: true, canPublishData: false, canUpdateOwnMetadata: true },
+  });
+  type Talker = { connect(u: string, t: string): Promise<void>; stage(s: string): Promise<void> };
+  await talker.evaluate(
+    async ([u, t]) => {
+      const fx = (window as unknown as { __transcriber: Talker }).__transcriber;
+      await fx.connect(u!, t!);
+      await fx.stage("reading");
+    },
+    [url, token],
+  );
+  await expect(joining).toHaveText("Chief is reading its notes…", { timeout: 15_000 });
+  await talker.evaluate(() => (window as unknown as { __transcriber: Talker }).__transcriber.stage(""));
+  await expect(joining).toHaveCount(0, { timeout: 15_000 });
+  await expect(bar(sam).locator('[data-call-character="chr_1"]')).toBeVisible();
+  await bar(sam).locator("[data-call-leave]").click();
+  await worker.context().close();
+  await talker.context().close();
+});
+
 /** A talker joining `GENERAL`'s call as character `id`, called `name`. */
 async function talkerFor(browser: Browser, id: string, name: string): Promise<Page> {
   const talker = await (await browser.newContext()).newPage();

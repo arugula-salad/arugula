@@ -44,6 +44,7 @@ declare global {
       connect(url: string, token: string): Promise<void>;
       leave(): Promise<void>;
       speak(): Promise<void>;
+      stage(stage: string): Promise<void>;
     };
   }
 }
@@ -70,6 +71,9 @@ window.__transcriber = {
   /** Join as something else, a character's talker: no attributes of its own. */
   connect: (url, token) => room.connect(url, token),
   leave: () => room.disconnect(),
+  /** A talker's `stage` attribute (Arugula #2285): `reading` while it
+   * reads its notes, empty once they're in. */
+  stage: (stage) => room.localParticipant.setAttributes({ stage }),
   /** A voice on the call, as a talker's (Arugula #2066): a steady tone,
    * published as its microphone. */
   async speak() {
