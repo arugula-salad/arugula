@@ -1651,7 +1651,10 @@ The host chip says "direct" or "relayed" either way.
   expiry, "from now" by default), signed by the sharer's device.
 - Opening one: the page reads the fragment, uses it as its Noise static key
   and connects through the relay. The daemon finds the key among its link
-  principals and serves that session read-only.
+  principals and serves that session read-only: a branch of its own
+  (`Control::link`, `e2e.rs`'s `serve_link`), with no device certificate
+  involved (#2307). Remote input off doesn't change it, and the remote
+  sessions log says it came `by` `link`, as a `viewer`.
 - An owner of the machine revokes a link (`DELETE /api/links/{id}`), and
   that, or its expiry, removes the principal and closes its channels.
 - **Control sees** that a link to that daemon was opened
@@ -1994,23 +1997,25 @@ leaves it. So:
 - **Subscribing:**
   - devices subscribe once, with control's VAPID public key as the
     `applicationServerKey`;
-  - the device signs `{account, device, endpoint, p256dh, auth, at}`
-    (`illogical push v1`) with its `sign` key, and control stores and
-    distributes that.
-  - The signature matters: otherwise control could swap in a `p256dh` of
-    its own and read notifications.
-  - Since machines trust control (aru-141), a browser with no device key
-    subscribes too, unsigned, and control keeps it with no signature.
-    `GET /api/daemon/push-subs` lists with the subscriptions each of their
+  - the device hands control `{account, device, endpoint, p256dh, auth, at}`
+    (`illogical push v1`), unsigned (#2307): machines trust control
+    (aru-141), so control vouches for it. Before, a device signed it with
+    its `sign` key so control couldn't swap in a `p256dh` of its own; a
+    subscription stored then keeps its signature, which nothing checks now.
+    `device` is the subscribing device's id, if it has one, so an owner's
+    machine can wake it as a hand (S33).
+  - `GET /api/daemon/push-subs` lists with the subscriptions each of their
     accounts' role on the machine (`roles`: `owner`, `editor`, `viewer` or
     `guest`, as a machine token would say it), and only for accounts that
-    may reach it. The daemon takes an unsigned one as that role's person;
-    a control that leaves `roles` out gets signed ones only. Control could
-    swap the keys of these and read their notifications, as it could read
-    the terminals.
+    may reach it. The daemon takes each as that role's person, whatever
+    signature it carries; a control that leaves `roles` out gets none taken.
+    A daemon from before 0.70.28 takes only signed ones, so it doesn't push
+    to a browser that subscribed after its page stopped signing. Control
+    could swap a subscription's keys and read its notifications, as it
+    could read the terminals.
 - **Sending:**
-  - the daemon checks the signature, or takes control's word, and
-    encrypts the payload (today's `push::encrypt`);
+  - the daemon takes control's word, and encrypts the payload (today's
+    `push::encrypt`);
   - it hands control `{endpoint, body}` in a signed
     `POST /api/daemon/push`;
   - control signs the VAPID JWT and posts it.
@@ -2059,13 +2064,13 @@ leaves it. So:
   `agent-token-…` and `client-secret-reads-…`. Control can tell the kinds
   apart without reading a daemon's push: it knows who sent it.
 - **Checking it (#468):** the platform's pushes other than chat's go only
-  to a subscription signed by one of the account's approved devices that
-  isn't revoked, so a subscription from a key control no longer approves
-  is skipped. `POST /api/push/check {endpoint?}` says how many
+  to a subscription control took unsigned from the signed-in person, or
+  one signed by one of the account's approved devices, from no revoked
+  device, so a subscription from a key control no longer approves is
+  skipped. `POST /api/push/check {endpoint?}` says how many
   subscriptions the account has, how many those pushes may go to, and
   whether control has this device's and may use it; the page hands this
-  device's over again, signed by its key now, when control has none it can
-  use. *Send a test notification* (`POST /api/push/test`) goes to every
+  device's over again when control has none it can use. *Send a test notification* (`POST /api/push/test`) goes to every
   subscription, whatever the account chose to hear, and says what became
   of it. Control logs one line per push (account, tag, how many
   subscriptions, and each one's outcome: sent, gone, error or skipped),
@@ -2414,7 +2419,7 @@ Every table is listed in `crates/control/tables.toml`, and a test fails when one
 | `project_delegations` | metadata | A project delegation (M178): an owner's device's signed word that control may enroll hosted machines into the project, the account that sent it, and the signed revocation that ended it. | yes: its own project's and its disbanded teams' go, and every one it signed. |  |
 | `hosted_enrollments` | metadata | A one-time hosted enrollment (M178): a hash of its ticket or the box's sandbox id, the project, workspace and delegation, when it runs out and when it was used. | yes |  |
 | `hosted_machines` | metadata | A hosted machine (M178): its certificate (public keys, project, workspace, delegation, signed with control's hosted key), when it was last seen and removed. Its `urls` column is never read: a hosted machine is reached only through the relay. | yes |  |
-| `push_subs` | metadata | A browser's signed push subscription: the push service's endpoint and the keys pushes are encrypted to. The desktop app's is at control's own live endpoint, with the hash of the token it listens with and when it last did. With each, for its person's list of devices: the user agent that subscribed it, when, when a push last reached it, and whether they turned it off. | yes |  |
+| `push_subs` | metadata | A device's push subscription (signed by its device key, if it subscribed before #2307): the push service's endpoint and the keys pushes are encrypted to. The desktop app's is at control's own live endpoint, with the hash of the token it listens with and when it last did. With each, for its person's list of devices: the user agent that subscribed it, when, when a push last reached it, and whether they turned it off. | yes |  |
 | `push_prefs` | metadata | Which kinds of push an account turned off: chat, its machines, or its projects. | yes |  |
 | `account_prefs` | metadata | An account's small preferences for its pages, as the page names them: which hints it has seen, whether tips are on, the last version What's new showed. | yes |  |
 | `settings` | **plaintext** | Control's own VAPID key pair, which signs the pushes it sends, its hosted key (M178), which signs the hosted machines enrolled under a project's delegation, which one-time data steps it has taken, and when it last said how many feedback sends were held (#1218). | nothing of one |  |

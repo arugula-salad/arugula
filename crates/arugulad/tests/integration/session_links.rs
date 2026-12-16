@@ -73,6 +73,12 @@ struct Rig {
 
 /// A machine joined to control, with a session, started with `args` too.
 async fn rig(args: &[&str]) -> Rig {
+    rig_joined(args, false).await
+}
+
+/// [`rig`]; `by_control`: joined on control's word, as a machine joins
+/// now, so no device certificate is anywhere on it.
+async fn rig_joined(args: &[&str], by_control: bool) -> Rig {
     let device = DeviceKeys::generate();
     let mut root = Cert::new(&device, "a1", Kind::Browser, "laptop");
     root.sign_with(&device);
@@ -91,13 +97,17 @@ async fn rig(args: &[&str]) -> Rig {
     let refreshes = Arc::new(AtomicUsize::new(0));
     let stall = Arc::new(AtomicBool::new(false));
     let control = fake_control(certs.clone(), told.clone(), refreshes.clone(), stall.clone()).await;
-    let saved = json!({
-        "url": control,
-        "trust": { "account": "a1", "root": device.id() },
-        "cert": cert,
-        "certs": certs,
-        "login": "me",
-    });
+    let saved = if by_control {
+        json!({ "url": control, "by_control": { "at": 1 }, "cert": cert, "login": "me" })
+    } else {
+        json!({
+            "url": control,
+            "trust": { "account": "a1", "root": device.id() },
+            "cert": cert,
+            "certs": certs,
+            "login": "me",
+        })
+    };
     std::fs::write(d.state.join("control.json"), saved.to_string()).unwrap();
     d.stop();
     d.start();
@@ -350,4 +360,64 @@ fn only_the_owner_lists_and_revokes_links() {
         d.tcp("DELETE", &format!("/api/links/{id}"), &[("tailscale-user-login", "me@example.com")], None);
     assert_eq!(status, 200, "{why}");
     assert_eq!(d.get("/api/links"), json!([]));
+}
+
+/// #2307: a link opens on its own key, on a machine with no device
+/// certificate at all (joined on control's word), as a viewer of the one
+/// session it's for: it watches a pane there, types into none, reads no
+/// other session and none of the owner's lists. Remote input off doesn't
+/// change that or close it. The remote sessions log says it came by its
+/// link, as a viewer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_opens_on_its_own_key_as_a_viewer_of_its_session() {
+    let r = rig_joined(&["--no-relay"], true).await;
+    let other = r.d.post("/api/run", json!({ "command": "sleep 600", "session": "other" }))["pane"].as_u64().unwrap();
+    let panes = r.d.get("/api/panes");
+    let session_of =
+        |pane: u64| panes.as_array().unwrap().iter().find(|p| p["id"] == pane).unwrap()["session"].as_u64().unwrap();
+    let pane = panes[0]["id"].as_u64().unwrap();
+    let s = session_of(pane);
+    assert_ne!(session_of(other), s);
+    let key = DeviceKeys::generate();
+    mint(&r.d, s, &key);
+    let (mut ws, ch, said) = open(&r, &key).await;
+    assert!(Welcome::decode(&said).is_some(), "welcomed: {:?}", Refusal::decode(&said));
+
+    let send = |id: u32, pane: u64| {
+        let head = RequestHead {
+            method: "POST".into(),
+            path: format!("/api/panes/{pane}/send"),
+            content_type: Some("application/json".into()),
+            stream: false,
+            headers: Default::default(),
+        };
+        ch.seal(&Msg::Request { id, head, body: br#"{"text":"echo hi"}"#.to_vec() }).unwrap()
+    };
+    let check = async |ws: &mut Ws, base: u32| {
+        assert_eq!(ask(ws, &ch, base, "GET", &format!("/api/panes/{pane}/capture")).await, 200, "its session's pane");
+        assert_ne!(ask(ws, &ch, base + 1, "GET", &format!("/api/panes/{other}/capture")).await, 200, "another's");
+        assert_eq!(ask(ws, &ch, base + 2, "GET", "/api/links").await, 403);
+        for w in send(base + 3, pane) {
+            ws.send(Message::Binary(w.into())).await.unwrap();
+        }
+        let status = loop {
+            match next(ws, &ch).await.expect("an answer") {
+                Msg::Response { id, head, .. } if id == base + 3 => break head.status,
+                _ => continue,
+            }
+        };
+        assert_eq!(status, 403, "a link types into nothing");
+    };
+    check(&mut ws, 1).await;
+    // Remote input off: the link was only ever a viewer, so it stays open
+    // past the machine's next look at the switch, and is just as it was.
+    std::fs::write(r.d.state.join("sharing.json"), r#"{ "remote_input": false }"#).unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    check(&mut ws, 10).await;
+
+    let log = std::fs::read_to_string(r.d.state.join("remote-sessions.jsonl")).unwrap();
+    let opened: Vec<Value> =
+        log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|l| l["event"] == "open").collect();
+    assert_eq!(opened.len(), 1, "{log}");
+    assert_eq!((opened[0]["by"].as_str(), opened[0]["role"].as_str()), (Some("link"), Some("viewer")), "{log}");
 }

@@ -1206,9 +1206,8 @@ pub struct Enrolled {
     /// Members of teams sessions were shared with, by team, and their role
     /// in it (M30).
     pub shared_roles: HashMap<String, HashMap<String, Role>>,
-    /// Push subscriptions (M21) this daemon takes, and whose: those whose
-    /// signatures checked out, and those control vouches for (aru-141,
-    /// [`Control::taken_subs`]).
+    /// Push subscriptions (M21) this daemon takes, and whose: those control
+    /// vouches for (aru-141, [`Control::taken_subs`]).
     pub push: Vec<(Principal, PushSub)>,
     /// Control said at the last refresh that this is the team's box
     /// (Arugula #1182), so its team's owners own it.
@@ -2768,7 +2767,7 @@ impl Control {
     /// a deploy's box ([`Enrolled::admits_links_and_guests`]). A machine
     /// with no `control.json` (joined to no control) does. One whose file is
     /// there but didn't load doesn't: it could be a deploy's box's, and
-    /// [`Control::device`] refuses links then too.
+    /// [`Control::link`] refuses links then too.
     pub fn admits_links_and_guests(&self) -> bool {
         match self.enrolled() {
             Some(e) => e.admits_links_and_guests(),
@@ -2791,28 +2790,20 @@ impl Control {
         }
         // #399: a daemon calling this machine's agents (e2e.rs keeps it to
         // `/api/a2a/`).
-        if let Some(found) = e.agent_callers.iter().find(|(c, _)| c.noise == key) {
-            return Some(found.clone());
-        }
-        // A read-only link's key (M19): a viewer of one session, while it
-        // lasts, except on a deploy's box.
+        e.agent_callers.iter().find(|(c, _)| c.noise == key).cloned()
+    }
+
+    /// Who a read-only link's key (M19) is: a viewer of the one session its
+    /// link is for, while it lasts (`link:<id>`). Not on a deploy's box,
+    /// and not on a machine whose `control.json` didn't load. No device
+    /// certificate is involved (#2307).
+    pub fn link(&self, noise: &[u8]) -> Option<Principal> {
+        let e = self.enrolled()?;
         if !e.admits_links_and_guests() {
             return None;
         }
-        let g = self.acl.link_by_key(&key)?;
-        let cert = Cert {
-            v: 1,
-            account: String::new(),
-            device: g.principal.clone(),
-            kind: Kind::Browser,
-            name: g.name.clone(),
-            noise: key,
-            sign: String::new(),
-            created: g.at,
-            approver: String::new(),
-            sig: String::new(),
-        };
-        Some((cert, Principal::User { id: g.principal, name: g.name, pic: None }))
+        let g = self.acl.link_by_key(&hex::encode(noise))?;
+        Some(Principal::User { id: g.principal, name: g.name, pic: None })
     }
 
     fn install(&self, e: Option<Enrolled>) {
@@ -3381,10 +3372,13 @@ impl Control {
     }
 
     /// Notify one device (S33: wake a hand). False when control has no
-    /// subscription from it that we trust.
+    /// subscription from it that we trust. Only the owner's devices are
+    /// hands, and a subscription's `device` is what its page said, which
+    /// nobody signs: only the owner's subscriptions are looked at.
     pub fn push_device(self: &Arc<Self>, device: &str, payload: serde_json::Value) -> bool {
         let Some(e) = self.enrolled() else { return false };
-        let subs: Vec<PushSub> = e.push.iter().filter(|(_, s)| s.device == device).map(|(_, s)| s.clone()).collect();
+        let subs: Vec<PushSub> =
+            e.push.iter().filter(|(p, s)| p.is_owner() && s.device == device).map(|(_, s)| s.clone()).collect();
         if subs.is_empty() {
             return false;
         }
@@ -3785,14 +3779,13 @@ impl Control {
         Self::taken_subs(e, got)
     }
 
-    /// Those of `got` this daemon pushes to, and whose they are. One a
-    /// device it trusts signed is that device's person's (M21). Any other
-    /// is the person control's `roles` says its account is here: control
-    /// decides who reaches a machine (aru-141), so a browser with no device
-    /// key is told about its panes too. Control lists there only accounts
-    /// that may reach this machine; one from before it lists none, and
-    /// then only signed subscriptions count. A deploy's box lets nobody in,
-    /// so it takes none.
+    /// Those of `got` this daemon pushes to, and whose they are: each is
+    /// the person control's `roles` says its account is here. Control
+    /// decides who reaches a machine (aru-141), so a signature, if a
+    /// subscription still carries one (#1007), changes nothing. Control
+    /// lists there only accounts that may reach this machine; one from
+    /// before it lists none, and then none count. A deploy's box lets
+    /// nobody in, so it takes none.
     fn taken_subs(e: &Enrolled, got: wire::PushSubs) -> Vec<(Principal, PushSub)> {
         if e.saved.purpose().is_some_and(Purpose::deploys) {
             return Vec::new();
@@ -3801,22 +3794,10 @@ impl Control {
         got.subs
             .into_iter()
             .filter_map(|s| {
-                if let Some(who) = Self::signer(e, &s) {
-                    return Some((who, s));
-                }
                 let role = *got.roles.get(&s.account)?;
                 Some((role_principal(role, &s.account, hosted, e.owner_role_owns(&s.account)), s))
             })
             .collect()
-    }
-
-    /// Whose `s` is, if a device this daemon trusts signed it.
-    fn signer(e: &Enrolled, s: &PushSub) -> Option<Principal> {
-        if let Some(c) = e.trusted.get(&s.device) {
-            return s.signed_by(c).then_some(Principal::Owner);
-        }
-        let (c, who) = e.others.iter().find(|(c, _)| c.device == s.device)?;
-        s.signed_by(c).then(|| who.clone())
     }
 
     /// Tell control which accounts get in (it routes them; we decide).
@@ -6258,8 +6239,9 @@ pub(crate) mod tests {
         let noise = |c: &Cert| hex::decode(&c.noise).unwrap();
         assert!(c.device(&noise(&browser)).is_none(), "the account's own browser isn't let in");
         assert!(c.device(&noise(&friend)).is_none(), "nor someone a session is shared with");
-        let (_, who) = c.device(&link).expect("a link's key is");
-        assert!(matches!(who, Principal::User { .. }));
+        assert!(c.device(&link).is_none(), "a link's key isn't a device's (#2307)");
+        let who = c.link(&link).expect("a link's key is let in");
+        assert!(matches!(who, Principal::User { .. }) && who.id().starts_with("link:"), "{who:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6283,10 +6265,13 @@ pub(crate) mod tests {
         flags: Option<serde_json::Value>,
         /// The trust answer's revocations.
         revocations: Vec<Revocation>,
-        /// aru-141: who may reach the machine, as `push-subs` says it;
-        /// `None` leaves `roles` out, as a control from before it did.
-        /// Their subscriptions are served too.
+        /// aru-141: who may reach the machine, as `push-subs` says it.
+        /// Their subscriptions are served too. `None`: as today's control
+        /// says it, the account's own as `owner` and anyone routed here as
+        /// a `guest`.
         roles: Option<serde_json::Value>,
+        /// `push-subs` leaves `roles` out, as a control from before it did.
+        before_roles: bool,
     }
 
     struct Rig {
@@ -6391,8 +6376,14 @@ pub(crate) mod tests {
                     let served = |a: &str| a == "a1" || (f.routed && f.published.iter().any(|p| p == a)) || listed(a);
                     let subs: Vec<&PushSub> = f.subs.iter().filter(|s| served(&s.account)).collect();
                     let mut v = serde_json::json!({ "subs": subs });
-                    if let Some(roles) = &f.roles {
-                        v["roles"] = roles.clone();
+                    if !f.before_roles {
+                        v["roles"] = f.roles.clone().unwrap_or_else(|| {
+                            let mut r = serde_json::json!({ "a1": "owner" });
+                            for a in f.published.iter().filter(|_| f.routed) {
+                                r[a.as_str()] = "guest".into();
+                            }
+                            r
+                        });
                     }
                     Json(v)
                 }),
@@ -6712,15 +6703,17 @@ pub(crate) mod tests {
         let r = rig("push-unsigned").await;
         let subs = ["a1", "b1", "c1"].map(|a| unsigned(&r, a, &format!("https://push.test/{a}")));
         r.fake.lock().unwrap().subs = subs.to_vec();
+        r.fake.lock().unwrap().before_roles = true;
         let c = r.daemon().await;
         r.grant();
         assert!(c.refresh_now(REFRESH_WAIT).await);
         let owner = |p: &Principal| p.is_owner();
-        assert_eq!(c.push_report(1, "t", "b", None, owner).await, Pushed::default(), "today's control: signed only");
+        assert_eq!(c.push_report(1, "t", "b", None, owner).await, Pushed::default(), "a control from before roles");
         assert_eq!(c.push_report(1, "t", "b", None, to_bea).await, Pushed::default());
 
         // Control lists who may reach the machine: the owner as `owner`,
         // Bea as an editor; `c1` isn't listed, so isn't anyone here.
+        r.fake.lock().unwrap().before_roles = false;
         r.fake.lock().unwrap().roles = Some(serde_json::json!({ "a1": "owner", "b1": "editor" }));
         assert!(c.refresh_now(REFRESH_WAIT).await);
         let got = c.push_report(1, "Waiting", "on you", None, owner).await;
@@ -6739,10 +6732,38 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
-    /// Signed and unsigned side by side (until the device keys go, #1007):
-    /// a signed subscription is its signer's whatever `roles` says.
+    /// #2307: waking a hand (S33) finds the owner's subscription by the
+    /// device its page named, signed or not; someone else's subscription
+    /// naming the same device, which nobody signs now, isn't woken.
+    #[tokio::test]
+    async fn a_hand_is_woken_through_the_owners_subscription_only() {
+        let r = rig("push-hand").await;
+        let mut own = unsigned(&r, "a1", "https://push.test/a1-phone");
+        own.device = "phone-1".into();
+        let mut claimed = unsigned(&r, "b1", "https://push.test/b1-claims");
+        claimed.device = "phone-1".into();
+        r.fake.lock().unwrap().subs = vec![own, claimed];
+        r.fake.lock().unwrap().roles = Some(serde_json::json!({ "a1": "owner", "b1": "editor" }));
+        let c = r.daemon().await;
+        assert_eq!(c.enrolled().unwrap().push.len(), 2, "both taken, for their own panes");
+        assert!(!c.push_device("phone-2", serde_json::json!({ "hand": true })), "no subscription names it");
+        assert!(c.push_device("phone-1", serde_json::json!({ "hand": true })));
+        let relayed = || -> Vec<String> { r.fake.lock().unwrap().relayed.iter().map(|(e, _)| e.clone()).collect() };
+        let t = std::time::Instant::now();
+        while relayed().is_empty() && t.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(relayed(), ["https://push.test/a1-phone"]);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    /// #2307: a subscription is its person's only on control's word, on a
+    /// machine that pinned the account's root too: a signature by a device
+    /// it trusts takes nothing without `roles`, and doesn't change whose
+    /// it is with them.
     #[test]
-    fn a_signed_subscription_is_its_signers() {
+    fn a_subscription_is_whoever_control_says() {
         use arugula_control_wire::machine_token::TokenRole;
         let ends = |got: &[(Principal, PushSub)]| -> Vec<(String, String)> {
             got.iter().map(|(p, s)| (p.id().to_owned(), s.endpoint.clone())).collect()
@@ -6769,6 +6790,7 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("arugula-push-signed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let e = Enrolled::build(saved, Arc::new(dk), &Acl::open(&dir), false, false);
+        assert!(e.trusted.get(&root.device).is_some(), "the root's a device this machine trusts");
         let sub = |account: &str, endpoint: &str| PushSub {
             v: 1,
             account: account.into(),
@@ -6781,25 +6803,33 @@ pub(crate) mod tests {
         };
         let mut signed = sub("a1", "https://push.test/signed");
         signed.sign_with(&rk);
-        let mut forged = signed.clone();
-        forged.endpoint = "https://push.test/forged".into();
+        let unsigned = sub("a1", "https://push.test/unsigned");
         let got = Control::taken_subs(
             &e,
-            wire::PushSubs { subs: vec![signed.clone(), forged.clone()], roles: Default::default() },
+            wire::PushSubs { subs: vec![signed.clone(), unsigned.clone()], roles: Default::default() },
         );
-        assert_eq!(ends(&got), [("owner".into(), "https://push.test/signed".into())], "signed only, without roles");
+        assert!(got.is_empty(), "without roles, none: signed or not");
 
-        let roles = [("a1".to_owned(), TokenRole::Viewer), ("g1".to_owned(), TokenRole::Guest)].into();
-        let guest = sub("g1", "https://push.test/guest");
-        let got = Control::taken_subs(&e, wire::PushSubs { subs: vec![signed, forged, guest], roles });
+        let roles = [("a1".to_owned(), TokenRole::Owner)].into();
+        let got = Control::taken_subs(&e, wire::PushSubs { subs: vec![signed.clone(), unsigned.clone()], roles });
         assert_eq!(
             ends(&got),
             [
                 ("owner".into(), "https://push.test/signed".into()),
-                ("account:a1".into(), "https://push.test/forged".into()),
-                ("account:g1".into(), "https://push.test/guest".into()),
+                ("owner".into(), "https://push.test/unsigned".into())
             ],
-            "a signature that doesn't check is control's word; a guest is their account"
+            "signed or not, the owner's"
+        );
+        let roles = [("a1".to_owned(), TokenRole::Viewer), ("g1".to_owned(), TokenRole::Guest)].into();
+        let guest = sub("g1", "https://push.test/guest");
+        let got = Control::taken_subs(&e, wire::PushSubs { subs: vec![signed, guest], roles });
+        assert_eq!(
+            ends(&got),
+            [
+                ("account:a1".into(), "https://push.test/signed".into()),
+                ("account:g1".into(), "https://push.test/guest".into())
+            ],
+            "the role control gives, whoever signed it; a guest is their account"
         );
 
         // Joined on control's word, no device is trusted: control's word is all.
@@ -6807,7 +6837,7 @@ pub(crate) mod tests {
         let be = Enrolled::build(bsaved, Arc::new(bk), &Acl::open(&dir), false, false);
         let subs = vec![sub("acct1", "https://push.test/own"), sub("other", "https://push.test/other")];
         let got = Control::taken_subs(&be, wire::PushSubs { subs: subs.clone(), roles: Default::default() });
-        assert!(got.is_empty(), "today's control: none");
+        assert!(got.is_empty(), "a control from before roles: none");
         let roles = [("acct1".to_owned(), TokenRole::Owner)].into();
         let got = Control::taken_subs(&be, wire::PushSubs { subs, roles });
         assert_eq!(ends(&got), [("owner".into(), "https://push.test/own".into())]);
@@ -9097,7 +9127,7 @@ pub(crate) mod tests {
     /// that is both, don't, and say they admit no guests either. A link
     /// made while the box was a workspace stops working when it's told it's
     /// a deploy's: the relay's channel, which waits on `changed` and then
-    /// asks `device` again, closes, and the link stays in `acl.json`.
+    /// asks `link` again, closes, and the link stays in `acl.json`.
     #[test]
     fn a_deploys_box_admits_no_links() {
         let load = |name: &str| -> Saved {
@@ -9114,7 +9144,7 @@ pub(crate) mod tests {
             acl.add_link(1, &key, now_ms() + 600_000, None).unwrap();
             let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
             c.install(Some(Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false)));
-            let got = c.device(&noise).map(|(_, p)| p);
+            let got = c.link(&noise);
             (c, acl, dir, got)
         };
         for (name, want) in [
@@ -9144,7 +9174,7 @@ pub(crate) mod tests {
         saved.hosted_mut().unwrap().purpose = saved.purpose().unwrap().or(Purpose::Deploy);
         c.install(Some(Enrolled::build(saved, Arc::new(DeviceKeys::generate()), &acl, false, false)));
         assert!(changed.has_changed().unwrap(), "the channel's loop is woken");
-        let now = c.device(&noise).map(|(_, p)| p);
+        let now = c.link(&noise);
         assert!(now.is_none(), "the same key, once it's a deploy's box");
         assert_eq!(crate::e2e::no_longer(now, &was), Some(crate::e2e::UNTRUSTED), "its open channel closes");
         assert!(!c.admits_links_and_guests(), "nor a guest's invite");
