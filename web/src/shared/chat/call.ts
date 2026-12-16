@@ -72,6 +72,7 @@ import {
   pausedWords,
   peopleOf,
   pttPacket,
+  readingOf,
   textOnly,
   whoseJoin,
   withLine,
@@ -149,6 +150,12 @@ export interface CallState {
   /** Why the character on the call can't speak, from its join (Arugula
    * #2102): its replies are only written. */
   textOnly: string | null;
+  /** The character on the call is still reading its notes, from its join
+   * (Arugula #2285). */
+  reading: boolean;
+  /** The character you just asked onto the call, by its key, until
+   * control answers (Arugula #2285): the bar says it's joining at once. */
+  adding: string | null;
   /** You're holding push-to-ask. */
   asking: boolean;
   /** You're holding the note key (Arugula #2257). */
@@ -221,7 +228,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, asking: false, noting: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, reading: false, adding: null, asking: false, noting: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
@@ -341,6 +348,7 @@ export async function joinCall(room: string): Promise<void> {
       muted: !me.isMicrophoneEnabled,
       transcriber,
       textOnly: textOnly(remote.filter((p) => whoseJoin(p.identity, p.metadata).agent)),
+      reading: readingOf(remote.filter((p) => whoseJoin(p.identity, p.metadata).agent)),
       ...(transcriber ? { transcribed: !transcriber.pausedBy } : {}),
     });
   };
@@ -590,12 +598,18 @@ async function loadCharacters(room: string): Promise<void> {
 }
 
 /** Add your character to the call (Arugula #2002): control moves the
- * call's worker to its machine. Throws with control's reason. */
+ * call's worker to its machine. The bar says it's joining from now
+ * (`adding`, Arugula #2285). Throws with control's reason. */
 export async function addCallCharacter(key: string): Promise<void> {
   const room = state?.room;
   if (!room) return;
-  await controlCall<CallCharacter>("POST", charactersPath(room), { character: key });
-  await loadCharacters(room);
+  set({ adding: key });
+  try {
+    await controlCall<CallCharacter>("POST", charactersPath(room), { character: key });
+    await loadCharacters(room);
+  } finally {
+    if (state?.room === room && state.adding === key) set({ adding: null });
+  }
 }
 
 /** Take a character off the call: anyone on it may. */

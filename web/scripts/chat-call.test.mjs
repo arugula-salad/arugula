@@ -55,6 +55,19 @@ test("a character that can't speak says why, from its join (Arugula #2102)", asy
   assert.equal(textOnly([{}, { attributes: { text_only: line } }]), line);
 });
 
+test("a character asked on says it's joining, then why it's slow, until it's on with its notes (Arugula #2285)", async () => {
+  const { joiningWords, readingOf } = await import("../src/shared/chat/call-people.ts");
+  const at = { joined: false, reading: false, worker: false, slow: false };
+  assert.equal(joiningWords("Chief", at), "Chief is joining…", "at once, whatever's slow");
+  assert.equal(joiningWords("Chief", { ...at, slow: true }), "Chief is joining: getting its machine ready…", "its worker isn't in the call yet");
+  assert.equal(joiningWords("Chief", { ...at, slow: true, worker: true }), "Chief is joining…", "its worker is in: it's only joining");
+  assert.equal(joiningWords("Chief", { ...at, joined: true, reading: true }), "Chief is reading its notes…");
+  assert.equal(joiningWords("Chief", { ...at, joined: true, worker: true }), null, "on with its notes: nothing to say");
+  assert.equal(readingOf([]), false);
+  assert.equal(readingOf([{ attributes: { stage: "" } }, {}]), false, "cleared once its notes are in");
+  assert.equal(readingOf([{ attributes: { text_only: "x", stage: "reading" } }]), true);
+});
+
 test("the live transcript keeps the newest lines, a line sent again once", () => {
   let lines = [];
   for (let i = 0; i < LINES_KEPT + 5; i++) lines = withLine(lines, { id: `seg_${i}`, name: "Sam", me: false, text: `line ${i}` });

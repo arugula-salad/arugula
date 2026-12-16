@@ -47,7 +47,8 @@ It joins before its pack is read (#2284): the daemon sends it as
 `talker.pack` once it's in (`Talker.packed`). A turn heard before then
 waits for it, `PACK_WAIT_S` at most (`Talker.pack_in`), and is left to the
 session ("One sec.") if it's still not in: it never answers without its
-pack.
+pack. Meanwhile its join's `stage` attribute is `reading`, and the call bar
+says it's reading its notes (#2285).
 
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
@@ -2278,6 +2279,7 @@ class Talker:
         if not start.get("pack_later"):
             self.pack_ready.set()
         self.pack_wait = PACK_WAIT_S
+        self.reading = False  # its join says it's reading its pack (`show_stage`, #2285)
         self.llm_warmed = False
         self.llm, self.speaker, self.out = llm, speaker, out
         self.names = [self.name, *start.get("names", [])]
@@ -2351,6 +2353,9 @@ class Talker:
 
         self.room = rtc.Room()
         await self.room.connect(url, token, rtc.RoomOptions(auto_subscribe=False))
+        if not self.pack_ready.is_set():
+            self.reading = True
+            await self.show_stage()
         if self.speaker:
             await self._publish(self.speaker)
             self.chiming = asyncio.ensure_future(self.chime("join", TONE_DELAY_S))
@@ -2383,7 +2388,18 @@ class Talker:
             repack(self.pack)
         self.pack_ready.set()
         log(f"its pack is in: {msg.get('tokens') or 0} tokens")
+        if self.reading:
+            asyncio.ensure_future(self.show_stage())
         self.warm_llm()
+
+    async def show_stage(self):
+        """Its join's `stage` attribute (#2285): `reading` while its pack
+        isn't in, so the call bar says "Chief is reading its notes…";
+        empty once it is."""
+        try:
+            await self.room.local_participant.set_attributes({"stage": "" if self.pack_ready.is_set() else "reading"})
+        except Exception as e:
+            log(f"the bar wasn't told it's reading its notes: {e!r}")
 
     async def pack_in(self):
         """Whether its pack is in, waiting up to `pack_wait` for it (#2284):
@@ -7031,6 +7047,24 @@ def _pack_tests():
         assert lines(said) == ["I'm here. What do you need?"], said
         t.packed({**pack, "prefix": "another"})
         assert t.pack == "You're Chief.", "its pack comes once"
+
+        # On the call before its pack, its join says it's reading (#2285),
+        # and stops once the pack is in.
+        shown = []
+
+        class Local:
+            async def set_attributes(self, a):
+                shown.append(a)
+
+        class Room:
+            local_participant = Local()
+
+        t = talker([])
+        t.room, t.reading = Room(), True
+        await t.show_stage()
+        t.packed(pack)
+        await asyncio.sleep(0)
+        assert shown == [{"stage": "reading"}, {"stage": ""}], shown
 
         # No pack in time: handed on, and the call hears "One sec.".
         said = []

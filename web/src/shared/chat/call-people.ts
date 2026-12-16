@@ -156,6 +156,28 @@ export function textOnly(joins: { attributes?: Record<string, string> }[]): stri
   return joins.map((j) => j.attributes?.text_only?.trim()).find(Boolean) || null;
 }
 
+/** Whether a character's talker is on the call but still reading its
+ * notes (its pack, Arugula #2285), from its join's `stage` attribute. */
+export function readingOf(joins: { attributes?: Record<string, string> }[]): boolean {
+  return joins.some((j) => j.attributes?.stage === "reading");
+}
+
+/** How long a character is only "joining…" before the bar says why
+ * (Arugula #2285). A warm join is on in about this. */
+export const JOIN_SLOW_MS = 4000;
+
+/** What the bar says of a character asked onto the call until it's on
+ * with its notes (Arugula #2285), or null: "joining…" from the moment it's
+ * asked; once that's been `JOIN_SLOW_MS` (`slow`) with the call's worker
+ * not in the call yet (`worker`), that its machine is getting ready (the
+ * worker starts there, and builds after an update); on the call
+ * (`joined`), while it reads its notes. */
+export function joiningWords(name: string, at: { joined: boolean; reading: boolean; worker: boolean; slow: boolean }): string | null {
+  if (at.joined) return at.reading ? `${name} is reading its notes…` : null;
+  if (at.slow && !at.worker) return `${name} is joining: getting its machine ready…`;
+  return `${name} is joining…`;
+}
+
 /** One line of the live transcript: who said it, as the call shows them. */
 export interface CallLine {
   id: string;

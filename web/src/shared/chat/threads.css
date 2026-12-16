@@ -274,6 +274,7 @@
   cursor: pointer;
 }
 .chat-call-transcribed,
+.chat-call-joining,
 .chat-call-talking,
 .chat-call-person {
   color: var(--ink-dim);
