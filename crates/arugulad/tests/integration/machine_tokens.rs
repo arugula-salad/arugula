@@ -2,8 +2,9 @@
 //! of a device key. The role in the token decides what it may do; a token
 //! for another machine, from another key, out of date or used twice is
 //! refused; remote input off here makes everyone a viewer and closes a
-//! channel that could type; and each channel is in the remote sessions log,
-//! which only the owner reads back (Arugula #1094).
+//! channel that could type; control's word that a sign-in ended closes its
+//! channels (Arugula #2311); and each channel is in the remote sessions
+//! log, which only the owner reads back (Arugula #1094).
 
 // Over the daemon's Unix socket; Windows gets its named pipe in M56 (#219).
 #![cfg(unix)]
@@ -34,8 +35,9 @@ fn issuer() -> SigningKey {
     SigningKey::from_bytes(&[42; 32])
 }
 
-/// A control that publishes the issuer's key and trusts this daemon.
-async fn fake_control(certs: Vec<Cert>) -> String {
+/// A control that publishes the issuer's key and trusts this daemon, and
+/// says on the daemon's relay socket what's sent on `relay`.
+async fn fake_control(certs: Vec<Cert>, relay: tokio::sync::broadcast::Sender<String>) -> String {
     let trust = json!({ "certs": certs, "revocations": [] });
     let jwks = json!({ "keys": [{
         "kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig",
@@ -47,15 +49,35 @@ async fn fake_control(certs: Vec<Cert>) -> String {
         .route("/api/daemon/trust", get(move || async move { Json(trust) }))
         .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
         .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
-        .route("/api/daemon/access", axum::routing::post(|| async { Json(json!({})) }));
+        .route("/api/daemon/access", axum::routing::post(|| async { Json(json!({})) }))
+        .route("/api/relay/dial", get(move |up: axum::extract::WebSocketUpgrade| dial(up, relay.subscribe())));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
     at
 }
 
+/// The daemon's relay socket: what the test sends goes down it as text;
+/// what the daemon sends is read and dropped.
+async fn dial(
+    up: axum::extract::WebSocketUpgrade,
+    mut said: tokio::sync::broadcast::Receiver<String>,
+) -> axum::response::Response {
+    up.on_upgrade(move |ws| async move {
+        let (mut tx, mut rx) = ws.split();
+        tokio::spawn(async move { while let Some(Ok(_)) = rx.next().await {} });
+        while let Ok(t) = said.recv().await {
+            if tx.send(axum::extract::ws::Message::Text(t.into())).await.is_err() {
+                break;
+            }
+        }
+    })
+}
+
 struct Rig {
     d: Daemon,
+    /// Text for the daemon's relay socket, as control would send it.
+    relay: tokio::sync::broadcast::Sender<String>,
     daemon: DeviceKeys,
     control: String,
     /// The account's root and its certificates, the daemon's among them.
@@ -78,7 +100,8 @@ async fn rig() -> Rig {
     let mut cert = Cert::new(&daemon, "a1", Kind::Daemon, "test");
     cert.sign_with(&device);
     let certs = vec![root, cert.clone()];
-    let control = fake_control(certs.clone()).await;
+    let relay = tokio::sync::broadcast::channel(8).0;
+    let control = fake_control(certs.clone(), relay.clone()).await;
     let saved = json!({
         "url": control,
         "trust": { "account": "a1", "root": device.id() },
@@ -91,7 +114,7 @@ async fn rig() -> Rig {
     d.start();
     d.wait_for("joined", || d.get("/api/host")["control_state"]["state"] == "joined");
     d.wait_for("a session", || d.get("/api/panes")[0]["session"].is_u64());
-    Rig { d, daemon, control, root: device.id(), certs }
+    Rig { d, relay, daemon, control, root: device.id(), certs }
 }
 
 fn now() -> u64 {
@@ -340,6 +363,47 @@ async fn remote_input_off_makes_everyone_a_viewer() {
             && closes == 2
             && lines.iter().all(|l| l["account"] == "acct-b" && l["by"] == "token")
     });
+}
+
+/// Arugula #2311: control's word that a sign-in ended (`tokens.ended` on
+/// the relay socket) closes the channels its tokens opened at once, and a
+/// token it names, made before and shown after, opens none. The account's
+/// other sign-ins carry on until control ends them all; a token made after
+/// that is control's word since, and gets in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn control_ending_a_sign_in_closes_its_channels() {
+    let r = rig().await;
+    let k = issuer();
+    r.d.wait_for("the relay socket", || r.d.get("/api/host")["control_state"]["connected"] == true);
+    let sid = |s: &'static str| move |c: &mut Value| c["sid"] = json!(s);
+    let (mut ws, ch, said) = open(&r, token(&r, "owner", "e1", &k, sid("s1"))).await;
+    assert!(refused(&said).is_none());
+    let (mut other_ws, other_ch, said) = open(&r, token(&r, "owner", "e2", &k, sid("s2"))).await;
+    assert!(refused(&said).is_none());
+    let late = token(&r, "owner", "e3", &k, sid("s1"));
+    let ended =
+        |sessions: Value| json!({ "t": "tokens.ended", "account": "acct-b", "sessions": sessions, "before": now() });
+    r.relay.send(ended(json!(["s1"])).to_string()).unwrap();
+    let closed =
+        tokio::time::timeout(Duration::from_secs(5), async { while next(&mut ws, &ch).await.is_some() {} }).await;
+    assert!(closed.is_ok(), "an ended sign-in's channel stayed open");
+    let (_ws, _ch, said) = open(&r, late).await;
+    let no = refused(&said).expect("a token of the ended sign-in");
+    assert!(no.message.contains("ended"), "{}", no.message);
+    assert_eq!(ask(&mut other_ws, &other_ch, 1, "GET", "/api/links").await, 200, "another sign-in's channel");
+    // Every sign-in of the account (`sessions` absent): the other goes too.
+    let mut all = ended(Value::Null);
+    all.as_object_mut().unwrap().remove("sessions");
+    r.relay.send(all.to_string()).unwrap();
+    let closed =
+        tokio::time::timeout(Duration::from_secs(5), async { while next(&mut other_ws, &other_ch).await.is_some() {} })
+            .await;
+    assert!(closed.is_ok(), "a channel stayed open when every sign-in ended");
+    // `iat` is whole seconds: a token made in a later one is let in.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let (mut ws, ch, said) = open(&r, token(&r, "owner", "e4", &k, sid("s3"))).await;
+    assert!(refused(&said).is_none());
+    assert_eq!(ask(&mut ws, &ch, 1, "GET", "/api/links").await, 200);
 }
 
 /// The window key the desktop app makes from the daemon's local token

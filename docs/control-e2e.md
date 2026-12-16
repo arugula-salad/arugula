@@ -97,7 +97,12 @@ terminal traffic is TLS to the relay.
   (`arugula_e2e::checkpoint::advance`) and its lock as control says, and a
   machine token's role comes from control's latest roster when it's made;
   on a machine, a token's role stands in for the roster's while its
-  channel is open. Someone with no device key is listed with the root
+  channel is open. When that changes, or the sign-in a token was made
+  under ends (its `sid`), control says `tokens.ended` on the machine's
+  relay socket (`machine_token::TokensEnded`): the machine closes the
+  channels those tokens opened, direct ones too, and takes none of them
+  again, and a client still let in opens a new one with a new token
+  (Arugula #2311). Someone with no device key is listed with the root
   `-`, which no device chains to. A page that is one of the account's
   devices still signs changes on top of versions it checked, so machines
   from before #1005 keep following the team until it takes a version on
