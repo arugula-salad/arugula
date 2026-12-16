@@ -138,7 +138,7 @@ pub fn compose(p: Pieces) -> AccessView {
     });
 
     // Not here, said plainly: the machines that may call this machine's
-    // agents (`agent_callers`, A2A only) and MCP tokens.
+    // agents (with control's `agents` tokens, A2A only) and MCP tokens.
     notes.push(
         "Not listed: the machines that may call this machine's agents and nothing else, and MCP tokens (`arugula mcp tokens`)."
             .into(),

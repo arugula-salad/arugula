@@ -67,6 +67,12 @@ async fn trust(State(f): State<Fake>) -> Response {
     f.refusal().unwrap_or_else(|| Json(json!({ "certs": [], "revocations": [] })).into_response())
 }
 
+/// Where a machine joined on control's word asks whether control still
+/// knows it (Arugula #2308: every joined machine is).
+async fn push_subs(State(f): State<Fake>) -> Response {
+    f.refusal().unwrap_or_else(|| Json(json!({ "subs": [] })).into_response())
+}
+
 async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
     if let Some(r) = f.refusal() {
         return r;
@@ -99,7 +105,7 @@ fn serve(f: Fake) -> (tokio::runtime::Runtime, String) {
             // Control names the account's own login with its peers (M30),
             // which the daemon keeps as what to call the account.
             .route("/api/daemon/peers", get(|| async { Json(json!({ "a1": { "name": "lex00" } })) }))
-            .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
+            .route("/api/daemon/push-subs", get(push_subs))
             .route("/api/daemon/access", post(|| async { Json(json!({})) }))
             .route("/api/daemon/leave", post(|| async { Json(json!({})) }))
             .route("/api/relay/dial", get(dial))

@@ -1,9 +1,9 @@
 //! M50 (#150): a block through a block channel, as control's block origin
-//! reaches it. A device's channel learns the daemon's clock; a one-off key
-//! with a grant that device signed opens one block, whose requests and
-//! WebSockets are answered by the block listener's proxy; grants that
-//! don't hold are refused in message 2; and closing the block closes its
-//! channel. A daemon with no block flags opens port blocks, and serves them
+//! reaches it. A one-off key with the hub's grant opens one block, whose
+//! requests and WebSockets are answered by the block listener's proxy;
+//! grants that don't hold, a device's among them since device keys went
+//! (Arugula #2308), are refused in message 2; and closing the block closes
+//! its channel. A daemon with no block flags opens port blocks, and serves them
 //! over block channels, while its control has a block domain (PR 4), and
 //! not otherwise. A block grant the hub signs (#1001) opens one block for
 //! one key, for someone who'd get in as the owner, and nothing else.
@@ -20,7 +20,7 @@ use arugula_e2e::{
         Answer, Grant, Hello, Refused,
         wire::{self, ReqHead, ResHead, WsOpen},
     },
-    channel::{Channel, Initiator, Msg, Refusal, Welcome, prologue},
+    channel::{Channel, Initiator, Msg, Refusal, prologue},
 };
 use arugula_testkit::{Daemon, arugulad};
 use axum::{
@@ -222,12 +222,7 @@ async fn a_block_through_its_channel() {
     let dev_port = free_port();
     dev_server(dev_port).await;
 
-    // The device's own channel says the daemon's clock in message 2.
-    let (_ws, _, welcome) = open(&r, &r.device, &[]).await.expect("the device's channel");
-    let now = Welcome::decode(&welcome).expect("a welcome").now;
-    let mine = arugula_e2e::now_ms();
-    assert!(now.abs_diff(mine) < 10_000, "daemon {now}, here {mine}");
-
+    let now = arugula_e2e::now_ms();
     let (status, body) =
         r.d.raw("POST", "/api/blocks", Some(json!({"type": "browser", "config": {"port": dev_port, "path": "/"}})));
     assert_eq!(status, 200, "{body}");
@@ -237,12 +232,9 @@ async fn a_block_through_its_channel() {
     assert_eq!(site_key.len(), 32);
     let block_origin = format!("https://b-{site_key}.blocks.example");
 
-    // A one-off key and a grant for this block, by the daemon's clock.
+    // A one-off key and the hub's grant for this block (#1001).
     let key = DeviceKeys::generate();
-    let grant = |block: &str, expires: u64, by: &DeviceKeys, key: &DeviceKeys| {
-        Hello { grant: Grant::new(by, &r.daemon.id(), block, &key.noise_public, expires) }.encode()
-    };
-    let (mut ws, ch, answer) = open(&r, &key, &grant(&id.to_string(), now + 60_000, &r.device, &key)).await.unwrap();
+    let (mut ws, ch, answer) = open(&r, &key, &block_grant(&r, &id.to_string(), &key, "owner", |_| {})).await.unwrap();
     assert_eq!(Answer::decode(&answer), Ok(()));
 
     // A page, framed only by control's.
@@ -298,17 +290,17 @@ async fn a_block_through_its_channel() {
     assert_eq!((k, s, echo.as_slice()), (wire::MESSAGE, 9, &b"\x00update"[..]));
 
     // Grants that don't hold are refused in message 2, readably, and the
-    // channel closes.
-    let stranger = DeviceKeys::generate();
+    // channel closes (the hub's, `a_block_through_the_hubs_grant`). A grant
+    // one of the account's devices signed, its root's included, lets nobody
+    // in since device keys went (Arugula #2308).
+    let grant = |block: &str, expires: u64, by: &DeviceKeys, key: &DeviceKeys| {
+        Hello { grant: Grant::new(by, &r.daemon.id(), block, &key.noise_public, expires) }.encode()
+    };
     let other = DeviceKeys::generate();
     let block = id.to_string();
     for (payload, want) in [
-        (grant(&block, now - 1, &r.device, &other), Refused::Expired),
-        (grant(&block, now + 60 * 60_000, &r.device, &other), Refused::TooLong),
-        (grant(&block, now + 60_000, &stranger, &other), Refused::Untrusted),
-        (grant("999", now + 60_000, &r.device, &other), Refused::NoBlock),
-        // Someone else's grant: the key it names isn't theirs.
-        (grant(&block, now + 60_000, &r.device, &key), Refused::OtherKey),
+        (grant(&block, now + 60_000, &r.device, &other), Refused::Untrusted),
+        (grant(&block, now + 60_000, &DeviceKeys::generate(), &other), Refused::Untrusted),
         (b"{}".to_vec(), Refused::Malformed),
     ] {
         let (mut ws, _, got) = open(&r, &other, &payload).await.expect("an answer");
@@ -322,18 +314,17 @@ async fn a_block_through_its_channel() {
     assert_eq!(next(&mut ws, &ch).await, None);
 }
 
-/// #913: a device the daemon doesn't trust (yet: approved a moment ago,
-/// say) is told so in message 2, not just hung up on, so a page tries again
-/// the same way instead of falling to a worse route.
+/// #913: a device's key is told it isn't let in in message 2, not just
+/// hung up on, so a page from before tries the way it should instead of
+/// falling to a worse route. The account's own device too, since device
+/// keys went (Arugula #2308).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_device_it_doesnt_trust_hears_so() {
     let r = rig().await;
-    let (_ws, _, said) = open(&r, &DeviceKeys::generate(), &[]).await.expect("an answer, not a hang-up");
-    assert_eq!(Refusal::decode(&said), Some(Refusal::unknown_device()));
-    // Its own device still gets a welcome.
-    let (_ws, _, welcome) = open(&r, &r.device, &[]).await.expect("the device's channel");
-    assert_eq!(Refusal::decode(&welcome), None);
-    assert!(Welcome::decode(&welcome).is_some());
+    for keys in [&DeviceKeys::generate(), &r.device] {
+        let (_ws, _, said) = open(&r, keys, &[]).await.expect("an answer, not a hang-up");
+        assert_eq!(Refusal::decode(&said), Some(Refusal::unknown_device()));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -370,12 +361,8 @@ async fn a_daemon_with_no_block_flags_shows_blocks_through_control_only() {
     assert_eq!(state["src"], "/", "{state}");
     assert_eq!(state["site_key"].as_str().map(str::len), Some(32), "{state}");
 
-    let (_ws, _, welcome) = open(&r, &r.device, &[]).await.expect("the device's channel");
-    let now = Welcome::decode(&welcome).expect("a welcome").now;
     let key = DeviceKeys::generate();
-    let hello =
-        Hello { grant: Grant::new(&r.device, &r.daemon.id(), &id.to_string(), &key.noise_public, now + 60_000) };
-    let (mut ws, ch, answer) = open(&r, &key, &hello.encode()).await.unwrap();
+    let (mut ws, ch, answer) = open(&r, &key, &block_grant(&r, &id.to_string(), &key, "owner", |_| {})).await.unwrap();
     assert_eq!(Answer::decode(&answer), Ok(()));
     let (res, page) =
         fetch(&mut ws, &ch, 1, get_req("/", &[("sec-fetch-mode", "navigate"), ("sec-fetch-dest", "iframe")]), b"")
@@ -431,8 +418,8 @@ async fn a_block_through_the_hubs_grant() {
             .await;
     assert_eq!(res.status, 200);
     assert!(String::from_utf8_lossy(&page).contains("hello"));
-    // The frame's worker and its pages each open a channel with it, as
-    // with a device's grant: it's bound to the key, not taken once.
+    // The frame's worker and its pages each open a channel with it: it's
+    // bound to the key, not taken once.
     let (_ws2, _, again) = open(&r, &key, &grant).await.unwrap();
     assert_eq!(Answer::decode(&again), Ok(()));
 

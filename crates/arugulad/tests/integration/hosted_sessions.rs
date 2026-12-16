@@ -94,14 +94,23 @@ struct Ses {
     stopped: bool,
 }
 
-/// A v1 standing grant under `d`, good for a day from now, as `change`
-/// leaves it, signed by `by`.
+/// A standing grant under `d` by `acct1`, good for a day from now, as
+/// `change` leaves it, confirmed by `by`'s passkey `pk` (DK6: a box takes
+/// no device's signature, Arugula #2308).
 fn signed_grant(d: &Delegation, by: &DeviceKeys, change: impl FnOnce(&mut ProjectGrant)) -> ProjectGrant {
     let now = arugula_e2e::now_ms();
-    let mut g = ProjectGrant::new(d, now, Some(now + 86_400_000));
+    let mut g = ProjectGrant::v2(d, "acct1", now, now + 86_400_000);
     change(&mut g);
-    g.sign_with(by);
+    g.passkey = Some(passkey_over(by, "pk", &g.passkey_challenge(), "https://c.test"));
     g
+}
+
+/// A revoke of the project's grants under `d` by `acct1`, made `at`,
+/// confirmed by `by`'s passkey `pk`.
+fn passkey_revoke(d: &Delegation, running: Running, at: u64, by: &DeviceKeys) -> GrantRevoke {
+    let mut r = GrantRevoke::v3(PROJECT, &d.id(), running, at, "acct1");
+    r.passkey = Some(passkey_over(by, "pk", &r.passkey_challenge(), "https://c.test"));
+    r
 }
 
 /// `by`'s passkey `id` over `challenge`, from `origin`, as
@@ -1946,7 +1955,7 @@ fn a_session_runs_only_under_the_projects_grant() {
     let c = ses('c');
     f.start(&c, "unsigned", prompt(3, "acct1", "hello"));
     wait(&marks, &f, "c refused", || f.state(&c) == "failed");
-    assert!(why_failed(&f, &c).starts_with("grant_unsigned"), "{}", why_failed(&f, &c));
+    assert!(why_failed(&f, &c).starts_with("grant_passkey"), "{}", why_failed(&f, &c));
     assert_eq!(agents(), 0, "no agent started for any of them");
 
     // Past the ones above, which the box has seen.
@@ -1973,7 +1982,7 @@ fn a_revoke_saying_stop_ends_a_session_mid_turn_and_refuses_a_new_one() {
     wait(&marks, &f, "a mid-turn", || f.state(&a) == "working");
     let block = block_of(&f, &a);
     assert!(f.turn_reports(&a).is_empty(), "its turn is still going");
-    let revoke = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Stop, arugula_e2e::now_ms(), &f.root);
+    let revoke = passkey_revoke(&f.delegation, Running::Stop, arugula_e2e::now_ms(), &f.root);
     f.revokes.lock().unwrap().push(revoke);
     wait(&marks, &f, "a stopped", || f.state(&a) == "failed");
     assert!(why_failed(&f, &a).contains("standing grant was revoked"), "{}", why_failed(&f, &a));
@@ -2014,7 +2023,7 @@ fn a_revoke_saying_finish_ends_a_session_when_its_turn_ends() {
     f.queue(&busy, prompt(3, "acct1", "remember plum"));
     assert!(f.turn_reports(&busy).is_empty(), "its turn is still going");
 
-    let revoke = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Finish, arugula_e2e::now_ms(), &f.root);
+    let revoke = passkey_revoke(&f.delegation, Running::Finish, arugula_e2e::now_ms(), &f.root);
     f.revokes.lock().unwrap().push(revoke);
     wait(&marks, &f, "the idle one ended", || f.state(&idle) == "failed");
     assert!(why_failed(&f, &idle).contains("standing grant was revoked"), "{}", why_failed(&f, &idle));
@@ -2189,7 +2198,7 @@ fn a_relayed_stop_ends_a_session_with_control_not_answering() {
     wait(&marks, &f, "the relay", || f.relay.lock().unwrap().is_some());
     let block = block_of(&f, &a);
     f.stalled.store(true, std::sync::atomic::Ordering::SeqCst);
-    let revoke = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Stop, arugula_e2e::now_ms(), &f.root);
+    let revoke = passkey_revoke(&f.delegation, Running::Stop, arugula_e2e::now_ms(), &f.root);
     let op = arugula_control_wire::forge::DaemonOp::RunRevoke(arugula_control_wire::runs::RunRevoke { revoke });
     f.relay(json!({ "t": "op", "id": "r1", "op": op }));
     wait(&marks, &f, "its block closed", || d.raw("GET", &format!("/api/blocks/{block}"), None).0 == 404);
@@ -2246,7 +2255,7 @@ fn a_stop_stops_a_push_and_a_finish_lets_it_land() {
     assert!(runs(&push) && runs(&helper));
     let tokens = f.pushes.lock().unwrap().len();
     assert!(tokens > 0, "it has its token");
-    let stop = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Stop, arugula_e2e::now_ms(), &f.root);
+    let stop = passkey_revoke(&f.delegation, Running::Stop, arugula_e2e::now_ms(), &f.root);
     f.revokes.lock().unwrap().push(stop);
     wait(&marks, &f, "a ended", || f.state(&a) == "failed");
     wait(&marks, &f, "the push killed", || !runs(&push));
@@ -2262,7 +2271,7 @@ fn a_stop_stops_a_push_and_a_finish_lets_it_land() {
     let b = ses('b');
     f.start(&b, "finished", prompt(2, "acct1", "work README.md NOTES.md"));
     wait(&marks, &f, "b's push under way", || push.exists() && helper.exists());
-    let finish = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Finish, arugula_e2e::now_ms(), &f.root);
+    let finish = passkey_revoke(&f.delegation, Running::Finish, arugula_e2e::now_ms(), &f.root);
     f.revokes.lock().unwrap().push(finish);
     let pulls = f.pulls();
     wait(&marks, &f, "the box to hear it", || f.pulls() > pulls + 2);

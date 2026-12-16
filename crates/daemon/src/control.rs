@@ -2,47 +2,44 @@
 //! in through control's relay.
 //!
 //! `arugulad join URL` makes this daemon's keys (`<state>/daemon.key`),
-//! asks control for a code, and waits until someone approves it from a
-//! device of theirs. Control could hand back an account of its own, so
-//! the daemon checks which account it's in before it pins that root and
-//! saves it all in `<state>/control.json`:
+//! asks control for a code, and waits until a signed-in person adds it,
+//! then saves what control said in `<state>/control.json`. Control decides
+//! who reaches the machine (aru-141): it's joined on control's word
+//! ([`Root::Control`]), pinning no account root.
 //!
 //! - **With a join secret** (#760, when control passes one on): the link
 //!   it prints carries a secret after the code (`#join=CODE.SECRET`), in
-//!   the fragment, which control never sees. The approving device answers
-//!   with a MAC under it over the account and this machine's keys
-//!   ([`arugula_e2e::cert::join_mac`]), and the daemon pins the root when
-//!   it checks out, asking nobody. A wrong one ends the join and drops the
-//!   key; a missing one refuses unless `--account` names the account.
-//! - **Without** (an older control, or `ARUGULA_FEATURES` playing an older
-//!   daemon): it shows the account's fingerprint (its root device's id),
-//!   which the person checks against the device they approved on.
-//! - **Added in one click** (aru-141): a signed-in page adds it with no
-//!   device, and it's saved on control's word with no root pinned. With a
-//!   join secret, the Add answers it too
-//!   ([`arugula_e2e::cert::one_click_mac`], when control passes that on):
-//!   the code alone doesn't add the machine, the whole link does. And
-//!   `--account` names the account it must be, by its id or its root's.
+//!   the fragment, which control never sees. The Add answers it with a MAC
+//!   ([`arugula_e2e::cert::one_click_mac`], or a device approval's
+//!   [`arugula_e2e::cert::join_mac`]), so the code alone doesn't add the
+//!   machine, the whole link does. A wrong one ends the join and drops the
+//!   key.
+//! - **`--account`** names the account it must be, by its id or its root
+//!   device's.
+//! - **`arugulad join --token`** joins with no person at all.
+//!
+//! Before device keys went (Arugula #2308) a code join a device approved
+//! pinned the account's root, and the account's devices got in by their
+//! certificates. Such a file loads joined on control's word now, and an
+//! approval by a device is saved so too: no device's key lets anyone in.
 //!
 //! The running daemon notices the file (within a few seconds), and from
 //! then on:
 //!
-//! - it keeps the account's certificates fresh from control, but decides
-//!   for itself which devices to trust ([`Trust::evaluate`] against the
-//!   pinned root), so control can't add one;
+//! - it lets in channels with control's machine tokens (`e2e.rs`'s
+//!   `serve_token`: people, and other machines, M184 and #1002) and
+//!   read-only links, and refreshes from control what it says: Labs flags
+//!   (#1016), moves, the teams sessions are shared with, and push
+//!   subscriptions;
 //! - it keeps a socket open to control's relay and serves channels over
 //!   it, for clients that can't reach it directly;
 //! - `/e2e` serves the same channels directly (tailnet, LAN).
 //!
-//! When control is down, the last certificates it sent keep working.
 //! `arugulad leave` tells control and removes the file.
 //!
-//! **Joined on control's word** (aru-141, [`Root::Control`]): `arugulad
-//! join --token`, or a join a signed-in person added with one click, pins
-//! no root. Control decides who reaches the machine: no device gets in,
-//! only channels with control's machine tokens (`e2e.rs`'s `serve_token`)
-//! and read-only links, and a refresh takes no certificates, rosters or
-//! peers: only control's Labs flags from `/api/daemon/trust` (#1016).
+//! A hosted machine (M178) is enrolled into one project under its
+//! delegation instead (`crate::hosted::trust::saved_from`), on control's
+//! word too.
 //!
 //! While running, the daemon keeps its standing with control ([`State`],
 //! `/api/host`'s `control_state`, #325): not joined, joined (connected or
@@ -75,7 +72,7 @@ use arugula_control_wire::{
 use arugula_core::Role;
 use arugula_e2e::{
     Cert, DeviceKeys, Kind, Revocation, Trust,
-    cert::{self, Trusted, join_code},
+    cert::{self, join_code},
     checkpoint,
     keys::fingerprint,
     now_ms,
@@ -162,8 +159,7 @@ const DROPPED_RETRY: Duration = Duration::from_secs(600);
 #[serde(try_from = "OnDisk", into = "OnDisk")]
 pub struct Saved {
     pub url: String,
-    /// The account's root this machine pinned when it joined, or none:
-    /// joined on control's word (aru-141).
+    /// Control's word (aru-141), or on a hosted box its delegation's owner.
     pub root: Root,
     /// This machine's own certificate: as its account approved it, or,
     /// joined on control's word, the unsigned one it joined with, with the
@@ -202,12 +198,16 @@ pub struct Saved {
 /// Whose word a machine joined on (aru-141).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Root {
-    /// The account's root device, pinned at join (aru-055): the account's
-    /// devices get in as their certificates chain back to it, and control
-    /// can't add one.
+    /// A hosted box's (M178): the account, or the team's founder, that its
+    /// project's delegation names, as control sent it at enrollment. It
+    /// names the project's account for the runs' grant check
+    /// (`crate::hosted::runs::owners`) and lets nobody in. Before device
+    /// keys went (Arugula #2308) a personal or team machine pinned its
+    /// account's root here too; such a file loads as [`Root::Control`].
     Pinned(Trust),
     /// Joined on control's word, pinning no root (aru-141): `arugulad join
-    /// --token`, or one-click approval. No device gets in; machine-token
+    /// --token`, a one-click Add, a code join, or a machine that pinned a
+    /// root before (Arugula #2308). No device gets in; machine-token
     /// channels and read-only links do.
     Control(ByControl),
 }
@@ -351,23 +351,14 @@ impl Purpose {
 pub struct HostedPin {
     pub cert: arugula_e2e::hosted::HostedCert,
     pub delegation: arugula_e2e::hosted::Delegation,
-    pub revocations: Vec<arugula_e2e::hosted::DelegationRevoke>,
     /// Control's word that the delegation ended: the earliest it's heard. A
     /// refresh never takes it away.
     pub closed: Vec<arugula_e2e::hosted::DelegationClosed>,
     pub purpose: Purpose,
-    /// The project's team, when the delegation's owner is a team: its
-    /// roster checked from the pin, as a team machine's is. None when an
+    /// The project's team, when the delegation's owner is a team: its pin
+    /// and its roster as control last sent it (Arugula #2308). None when an
     /// account owns the project.
     pub team: Option<InTeam>,
-    /// The project owners' browsers and phones that grandfathered app
-    /// windows approved, by account (`arugula_e2e::deploy::check_apply`):
-    /// the first set control sent, and since then only what every later
-    /// refresh also sent; a refresh never adds to it
-    /// (`crate::hosted::trust::saved_from`). `None` until control sends
-    /// one (a box enrolled before takes its first at its next refresh), and
-    /// then no app window counts here.
-    pub legacy_app_children: Option<arugula_e2e::cert::LegacyAppChildren>,
     /// The passkey logs of its project's people, by account, as control
     /// sent them, each only ever extended by a refresh
     /// (`arugula_e2e::passkey::extends`): what a deploy's approval (DK4,
@@ -435,12 +426,6 @@ impl Saved {
         }
     }
 
-    /// The account's own devices, as they check out against the pinned
-    /// root: none when it joined on control's word.
-    pub fn own_devices(&self) -> Trusted {
-        self.trust().map(|t| t.evaluate(&self.certs, &self.revocations)).unwrap_or_default()
-    }
-
     /// The team this machine checks: a team machine's own, or the team
     /// whose project a hosted machine is enrolled under. None for a
     /// personal machine, and for a hosted machine of an account's project.
@@ -456,9 +441,12 @@ impl Saved {
     /// name, else the pinned id; or, joined on control's word, the name
     /// control gave.
     pub fn team_name(&self) -> Option<String> {
-        match (self.team(), self.by_control()) {
-            (Some(t), _) => Some(t.roster.as_ref().map_or(t.pin.team.clone(), |r| r.name.clone())),
-            (None, Some(b)) => b.team.as_ref().map(|t| t.name.clone()),
+        let said = self.by_control().and_then(|b| b.team.as_ref());
+        match (self.team(), said) {
+            (Some(InTeam { roster: Some(r), .. }), _) => Some(r.name.clone()),
+            (Some(t), Some(s)) if s.id == t.pin.team => Some(s.name.clone()),
+            (Some(t), _) => Some(t.pin.team.clone()),
+            (None, Some(s)) => Some(s.name.clone()),
             (None, None) => None,
         }
     }
@@ -568,16 +556,12 @@ struct OnDisk {
 struct OnDiskHosted {
     cert: arugula_e2e::hosted::HostedCert,
     delegation: arugula_e2e::hosted::Delegation,
-    #[serde(default)]
-    revocations: Vec<arugula_e2e::hosted::DelegationRevoke>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     closed: Vec<arugula_e2e::hosted::DelegationClosed>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     deploy: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     builder: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    legacy_app_children: Option<arugula_e2e::cert::LegacyAppChildren>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     passkey_logs: BTreeMap<String, arugula_e2e::passkey::Log>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -595,20 +579,26 @@ impl TryFrom<OnDisk> for Saved {
 
     fn try_from(d: OnDisk) -> anyhow::Result<Self> {
         use arugula_e2e::hosted::Owner;
+        if let (Some(_), None, None) = (&d.trust, &d.by_control, &d.hosted) {
+            return Ok(Self::from_pinned(d));
+        }
         let root = match (d.trust, d.by_control) {
+            // A hosted box: the account or team founder its delegation
+            // names, which lets nobody in.
             (Some(t), None) => Root::Pinned(t),
             (None, Some(b)) => {
-                // Control's word lets nobody in by certificate: a team, a
-                // hosted pin, certificates or peers beside it are a file
-                // something else wrote.
+                // Control's word lets nobody in by certificate: a hosted
+                // pin, or certificates or peers beside it, are a file
+                // something else wrote. A team's pin, roster and names are
+                // control's word too (a move pins one, Arugula #2308).
                 anyhow::ensure!(
-                    d.team.is_none()
-                        && d.hosted.is_none()
+                    d.hosted.is_none()
                         && d.certs.is_empty()
                         && d.revocations.is_empty()
                         && d.peers.is_empty()
-                        && d.shared_teams.is_empty(),
-                    "control.json joined on control's word also holds a team, a hosted pin or certificates; not loading it: {NOT_LOADED}"
+                        && d.team_certs.is_empty()
+                        && d.former_members.is_empty(),
+                    "control.json joined on control's word also holds a hosted pin or certificates; not loading it: {NOT_LOADED}"
                 );
                 Root::Control(b)
             }
@@ -663,11 +653,9 @@ impl TryFrom<OnDisk> for Saved {
                 MachineKind::Hosted(HostedPin {
                     cert: h.cert,
                     delegation: h.delegation,
-                    revocations: h.revocations,
                     closed: h.closed,
                     purpose,
                     team,
-                    legacy_app_children: h.legacy_app_children,
                     passkey_logs: h.passkey_logs,
                     passkey_origins: h.passkey_origins,
                 })
@@ -691,6 +679,48 @@ impl TryFrom<OnDisk> for Saved {
     }
 }
 
+impl Saved {
+    /// A machine that pinned its account's root at join (aru-055), as it
+    /// loads since device keys went (Arugula #2308): joined on control's
+    /// word, as `arugulad join --token` is. It keeps its control, key,
+    /// account and login, the team it's in (its pin, roster, names and
+    /// whether it's locked, which control's next answer replaces) and the
+    /// teams sessions were shared with. Devices' certificates and removals,
+    /// its own, its team's members' and people's, go: nobody gets in by them
+    /// now. Written back as it now is, which a daemon from before can't
+    /// read.
+    fn from_pinned(d: OnDisk) -> Self {
+        let team = d.team.as_ref().map(|pin| wire::JoinedTeam {
+            id: pin.team.clone(),
+            name: d.roster.as_ref().map_or_else(|| pin.team.clone(), |r| r.name.clone()),
+        });
+        let mut s = Self {
+            url: d.url,
+            root: Root::Control(ByControl { at: d.cert.created, team }),
+            cert: d.cert,
+            certs: vec![],
+            revocations: vec![],
+            kind: d.team.map_or(MachineKind::Personal, |pin| {
+                MachineKind::Team(InTeam {
+                    roster: d.roster.filter(|r| r.team == pin.team),
+                    names: d.team_names,
+                    locked: d.locked,
+                    ..InTeam::new(pin)
+                })
+            }),
+            seen: d.seen,
+            peers: Default::default(),
+            shared_teams: d.shared_teams,
+            held_teams: d.held_teams,
+            held_peers: Default::default(),
+            login: d.login,
+            moved_at: d.moved_at,
+        };
+        prune_seen(&mut s);
+        s
+    }
+}
+
 impl From<Saved> for OnDisk {
     fn from(s: Saved) -> Self {
         let (team, hosted) = match s.kind {
@@ -701,11 +731,9 @@ impl From<Saved> for OnDisk {
                 Some(OnDiskHosted {
                     cert: h.cert,
                     delegation: h.delegation,
-                    revocations: h.revocations,
                     closed: h.closed,
                     deploy: h.purpose.deploys(),
                     builder: h.purpose.builds_snapshot(),
-                    legacy_app_children: h.legacy_app_children,
                     passkey_logs: h.passkey_logs,
                     passkey_origins: h.passkey_origins,
                 }),
@@ -779,17 +807,15 @@ pub struct Former {
     pub revocations: Vec<Revocation>,
 }
 
-/// Take a move (#100) if a device of this machine's own account signed
-/// it: into a team, between teams, or back to the account. An owner of
-/// its team (in the roster it checked) may take it out too (#332). Since
-/// aru-141 (Arugula #1004) a move on control's word ([`Move::on_controls_word`])
-/// is taken as control says, as a team's roster is: control decides who
-/// reaches a machine. The new team's roster is fetched from scratch, checked
-/// against the pin as at a join. One no newer than the last it took is a
-/// replay (or the same one again). True if it put the machine into a team
-/// (from none, or from another): the caller turns typing through control
-/// off before the move counts, unless the owner said
-/// ([`remote_input_as_moved`]).
+/// Take a move (#100) on control's word ([`Move::on_controls_word`], aru-141,
+/// Arugula #1004): into a team, between teams, or back to the account,
+/// as control says, as a team's roster is: control decides who reaches a
+/// machine. One a device signed isn't taken: since device keys went
+/// (Arugula #2308) nothing here checks a device's signature. One no newer
+/// than the last it took is a replay (or the same one again). True if it put
+/// the machine into a team (from none, or from another): the caller turns
+/// typing through control off before the move counts, unless the owner
+/// said ([`remote_input_as_moved`]).
 fn take_move(saved: &mut Saved, m: Move) -> bool {
     if m.at <= saved.moved_at {
         return false;
@@ -801,16 +827,8 @@ fn take_move(saved: &mut Saved, m: Move) -> bool {
         return false;
     }
     let by_control = m.on_controls_word();
-    let trusted = saved.own_devices();
-    let own = trusted.get(&m.by).is_some_and(|by| m.signed_for(&saved.cert.device, by));
-    let owner_out = saved
-        .team()
-        .is_some_and(|t| t.roster.as_ref().is_some_and(|r| m.owner_takes_out(&saved.cert.device, r, &t.certs)));
-    if !own && !owner_out && !by_control {
-        warn!(
-            by = m.by,
-            "a move from control isn't signed by this account's devices or its team's owners; ignoring it"
-        );
+    if !by_control {
+        warn!(by = m.by, "a move from control is a device's, not control's word; ignoring it");
         return false;
     }
     let mut into_team = false;
@@ -841,25 +859,28 @@ fn remote_input_as_moved(state_dir: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The account's own certificates and removals, as a refresh takes them
-/// from control: removals only add up, and certificates that would let a
-/// device this machine holds removed back in are refused
-/// ([`checkpoint::refresh_account`]).
-fn take_own(saved: &mut Saved, certs: Vec<Cert>, revocations: Vec<Revocation>, now: u64) {
-    // Joined on control's word: no root to check them against.
-    let Some(trust) = saved.trust().cloned() else { return };
-    let (certs, revocations, refused) = checkpoint::refresh_account(
-        &trust,
-        (certs, revocations),
-        (&saved.certs, &saved.revocations),
-        &mut saved.seen,
-        now,
-    );
-    if refused {
-        warn!("this account's certificates from control would let a removed device back in; keeping the last");
+/// The team's roster, members' names and lock as a refresh takes control's
+/// answer (Arugula #2308): control's word, as a hosted box takes its
+/// project's (`crate::hosted::trust::saved_from`). The newest roster of its
+/// team it sends, when it's newer than the one held, and locked or not as
+/// it says (aru-141, Arugula #1005). Nothing in it is checked against a
+/// device: a roster's signature and members' certificates aren't read.
+fn take_team(saved: &mut Saved, t: wire::TeamAnswer) {
+    let Some(team) = saved.kind.team_mut() else { return };
+    if t.team.as_ref().is_some_and(|p| p.team != team.pin.team) {
+        warn!(team = team.pin.team, "control answered for another team; keeping the one held");
+        return;
     }
-    saved.certs = certs;
-    saved.revocations = revocations;
+    let newest = t.rosters.into_iter().filter(|r| r.team == team.pin.team && r.well_formed()).max_by_key(|r| r.version);
+    if let Some(r) = newest
+        && team.roster.as_ref().is_none_or(|held| r.version > held.version)
+    {
+        team.roster = Some(r);
+    }
+    let mut names = t.names;
+    names.retain(|a, _| team.roster.as_ref().is_some_and(|r| r.member(a).is_some()));
+    team.names = names;
+    team.locked = t.locked;
 }
 
 /// Members' certificates as a refresh takes them: `got` over `held`. A
@@ -867,7 +888,7 @@ fn take_own(saved: &mut Saved, certs: Vec<Cert>, revocations: Vec<Revocation>, n
 /// every removal held, checked from the root the roster held (`roster`)
 /// names for them, or, for someone taken out before (`former`), the root
 /// they had then.
-pub(crate) fn take_members(
+fn take_members(
     held: &AccountCerts,
     roster: Option<&Roster>,
     former: &BTreeMap<String, Former>,
@@ -908,7 +929,7 @@ pub(crate) fn take_members(
 /// Keep only `cur`'s members in `certs`: anyone `prev` had that `cur`
 /// doesn't moves to `former`, with what was held for them, and someone
 /// back in whose certificates were taken leaves it.
-pub(crate) fn retire_members(
+fn retire_members(
     prev: Option<&Roster>,
     cur: Option<&Roster>,
     certs: &mut AccountCerts,
@@ -989,82 +1010,6 @@ pub(crate) fn roster_from(
     let (cur, stopped) = checkpoint::advance(held, history, pin, certs);
     let took = took && cur.as_ref().is_some_and(|c| c.version > after);
     (cur, stopped, took)
-}
-
-/// The team's roster, members' certificates and names, as a refresh
-/// takes control's answer: rosters from the one held, each following the
-/// one before or on control's word ([`roster_from`]); members' removals
-/// only add up.
-fn take_team(saved: &mut Saved, t: wire::TeamAnswer, now: u64) {
-    let Saved { kind, seen, .. } = saved;
-    let Some(team) = kind.team_mut() else { return };
-    let pin = &team.pin;
-    let mut certs = take_members(&team.certs, team.roster.as_ref(), &team.former, t.certs, seen, now);
-    let (cur, stopped, by_control) = roster_from(team.roster.as_ref(), t.rosters, pin, &certs);
-    if let Some(version) = stopped {
-        warn!(version, "a team roster from control doesn't follow the one held; ignoring it");
-    }
-    if by_control && let Some(r) = &cur {
-        info!(version = r.version, "took the team's roster on control's word");
-    }
-    // Keep only the current members' certificates; those taken out are
-    // kept apart, removals and all.
-    retire_members(team.roster.as_ref(), cur.as_ref(), &mut certs, &mut team.former);
-    let mut names = t.names;
-    names.retain(|a, _| cur.as_ref().is_some_and(|r| r.member(a).is_some()));
-    team.roster = cur;
-    team.certs = certs;
-    team.names = names;
-    // Locked or not as control says (aru-141, Arugula #1005): an owner with
-    // no device key locks and unlocks it on control's word. An owner's
-    // signed lock is still kept, for the record.
-    team.lock =
-        checkpoint::take_lock((team.locked, team.lock.as_ref()), t.lock, t.locked, team.roster.as_ref(), &team.certs).1;
-    team.locked = t.locked;
-}
-
-/// People's certificates as a refresh takes them (`got`, by account),
-/// over what was in use (`prev`) and held (`held`); `roots` are the roots
-/// their grants pin. Removals only add up, as the account's own do.
-/// Someone still granted whom control leaves out doesn't get in, but what
-/// was held for them is kept for when control sends them again. In use,
-/// then held.
-fn take_peers(
-    prev: &BTreeMap<String, PeerCerts>,
-    held: &BTreeMap<String, PeerCerts>,
-    mut got: BTreeMap<String, PeerCerts>,
-    roots: &BTreeMap<String, String>,
-    seen: &mut checkpoint::Seen,
-    now: u64,
-) -> (BTreeMap<String, PeerCerts>, BTreeMap<String, PeerCerts>) {
-    let mut still_held = BTreeMap::new();
-    for a in roots.keys() {
-        let Some(old) = prev.get(a).or_else(|| held.get(a)) else { continue };
-        let Some(p) = got.get_mut(a) else {
-            still_held.insert(a.clone(), old.clone());
-            continue;
-        };
-        let new = (std::mem::take(&mut p.certs), std::mem::take(&mut p.revocations));
-        let trust = Trust { account: a.clone(), root: roots[a].clone() };
-        let (c, r, refused) = checkpoint::refresh_account(&trust, new, (&old.certs, &old.revocations), seen, now);
-        if refused {
-            warn!(
-                account = a,
-                "someone's certificates from control would let a removed device back in; keeping the last"
-            );
-        }
-        (p.certs, p.revocations) = (c, r);
-    }
-    // Someone granted with no root pinned: their removals still add up.
-    for (a, p) in got.iter_mut() {
-        checkpoint::stamp(seen, &p.certs, &p.revocations, now);
-        if !roots.contains_key(a)
-            && let Some(old) = prev.get(a).or_else(|| held.get(a))
-        {
-            p.revocations = checkpoint::kept(std::mem::take(&mut p.revocations), &old.revocations);
-        }
-    }
-    (got, still_held)
 }
 
 /// Teams sessions were shared with (M30), as a refresh takes control's
@@ -1182,27 +1127,14 @@ pub struct Pushed {
 pub struct Enrolled {
     pub saved: Saved,
     pub keys: Arc<DeviceKeys>,
-    /// The account's own devices: the owner.
-    pub trusted: Trusted,
-    /// Other people's devices (team members, people shared with), as who.
-    pub others: Vec<(Cert, Principal)>,
-    /// #399: daemons that may call this machine's agents (`/api/a2a/` and
-    /// nothing else), as their account: never the owner, whosever they are.
-    /// This account's own machines and its team's; with `open_agents`,
-    /// every member's of the teams the owner pinned (the A2A-only grant).
-    pub agent_callers: Vec<(Cert, Principal)>,
-    /// M184: on a hosted machine, the project's people's own machines that
-    /// drive it (MCP's `run`, `start_agent`, `read_output`, `show`), as
-    /// their person would be: its owners' and editors' (the owner here),
-    /// never a viewer's. Control routes one only while it holds a live
-    /// `cloud.drive` grant. Empty anywhere else.
-    pub drivers: Vec<(Cert, Principal)>,
     /// #399: this machine offers agents, so its teams' members' daemons get
     /// in to call them (and control is told to route those accounts).
     pub open_agents: bool,
     /// Team members' roles, which count on the sessions in the team's
-    /// projects ([`Acl::role`]): a team owner's too on a person's machine,
-    /// where they're a teammate (Arugula #1180), not the owner.
+    /// projects ([`Acl::role`]), as the roster control sent says (Arugula
+    /// #2308): a team owner's too on a person's machine, where they're a
+    /// teammate (Arugula #1180), not the owner. A member's machine token
+    /// carries their role too, and holds it while its channel is open.
     pub team_roles: HashMap<String, Role>,
     /// Members of teams sessions were shared with, by team, and their role
     /// in it (M30).
@@ -1216,6 +1148,11 @@ pub struct Enrolled {
 }
 
 impl Enrolled {
+    /// Who gets in, from what control said (aru-141, Arugula #2308): nobody
+    /// by a device's certificate. People and other machines come with
+    /// control's machine tokens (`e2e.rs`'s `serve_token`), and read-only
+    /// links with their own keys ([`Control::link`]); this says which roles
+    /// count for them here.
     fn build(saved: Saved, keys: Arc<DeviceKeys>, acl: &Acl, open_agents: bool, team_box: bool) -> Self {
         let team_box = Control::is_team_box_now(&saved, team_box);
         // A deploy's box (M219): nobody gets in, not even the project's
@@ -1224,10 +1161,6 @@ impl Enrolled {
             return Self {
                 saved,
                 keys,
-                trusted: Default::default(),
-                others: vec![],
-                agent_callers: Default::default(),
-                drivers: vec![],
                 open_agents: false,
                 team_roles: HashMap::new(),
                 shared_roles: HashMap::new(),
@@ -1235,110 +1168,32 @@ impl Enrolled {
                 team_box,
             };
         }
-        // Joined on control's word (aru-141): no device gets in, only
-        // machine-token channels (`e2e.rs`'s `serve_token`, which control
-        // decides) and read-only links ([`Control::device`]).
-        if saved.by_control().is_some() {
-            // Teams sessions were shared with: their members' roles, as
-            // control's roster says (aru-141, Arugula #1004), for a machine
-            // token's channel to get in by.
-            let shared_roles = shared_team_roles(&saved, acl);
-            return Self {
-                saved,
-                keys,
-                trusted: Default::default(),
-                others: vec![],
-                agent_callers: Default::default(),
-                drivers: vec![],
-                open_agents,
-                team_roles: HashMap::new(),
-                shared_roles,
-                push: Vec::new(),
-                team_box,
-            };
-        }
-        let trusted = saved.own_devices();
-        let mut others = Vec::new();
-        let mut team_roles = HashMap::new();
-        // A hosted workspace's editors have full use of it, as its owners do
-        // (Jake, 2026-10-21); viewers watch. Team machines keep their roles.
-        // A team's owners own a machine that's the team's; on a person's,
-        // they're teammates (Arugula #1180).
+        // Teams sessions were shared with: their members' roles, as
+        // control's roster says (aru-141, Arugula #1004).
+        let shared_roles = shared_team_roles(&saved, acl);
+        // Its team's members by their roles in the roster control sent
+        // (Arugula #2308), a locked team's owners alone. A hosted
+        // workspace's editors have full use of it, as its owners do (Jake,
+        // 2026-10-21); viewers watch. A team's owners own a machine that's
+        // the team's; on a person's, they're teammates (Arugula #1180).
         let hosted = saved.is_hosted();
         let owns = |account: &str| account == saved.cert.account || hosted || team_box;
+        let mut team_roles = HashMap::new();
         if let Some(t) = saved.team()
             && let Some(r) = &t.roster
         {
-            for m in &r.members {
-                if t.locked && m.role != TeamRole::Owner {
-                    continue;
-                }
-                let who = match m.role {
-                    TeamRole::Owner if owns(&m.account) => Principal::Owner,
-                    TeamRole::Editor if hosted => Principal::Owner,
-                    TeamRole::Owner | TeamRole::Editor | TeamRole::Viewer => {
-                        let role = match m.role {
-                            TeamRole::Owner => Role::Owner,
-                            TeamRole::Editor => Role::Editor,
-                            TeamRole::Viewer => Role::Viewer,
-                        };
-                        team_roles.insert(format!("account:{}", m.account), role);
-                        let name = t.names.get(&m.account).unwrap_or(&m.name).clone();
-                        Principal::User { id: format!("account:{}", m.account), name, pic: None }
-                    }
+            for m in r.members.iter().filter(|m| !t.locked || m.role == TeamRole::Owner) {
+                let role = match m.role {
+                    TeamRole::Owner if owns(&m.account) => continue,
+                    TeamRole::Editor if hosted => continue,
+                    TeamRole::Owner => Role::Owner,
+                    TeamRole::Editor => Role::Editor,
+                    TeamRole::Viewer => Role::Viewer,
                 };
-                for c in r.devices(&m.account, &t.certs).devices.into_values() {
-                    if c.kind.connects() {
-                        others.push((c, who.clone()));
-                    }
-                }
+                team_roles.insert(format!("account:{}", m.account), role);
             }
         }
-        // People sessions were shared with, from the roots their grants pin.
-        for g in acl.list() {
-            let (Some(account), Some(root)) = (g.principal.strip_prefix("account:"), g.root.as_ref()) else { continue };
-            let Some(p) = saved.peers.get(account) else { continue };
-            let t = Trust { account: account.to_owned(), root: root.clone() }.evaluate(&p.certs, &p.revocations);
-            let name = if p.name.is_empty() { g.name.clone() } else { p.name.clone() };
-            for c in t.devices.into_values().filter(|c| c.kind.connects()) {
-                others.push((c, Principal::User { id: g.principal.clone(), name: name.clone(), pic: None }));
-            }
-        }
-        // Teams sessions were shared with (M30): their members, as people.
-        let mut shared_roles: HashMap<String, HashMap<String, Role>> = HashMap::new();
-        for (team, t) in &saved.shared_teams {
-            if !acl.list().iter().any(|g| g.principal == format!("team:{team}")) {
-                continue;
-            }
-            let roles = shared_roles.entry(team.clone()).or_default();
-            for m in &t.roster.members {
-                // This account's own devices are the owner already.
-                if m.account == saved.cert.account || (t.locked && m.role != TeamRole::Owner) {
-                    continue;
-                }
-                let id = format!("account:{}", m.account);
-                roles.insert(id.clone(), if m.role == TeamRole::Viewer { Role::Viewer } else { Role::Editor });
-                let who = Principal::User { id, name: t.names.get(&m.account).unwrap_or(&m.name).clone(), pic: None };
-                for c in t.roster.devices(&m.account, &t.certs).devices.into_values().filter(|c| c.kind.connects()) {
-                    others.push((c, who.clone()));
-                }
-            }
-        }
-        let agent_callers = Self::agent_callers(&saved, &trusted, open_agents);
-        let drivers = Self::drivers(&saved, &trusted);
-        Self {
-            saved,
-            keys,
-            trusted,
-            others,
-            agent_callers,
-            drivers,
-            open_agents,
-            team_roles,
-            shared_roles,
-            push: Vec::new(),
-            team_box,
-        }
+        Self { saved, keys, open_agents, team_roles, shared_roles, push: Vec::new(), team_box }
     }
 
     /// Whether this machine is its team's own: a cloud workspace, or the
@@ -1356,102 +1211,6 @@ impl Enrolled {
     /// stays theirs in control.
     pub(crate) fn owner_role_owns(&self, account: &str) -> bool {
         account == self.saved.cert.account || self.the_teams() || self.saved.team_id().is_none()
-    }
-
-    /// The machines that drive this one (M184): on a hosted machine only,
-    /// the daemons of its project's people who have full use of it (a
-    /// personal project's account; a team's owners and editors, a locked
-    /// team's owners), as the owner, as their browsers are. Their
-    /// requests reach everything here, MCP included.
-    fn drivers(saved: &Saved, trusted: &Trusted) -> Vec<(Cert, Principal)> {
-        if !saved.is_hosted() {
-            return Vec::new();
-        }
-        let mut out: Vec<(Cert, Principal)> = Vec::new();
-        let mut add = |c: Cert| {
-            if c.kind == Kind::Daemon && c.device != saved.cert.device && !out.iter().any(|(o, _)| o.device == c.device)
-            {
-                out.push((c, Principal::Owner));
-            }
-        };
-        for c in trusted.devices.values() {
-            add(c.clone());
-        }
-        if let Some(t) = saved.team()
-            && let Some(r) = &t.roster
-        {
-            for m in &r.members {
-                let full = match m.role {
-                    TeamRole::Owner => true,
-                    TeamRole::Editor => !t.locked,
-                    TeamRole::Viewer => false,
-                };
-                if full {
-                    for c in r.devices(&m.account, &t.certs).devices.into_values() {
-                        add(c);
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// The daemons that may call this machine's agents (#399), each as its
-    /// account. A daemon is never let in as the owner: on a team box every
-    /// owner is `Owner`, and a daemon reaching for agents gets no more than
-    /// the agents.
-    fn agent_callers(saved: &Saved, trusted: &Trusted, open: bool) -> Vec<(Cert, Principal)> {
-        let mut out: Vec<(Cert, Principal)> = Vec::new();
-        let who = |account: &str, name: &str| Principal::User {
-            id: format!("account:{account}"),
-            name: if name.is_empty() { account.to_owned() } else { name.to_owned() },
-            pic: None,
-        };
-        let mut add = |c: Cert, p: Principal| {
-            if c.kind == Kind::Daemon && c.device != saved.cert.device && !out.iter().any(|(o, _)| o.device == c.device)
-            {
-                out.push((c, p));
-            }
-        };
-        let own = who(&saved.cert.account, &saved.login);
-        for c in trusted.devices.values() {
-            add(c.clone(), own.clone());
-        }
-        if let Some(t) = saved.team()
-            && let Some(r) = &t.roster
-        {
-            for m in r.members.iter().filter(|m| !t.locked || m.role == TeamRole::Owner) {
-                let p = who(&m.account, t.names.get(&m.account).unwrap_or(&m.name));
-                for c in r.devices(&m.account, &t.certs).devices.into_values() {
-                    add(c, p.clone());
-                }
-            }
-        }
-        if open {
-            for t in saved.shared_teams.values() {
-                for m in t.roster.members.iter().filter(|m| !t.locked || m.role == TeamRole::Owner) {
-                    let p = who(&m.account, t.names.get(&m.account).unwrap_or(&m.name));
-                    for c in t.roster.devices(&m.account, &t.certs).devices.into_values() {
-                        add(c, p.clone());
-                    }
-                }
-            }
-        }
-        out
-    }
-
-    /// The root an account's devices chain to, as this daemon knows it
-    /// without asking control (#399): its own account's pin, else the root a
-    /// checked roster names for a member (its team's, or a team the owner
-    /// pinned). An account it knows no other way isn't trusted.
-    pub fn known_root(&self, account: &str) -> Option<String> {
-        if let Some(t) = self.saved.trust()
-            && account == t.account
-        {
-            return Some(t.root.clone());
-        }
-        let rosters = self.saved.roster().into_iter().chain(self.saved.shared_teams.values().map(|t| &t.roster));
-        rosters.filter_map(|r| r.member(account)).map(|m| m.root.clone()).next()
     }
 
     /// A team's other owner (#386): an owner here as this machine's own
@@ -1497,16 +1256,20 @@ impl Enrolled {
     }
 
     /// The accounts whose daemons get in for this machine's agents only
-    /// (#399), while it offers some: control routes their daemons, never
-    /// their people.
+    /// (#399), while it offers some: the members of the teams sessions here
+    /// are shared with, as control's rosters say (only owners of a locked
+    /// one). Control mints their machines `agents` tokens for it, never
+    /// their people's.
     fn agent_accounts(&self) -> Vec<String> {
         if !self.open_agents {
             return Vec::new();
         }
         let mut a: Vec<String> = self
-            .agent_callers
-            .iter()
-            .map(|(c, _)| c.account.clone())
+            .saved
+            .shared_teams
+            .values()
+            .flat_map(|t| t.roster.members.iter().filter(|m| !t.locked || m.role == TeamRole::Owner))
+            .map(|m| m.account.clone())
             .filter(|a| *a != self.saved.cert.account)
             .collect();
         a.sort();
@@ -1514,9 +1277,21 @@ impl Enrolled {
         a
     }
 
-    /// Every account outside this one that gets in, for control to route.
+    /// The accounts of its team, as the roster control sent says, for
+    /// control to route (only its owners while it's locked; nobody on a
+    /// deploy's box): they get in with control's tokens, as their roles say.
     fn accounts(&self) -> Vec<String> {
-        let mut a: Vec<String> = self.others.iter().map(|(c, _)| c.account.clone()).collect();
+        if !self.admits_links_and_guests() {
+            return Vec::new();
+        }
+        let Some(t) = self.saved.team() else { return Vec::new() };
+        let Some(r) = &t.roster else { return Vec::new() };
+        let mut a: Vec<String> = r
+            .members
+            .iter()
+            .filter(|m| (!t.locked || m.role == TeamRole::Owner) && m.account != self.saved.cert.account)
+            .map(|m| m.account.clone())
+            .collect();
         a.sort();
         a.dedup();
         a
@@ -1585,10 +1360,6 @@ pub struct Control {
     /// fetched and checked as a shared team's, so their members can be
     /// named; they let no one in.
     team_pins: RwLock<BTreeMap<String, String>>,
-    /// Control's word of delegations that ended, as heard
-    /// (`crate::peer::with_held`): kept here too, so a file that can't be
-    /// written forgets nothing, and one left behind takes nothing back.
-    held_closures: std::sync::Mutex<arugula_e2e::hosted::HeldClosures>,
     /// Invites waiting for their person to be reachable (#233), in
     /// `person-invites.json`: tried again after each refresh, for a day.
     invites: std::sync::Mutex<Vec<Waiting>>,
@@ -1947,7 +1718,6 @@ impl Control {
             published: Default::default(),
             no_relay,
             control_urls: Default::default(),
-            held_closures: Default::default(),
             team_pins: RwLock::new(
                 std::fs::read(state_dir.join(PINS_FILE))
                     .ok()
@@ -2099,10 +1869,6 @@ impl Control {
     }
 
     /// Where `control.json` and the device key live.
-    pub(crate) fn held_closures(&self) -> &std::sync::Mutex<arugula_e2e::hosted::HeldClosures> {
-        &self.held_closures
-    }
-
     pub fn state_dir(&self) -> &Path {
         &self.state_dir
     }
@@ -2576,14 +2342,13 @@ impl Control {
         self.enrolled().is_some_and(|e| e.saved.team().is_some())
     }
 
-    /// Whether someone (by principal id) has devices this daemon lets in
-    /// through control: control routes them here.
+    /// Whether control said at the last refresh that it routes someone (by
+    /// principal id) here: it listed their push subscriptions with a role
+    /// (aru-141, [`Control::taken_subs`]). Who has none isn't known to be
+    /// routed, as on a machine that joined with a token.
     pub fn reaches(&self, id: &str) -> bool {
-        self.enrolled().is_some_and(|e| {
-            e.others
-                .iter()
-                .any(|(c, p)| p.id() == id || (p.is_owner() && id.strip_prefix("account:") == Some(&c.account)))
-        })
+        let Some(account) = id.strip_prefix("account:") else { return false };
+        self.enrolled().is_some_and(|e| e.push.iter().any(|(_, s)| s.account == account))
     }
 
     /// Keep an invite for later (#233): pushed after a refresh that finds
@@ -2756,40 +2521,6 @@ impl Control {
         r.members.iter().filter_map(|m| e.as_owner(&m.account)).collect()
     }
 
-    /// The signing key of a device that may grant a block channel (M50,
-    /// `block_channel.rs`): one of the account's own that opens channels,
-    /// or a co-owner's on a team machine. A block shows whatever its dev
-    /// server does, so as on the block listener, owners only.
-    pub fn block_signer(&self, device: &str) -> Option<[u8; 32]> {
-        let e = self.enrolled()?;
-        let cert = e.trusted.get(device).filter(|c| c.kind.connects()).or_else(|| {
-            e.others.iter().find(|(c, p)| c.device == device && p.is_owner() && c.kind.connects()).map(|(c, _)| c)
-        })?;
-        arugula_e2e::keys::hex32(&cert.sign).ok()
-    }
-
-    /// Whether the device with this Noise key is one of this account's own
-    /// (they chain to the root this machine pinned when it joined): the
-    /// only devices remote input off (aru-141) leaves as they are.
-    pub fn own_device(&self, noise: &[u8]) -> bool {
-        self.enrolled().is_some_and(|e| e.trusted.by_noise(noise).is_some_and(|c| c.kind.connects()))
-    }
-
-    /// [`Control::own_device`], by the device's id.
-    pub fn own_device_id(&self, device: &str) -> bool {
-        self.enrolled().is_some_and(|e| e.trusted.get(device).is_some_and(|c| c.kind.connects()))
-    }
-
-    /// Who a Noise key belongs to, if this daemon lets them in: a device of
-    /// its own account (the owner), a team member's, or someone's a session
-    /// was shared with.
-    /// M184: whether the machine with this key drives this hosted one
-    /// ([`Enrolled::drivers`]), rather than only calling its agents.
-    pub fn drives(&self, noise: &[u8]) -> bool {
-        let key = hex::encode(noise);
-        self.enrolled().is_some_and(|e| e.drivers.iter().any(|(c, _)| c.noise == key))
-    }
-
     /// Whether this machine lets in read-only links and ssh guests: not on
     /// a deploy's box ([`Enrolled::admits_links_and_guests`]). A machine
     /// with no `control.json` (joined to no control) does. One whose file is
@@ -2800,24 +2531,6 @@ impl Control {
             Some(e) => e.admits_links_and_guests(),
             None => !self.state_dir.join(FILE).exists(),
         }
-    }
-
-    pub fn device(&self, noise: &[u8]) -> Option<(Cert, Principal)> {
-        let e = self.enrolled()?;
-        if let Some(c) = e.trusted.by_noise(noise).filter(|c| c.kind.connects()) {
-            return Some((c.clone(), Principal::Owner));
-        }
-        let key = hex::encode(noise);
-        if let Some(found) = e.others.iter().find(|(c, _)| c.noise == key) {
-            return Some(found.clone());
-        }
-        // M184: a project person's machine driving this hosted one.
-        if let Some(found) = e.drivers.iter().find(|(c, _)| c.noise == key) {
-            return Some(found.clone());
-        }
-        // #399: a daemon calling this machine's agents (e2e.rs keeps it to
-        // `/api/a2a/`).
-        e.agent_callers.iter().find(|(c, _)| c.noise == key).cloned()
     }
 
     /// Who a read-only link's key (M19) is: a viewer of the one session its
@@ -2897,8 +2610,6 @@ impl Control {
                 control = e.saved.url,
                 account = e.saved.cert.account,
                 by_control = e.saved.by_control().is_some(),
-                devices = e.trusted.devices.len(),
-                others = e.others.len(),
                 "enrolled in control"
             );
         }
@@ -3029,13 +2740,7 @@ impl Control {
         let wrote = (changed || self.unsaved.load(std::sync::atomic::Ordering::SeqCst)) && self.save_or_say(&saved);
         let next = Enrolled::build(saved, e.keys.clone(), &self.acl, self.open_agents(), self.said_team_box());
         let took_ms = took.elapsed().as_millis() as u64;
-        info!(
-            devices = next.trusted.devices.len(),
-            others = next.others.len(),
-            changed,
-            took_ms,
-            "hosted: project refreshed"
-        );
+        info!(people = next.accounts().len(), changed, took_ms, "hosted: project refreshed");
         self.install(Some(next));
         self.refreshed.send_modify(|n| *n = (*n).max(number));
         Ok(wrote)
@@ -3104,6 +2809,18 @@ impl Control {
             info!(from = saved.url, to, "control moved; following it");
             saved.url = to;
         }
+        // Its team's roster (Arugula #2308): who its members are and their
+        // roles, as control says, for whom it lists as reading its panes'
+        // threads and whom control routes. A machine joined into a team
+        // with a token holds no pin, and asks for none.
+        if saved.team().is_some() {
+            let since = saved.roster().map_or(0, |r| r.version);
+            match self.get::<wire::TeamAnswer>(e, &wire::TeamQuery::path(since, &self.features())).await {
+                Ok(t) => take_team(&mut saved, t),
+                Err(err) if err.is::<Refused>() || err.is::<Removed>() => return Err(err),
+                Err(err) => tracing::debug!(error = %err, "control said nothing of this machine's team"),
+            }
+        }
         // People and teams sessions here are shared with (aru-141, Arugula
         // #1004): asking control about them is what offers a share to
         // someone it doesn't route here yet, and what has it route a team's
@@ -3133,7 +2850,9 @@ impl Control {
                 tracing::debug!(error = %err, "control said nothing of the people sessions here are shared with")
             }
         }
-        let pins: BTreeMap<String, TeamPin> = self
+        // And those the owner's browser pinned (#233), for naming their
+        // members; they let nobody in.
+        let mut pins: BTreeMap<String, TeamPin> = self
             .acl
             .list()
             .iter()
@@ -3142,6 +2861,11 @@ impl Control {
                 Some((team.to_owned(), team_pin(team, g.root.as_deref()?)?))
             })
             .collect();
+        for (team, root) in self.team_pins() {
+            if let Some(p) = team_pin(&team, &root) {
+                pins.entry(team).or_insert(p);
+            }
+        }
         if !pins.is_empty() {
             let ids: Vec<&str> = pins.keys().map(String::as_str).collect();
             match self
@@ -3211,125 +2935,18 @@ impl Control {
         Ok(true)
     }
 
-    /// Fetch certificates (the account's, the team's, people's shared
-    /// with); keep what checks out against what this daemon pinned. True
-    /// if it saved `control.json` (something changed).
+    /// Ask control what's changed: a hosted box's project, or what control
+    /// says of a machine joined on its word. True if it saved
+    /// `control.json` (something changed).
     async fn refresh(&self) -> anyhow::Result<bool> {
         let Some(e) = self.enrolled() else { return Ok(false) };
         let number = self.started.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if e.saved.is_hosted() {
             return self.refresh_hosted(&e, number).await;
         }
-        if e.saved.by_control().is_some() {
-            return self.refresh_by_control(&e, number).await;
-        }
-        let took = std::time::Instant::now();
-        let moved_to = self.where_control_is(&e.saved.url).await;
-        // This machine's version, OS and arch (M100): control keeps them on
-        // its row. An older control ignores them.
-        let own: wire::TrustAnswer = self.get(&e, &self.trust_query()).await?;
-        self.take_flags(own.flags.as_ref());
-        self.team_box.store(own.team_box, std::sync::atomic::Ordering::SeqCst);
-        let mut saved = e.saved.clone();
-        if let Some(to) = moved_to {
-            info!(from = saved.url, to, "control moved; following it");
-            saved.url = to;
-        }
-        // The round of looking what this refresh brings is stamped with.
-        let now = saved.seen.next();
-        take_own(&mut saved, own.certs, own.revocations, now);
-        if let Some(m) = own.moved
-            && take_move(&mut saved, m)
-        {
-            remote_input_as_moved(&self.state_dir)?;
-        }
-
-        if saved.team().is_some() {
-            let since = saved.roster().map_or(0, |r| r.version);
-            let t: wire::TeamAnswer = self.get(&e, &wire::TeamQuery::path(since, &self.features())).await?;
-            take_team(&mut saved, t, now);
-        }
-
-        // People sessions here are shared with.
-        let accounts: Vec<String> =
-            self.acl.list().iter().filter_map(|g| g.principal.strip_prefix("account:").map(str::to_owned)).collect();
-        // The account's own login comes with them (M30): what to call it.
-        let own = saved.cert.account.clone();
-        let mut peers: BTreeMap<String, PeerCerts> = self
-            .get(&e, &wire::PeersQuery::path(&[own.clone()].iter().chain(&accounts).cloned().collect::<Vec<_>>()))
-            .await?;
-        saved.login = peers.get(&own).map(|p| p.name.clone()).unwrap_or_default();
-        peers.retain(|a, _| accounts.contains(a));
-        let roots: BTreeMap<String, String> = self
-            .acl
-            .list()
-            .iter()
-            .filter_map(|g| Some((g.principal.strip_prefix("account:")?.to_owned(), g.root.clone()?)))
-            .collect();
-        (saved.peers, saved.held_peers) =
-            take_peers(&e.saved.peers, &e.saved.held_peers, peers, &roots, &mut saved.seen, now);
-
-        // Teams sessions were shared with (M30): each roster checked from
-        // the founder the grant pinned. And those the owner's browser
-        // pinned (#233), checked the same way, for naming their members.
-        let mut pins: BTreeMap<String, TeamPin> = self
-            .acl
-            .list()
-            .iter()
-            .filter_map(|g| {
-                let team = g.principal.strip_prefix("team:")?;
-                Some((team.to_owned(), team_pin(team, g.root.as_deref()?)?))
-            })
-            .collect();
-        for (team, root) in self.team_pins() {
-            if let Some(p) = team_pin(&team, &root) {
-                pins.entry(team).or_insert(p);
-            }
-        }
-        let got: BTreeMap<String, wire::SharedTeamAnswer> = if pins.is_empty() {
-            BTreeMap::new()
-        } else {
-            let ids: Vec<&str> = pins.keys().map(String::as_str).collect();
-            self.get(&e, &wire::TeamsQuery::path(&ids, &self.features())).await?
-        };
-        (saved.shared_teams, saved.held_teams) =
-            take_shared(&e.saved.shared_teams, &e.saved.held_teams, &pins, got, &mut saved.seen, now);
-        prune_seen(&mut saved);
-        saved.seen.settle(now);
-
-        let changed = saved.shared_teams != e.saved.shared_teams
-            || saved.seen != e.saved.seen
-            || saved.held_teams != e.saved.held_teams
-            || saved.held_peers != e.saved.held_peers
-            || saved.url != e.saved.url
-            || saved.login != e.saved.login
-            || saved.moved_at != e.saved.moved_at
-            || saved.kind != e.saved.kind
-            || saved.certs != e.saved.certs
-            || saved.revocations != e.saved.revocations
-            || saved.peers != e.saved.peers;
-        let wrote = (changed || self.unsaved.load(std::sync::atomic::Ordering::SeqCst)) && self.save_or_say(&saved);
-        let mut next = Enrolled::build(saved, e.keys.clone(), &self.acl, self.open_agents(), self.said_team_box());
-        if next.trusted.get(&next.saved.cert.device).is_none() {
-            warn!("this daemon's own certificate no longer checks out (revoked?)");
-        }
-        // Who gets in first: control hands over only the subscriptions of
-        // people it knows this daemon serves (#232), so someone just
-        // granted is reachable after this refresh, not the next.
-        self.publish(&next).await;
-        next.push = self.push_subs(&next).await;
-        // From the start, control's answers included.
-        let took_ms = took.elapsed().as_millis() as u64;
-        info!(
-            devices = next.trusted.devices.len(),
-            others = next.others.len(),
-            changed,
-            took_ms,
-            "certificates refreshed"
-        );
-        self.install(Some(next));
-        self.refreshed.send_modify(|n| *n = (*n).max(number));
-        Ok(wrote)
+        // Every other machine is joined on control's word (aru-141), one
+        // that pinned a root before included (Arugula #2308).
+        self.refresh_by_control(&e, number).await
     }
 
     /// Notify people through control (M21): every subscription it takes
@@ -3797,13 +3414,6 @@ impl Control {
     pub async fn doc_probe(&self, url: &str) -> Result<u16, String> {
         let res = self.http.get(url).send().await.map_err(|e| format!("can't reach control: {e}"))?;
         Ok(res.status().as_u16())
-    }
-
-    /// Subscriptions control has for the people this daemon serves, and
-    /// whose they are ([`Control::taken_subs`]).
-    async fn push_subs(&self, e: &Enrolled) -> Vec<(Principal, PushSub)> {
-        let Ok(got) = self.get::<wire::PushSubs>(e, wire::PUSH_SUBS).await else { return Vec::new() };
-        Self::taken_subs(e, got)
     }
 
     /// Those of `got` this daemon pushes to, and whose they are: each is
@@ -4312,8 +3922,9 @@ pub struct Removed {
     pub kept: String,
     /// The new key's fingerprint.
     pub new_key: String,
-    /// The account it was in (its root device), to rejoin it without
-    /// asking the person to check its fingerprint again.
+    /// The account it was in (its id, as [`Approved::is_account`] takes
+    /// one on control's word), to rejoin it without asking the person to
+    /// check its fingerprint again.
     #[serde(skip)]
     pub root: Option<String>,
 }
@@ -4347,7 +3958,7 @@ fn retire(state_dir: &Path, r: &mut Removed) -> anyhow::Result<()> {
         r.old_key = fingerprint(&k.id());
     }
     if let Ok(Some(s)) = read_saved(state_dir) {
-        r.root = s.trust().map(|t| t.root.clone());
+        r.root = Some(s.cert.account).filter(|a| !a.is_empty());
     }
     let kept = state_dir.join(format!("{KEY_FILE}.removed-{ms}"));
     std::fs::rename(&key, &kept).with_context(|| format!("setting {} aside", key.display()))?;
@@ -4905,37 +4516,17 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
         let (saved, joined) = saved_by_control(&url, &ask, j)?;
         return Ok(Approved { saved, joined, check: AccountCheck::Control, control_root: j.root.clone() });
     }
+    // Approved by a device: since device keys went (Arugula #2308) it's
+    // saved on control's word too, pinning no root, the account and team
+    // as control's answer has them. The join secret's MAC still says the
+    // approval came from a page that had the whole link.
     let (cert, trust) = got.cert.zip(got.trust).context("control approved it but sent no certificate")?;
     if !cert.same_request(&ask) {
         bail!("control sent back a certificate for a different key; not joining");
     }
-    let trusted = trust.evaluate(&got.certs, &got.revocations);
-    // Which check failed, if one did (#327).
-    if let Some(r) = trust.refusal(&got.certs, &got.revocations, &cert) {
-        bail!("the approval doesn't check out against the account's devices: {}; not joining", r.check());
+    if cert.account != trust.account || cert.account.is_empty() {
+        bail!("control approved this machine into no account, or into two; not joining");
     }
-    let mut all = got.certs.clone();
-    all.push(cert.clone());
-    let approver = trusted.get(&cert.approver);
-    // A team is pinned only if the approving device chose it (#100):
-    // control can't make a machine a team's on its own.
-    let pin = match &got.team {
-        Some(t) => {
-            let pin =
-                TeamPin { team: t.team.clone(), founder: t.founder.clone(), founder_root: t.founder_root.clone() };
-            let sig = t.sig.as_deref().unwrap_or_default();
-            if !approver.is_some_and(|a| pin.join_signed_by(&cert.device, a, sig)) {
-                bail!(
-                    "control put this machine in the team {}, but the approving device didn't sign that; not joining",
-                    t.name
-                );
-            }
-            Some(pin)
-        }
-        None => None,
-    };
-    // The account it's in is the approving device's, not control's word
-    // (#760): one guess per code, so a wrong MAC ends this join and its key.
     let check = match (&secret, &got.mac) {
         (None, _) => AccountCheck::Unasked,
         (Some(_), None) => AccountCheck::Missing,
@@ -4947,13 +4538,21 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
             );
         }
     };
+    let team = got.team.as_ref().map(|t| wire::JoinedTeam { id: t.team.clone(), name: t.name.clone() });
     let saved = Saved {
         url: url.clone(),
-        root: Root::Pinned(trust.clone()),
-        cert: cert.clone(),
-        certs: all,
-        revocations: got.revocations,
-        kind: pin.map_or(MachineKind::Personal, |p| MachineKind::Team(InTeam::new(p))),
+        root: Root::Control(ByControl { at: now_ms(), team }),
+        cert: Cert { account: trust.account.clone(), ..ask.clone() },
+        certs: vec![],
+        revocations: vec![],
+        kind: match &got.team {
+            Some(t) => MachineKind::Team(InTeam::new(TeamPin {
+                team: t.team.clone(),
+                founder: t.founder.clone(),
+                founder_root: t.founder_root.clone(),
+            })),
+            None => MachineKind::Personal,
+        },
         seen: Default::default(),
         peers: Default::default(),
         shared_teams: Default::default(),
@@ -4967,12 +4566,13 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
             Some(t) => format!("the team {}", t.name),
             None => "your account".into(),
         },
-        approver: approver.map(|c| c.name.clone()).unwrap_or_default(),
+        // Its name, for the log: nothing is checked by it.
+        approver: got.certs.iter().find(|c| c.device == cert.approver).map(|c| c.name.clone()).unwrap_or_default(),
         not_team: team_name.filter(|_| got.team.is_none()),
         key: fingerprint(&cert.device),
         account: fingerprint(&trust.root),
     };
-    Ok(Approved { saved, joined, check, control_root: None })
+    Ok(Approved { saved, joined, check, control_root: Some(trust.root.clone()) })
 }
 
 /// A one-click Add with no answer to this machine's secret.
@@ -5745,7 +5345,11 @@ pub(crate) mod tests {
         assert!(!a.is_account(&mine) && a.is_account(&fingerprint(&root.device)));
 
         join(&url, "box", None, Some(&fingerprint(&root.device)), &dir).await.unwrap();
-        assert_eq!(read_saved(&dir).unwrap().unwrap().trust().unwrap().root, root.device);
+        assert_eq!(
+            read_saved(&dir).unwrap().unwrap().cert.account,
+            root.account,
+            "saved on control's word, Arugula #2308"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -5863,7 +5467,11 @@ pub(crate) mod tests {
         let a = join_finish(p).await.unwrap();
         assert_eq!(a.check, AccountCheck::Proven);
         a.save(&dir).unwrap();
-        assert_eq!(read_saved(&dir).unwrap().unwrap().trust().unwrap().root, proot.device);
+        assert_eq!(
+            read_saved(&dir).unwrap().unwrap().cert.account,
+            proot.account,
+            "saved on control's word, Arugula #2308"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6139,7 +5747,6 @@ pub(crate) mod tests {
         assert_eq!(back.login, "sam");
         assert_eq!(serde_json::to_value(&back).unwrap(), v, "written as read");
         assert_eq!(back.enrollment(), format!("control:{}:{}", keys.id(), back.by_control().unwrap().at));
-        assert!(back.own_devices().devices.is_empty());
         assert_eq!(kind_name(&back), ("account", "sam".to_owned()));
 
         // A team control named, for what to call it; still nobody checked.
@@ -6149,16 +5756,18 @@ pub(crate) mod tests {
         assert!(back.team().is_none() && matches!(back.kind, MachineKind::Personal));
         assert_eq!(whose(&back), "the team Crew");
 
-        // An old daemon's file: loads pinned, and is written back unchanged.
+        // A file that pinned the account's root (Arugula #2308): loads on
+        // control's word, with its key, account and login, and is written
+        // back so.
         let old = saved_for("https://control.example", "lex00");
         let ov = serde_json::to_value(&old).unwrap();
         assert!(ov.get("by_control").is_none() && ov.get("trust").is_some(), "{ov}");
-        let mut text = ov.clone();
-        text.as_object_mut().unwrap().remove("seen");
-        let loaded: Saved = serde_json::from_value(text).unwrap();
-        assert_eq!(loaded.root, old.root);
-        assert_eq!(loaded.enrollment(), old.cert.sig);
-        assert_eq!(serde_json::to_value(&loaded).unwrap(), ov);
+        let loaded: Saved = serde_json::from_value(ov.clone()).unwrap();
+        assert_eq!(loaded.root, Root::Control(ByControl { at: old.cert.created, team: None }));
+        assert_eq!((&loaded.cert, loaded.login.as_str(), &loaded.url), (&old.cert, "lex00", &old.url));
+        assert!(loaded.certs.is_empty() && loaded.peers.is_empty());
+        let lv = serde_json::to_value(&loaded).unwrap();
+        assert!(lv.get("trust").is_none() && lv["certs"] == serde_json::json!([]), "{lv}");
 
         // Neither, both, or control's word beside what only a root checks.
         let refused = |v: serde_json::Value| serde_json::from_value::<Saved>(v).expect_err("refused").to_string();
@@ -6173,6 +5782,9 @@ pub(crate) mod tests {
         assert!(refused(certs).contains("on control's word also holds"));
         let mut team = v.clone();
         team["team"] = serde_json::json!({ "team": "t1", "founder": "f", "founder_root": "r" });
+        let moved: Saved = serde_json::from_value(team.clone()).expect("a team a move on control's word pinned");
+        assert_eq!(moved.team_id().as_deref(), Some("t1"));
+        team["team_certs"] = serde_json::json!({ "a": [[], []] });
         assert!(refused(team).contains("on control's word also holds"));
 
         // Control adding some other machine isn't joined.
@@ -6238,7 +5850,6 @@ pub(crate) mod tests {
         assert_eq!(roles.get("account:k"), Some(&Role::Editor));
         assert_eq!(roles.get("account:v"), Some(&Role::Viewer));
         assert_eq!(roles.len(), 3, "not its own account: {roles:?}");
-        assert!(e.others.is_empty(), "no devices of anyone's");
         assert_eq!(let_in(&e, &acl), ["f", "k", "p", "v"]);
         acl.set_shared_teams(e.shared_roles.clone());
         // A team's share counts while the session is in its project
@@ -6250,9 +5861,9 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// aru-141: joined on control's word, no device gets in, not even the
-    /// account's own browser, and nor do the people sessions are shared
-    /// with; a read-only link's key does (machine tokens are `e2e.rs`'s).
+    /// aru-141: joined on control's word, nobody gets in by a roster or a
+    /// grant's pinned root; a read-only link's key does (machine tokens
+    /// are `e2e.rs`'s, and no device's key gets in anywhere, Arugula #2308).
     #[tokio::test]
     async fn joined_on_controls_word_admits_only_links() {
         let dir = std::env::temp_dir().join(format!("arugula-by-control-{}", std::process::id()));
@@ -6269,14 +5880,10 @@ pub(crate) mod tests {
         let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
         c.install(Some(Enrolled::build(saved, Arc::new(keys), &acl, false, false)));
         let e = c.enrolled().expect("enrolled");
-        assert!(e.trusted.devices.is_empty() && e.others.is_empty() && e.drivers.is_empty());
-        assert!(e.agent_callers.is_empty() && e.team_roles.is_empty() && e.accounts().is_empty());
+        assert!(e.team_roles.is_empty() && e.accounts().is_empty() && e.agent_accounts().is_empty());
         assert_eq!(c.account().as_deref(), Some("acct1"));
-        let (_, browser) = device("acct1", Kind::Browser);
         let noise = |c: &Cert| hex::decode(&c.noise).unwrap();
-        assert!(c.device(&noise(&browser)).is_none(), "the account's own browser isn't let in");
-        assert!(c.device(&noise(&friend)).is_none(), "nor someone a session is shared with");
-        assert!(c.device(&link).is_none(), "a link's key isn't a device's (#2307)");
+        assert!(c.link(&noise(&friend)).is_none(), "someone a session is shared with isn't a link");
         let who = c.link(&link).expect("a link's key is let in");
         assert!(matches!(who, Principal::User { .. }) && who.id().starts_with("link:"), "{who:?}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -6321,8 +5928,6 @@ pub(crate) mod tests {
         acl: Arc<Acl>,
         bea: DeviceKeys,
         phone: p256::SecretKey,
-        /// The account's root device's keys.
-        root: DeviceKeys,
     }
 
     /// Enrolled in account `a1` at a [`Fake`]; `b1` (Bea) has an account,
@@ -6455,9 +6060,9 @@ pub(crate) mod tests {
         dkeys.save(&dir.join(KEY_FILE)).unwrap();
         let saved = Saved {
             url,
-            root: Root::Pinned(Trust { account: "a1".into(), root: aroot.device.clone() }),
+            root: Root::Control(ByControl { at: 1, team: None }),
             cert: dcert,
-            certs: vec![aroot],
+            certs: vec![],
             revocations: vec![],
             kind: MachineKind::Personal,
             seen: Default::default(),
@@ -6470,7 +6075,7 @@ pub(crate) mod tests {
         };
         write_saved(&dir, &saved).unwrap();
         let acl = Arc::new(Acl::open(&dir));
-        Rig { dir, fake, hold, at_peers, acl, bea, phone, root: akeys }
+        Rig { dir, fake, hold, at_peers, acl, bea, phone }
     }
 
     impl Rig {
@@ -6827,7 +6432,6 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("arugula-push-signed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let e = Enrolled::build(saved, Arc::new(dk), &Acl::open(&dir), false, false);
-        assert!(e.trusted.get(&root.device).is_some(), "the root's a device this machine trusts");
         let sub = |account: &str, endpoint: &str| PushSub {
             v: 1,
             account: account.into(),
@@ -6990,39 +6594,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
-    /// A removal a refresh learns counts at once, even when `control.json`
-    /// can't be written: the daemon doesn't keep the older trust.
-    #[tokio::test]
-    async fn a_removal_counts_though_saving_it_fails() {
-        let r = rig("save-fails").await;
-        let (_, phone) = {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, "a1", Kind::Browser, "phone");
-            c.sign_with(&r.root);
-            (k, c)
-        };
-        r.fake.lock().unwrap().own.push(phone.clone());
-        let c = Control::new(&r.dir, vec![], String::new(), r.acl.clone(), false);
-        c.refresh().await.unwrap();
-        assert!(c.enrolled().unwrap().trusted.get(&phone.device).is_some());
-        // control.json can't be replaced now (a directory stands in its way).
-        let before = std::fs::read(r.dir.join(FILE)).unwrap();
-        std::fs::remove_file(r.dir.join(FILE)).unwrap();
-        std::fs::create_dir(r.dir.join(FILE)).unwrap();
-        r.fake.lock().unwrap().revocations.push(Revocation::new("a1", &phone.device, &r.root));
-        let _ = c.refresh().await;
-        assert!(c.enrolled().unwrap().trusted.get(&phone.device).is_none(), "the removed phone still counts");
-        // Writable again, with the older file in place: the next refresh,
-        // though it finds nothing new, saves; a restart then holds the
-        // removal.
-        std::fs::remove_dir(r.dir.join(FILE)).unwrap();
-        std::fs::write(r.dir.join(FILE), before).unwrap();
-        c.refresh().await.unwrap();
-        let restarted = read_saved(&r.dir).unwrap().unwrap();
-        assert!(restarted.own_devices().get(&phone.device).is_none(), "a restart brings back the removed phone");
-        let _ = std::fs::remove_dir_all(&r.dir);
-    }
-
     /// Only a refresh that went through counts (#232): not a reload or a
     /// change of trust (`changed`), and not one that failed. With control
     /// unreachable, `refresh_now` gives up after the timeout.
@@ -7148,6 +6719,7 @@ pub(crate) mod tests {
         let app = Router::new()
             .route("/control.json", get(|| async { Json(serde_json::json!({ "daemon_auth": 2 })) }))
             .route("/api/daemon/trust", get(move || async move { gone(None) }))
+            .route("/api/daemon/push-subs", get(move || async move { gone(None) }))
             .route(
                 "/api/join",
                 post(move |Json(b): Json<serde_json::Value>| async move {
@@ -7187,7 +6759,7 @@ pub(crate) mod tests {
         assert_eq!(r.by.as_deref(), Some("laptop"));
         assert_eq!(r.at, Some(1_790_000_000_000));
         assert_eq!(r.old_key, fingerprint(&old.id()));
-        assert_eq!(r.root.as_deref(), Some(root.device.as_str()));
+        assert_eq!(r.root.as_deref(), Some("a"));
         let new = DeviceKeys::load(&dir.join(KEY_FILE)).unwrap();
         assert_ne!(new.id(), old.id());
         assert_eq!(r.new_key, fingerprint(&new.id()));
@@ -7214,7 +6786,7 @@ pub(crate) mod tests {
         join(&url, "box", None, None, &dir).await.unwrap();
         let now = read_saved(&dir).unwrap().unwrap();
         assert_ne!(now.cert.device, old.id());
-        assert_eq!(now.trust().unwrap().root, root.device);
+        assert_eq!(now.cert.account, "a");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7262,44 +6834,19 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #100: a move signed by the account's own device is taken; one by
-    /// anyone else, or an older one control replays, isn't.
+    /// Arugula #2308: a move a device signed isn't taken, the account's own
+    /// root's included: nothing here checks a device's signature now. One
+    /// on control's word is
+    /// (`a_daemon_takes_a_move_on_controls_word`).
     #[test]
-    fn a_daemon_takes_only_newer_moves_its_account_signed() {
+    fn a_daemon_takes_no_move_a_device_signed() {
         let (keys, root) = device("a", Kind::Browser);
-        let (_, daemon) = device("a", Kind::Daemon);
-        let (mkeys, mallory) = device("m", Kind::Browser);
-        let mut saved = Saved {
-            url: String::new(),
-            root: Root::Pinned(Trust { account: "a".into(), root: root.device.clone() }),
-            cert: daemon.clone(),
-            certs: vec![root.clone()],
-            revocations: vec![],
-            kind: MachineKind::Personal,
-            seen: Default::default(),
-            peers: Default::default(),
-            shared_teams: Default::default(),
-            held_teams: Default::default(),
-            held_peers: Default::default(),
-            login: String::new(),
-            moved_at: 0,
-        };
+        let (_, saved) = by_control(None);
+        let mut saved = Saved { cert: Cert { account: "a".into(), ..saved.cert.clone() }, ..saved };
         let pin = TeamPin { team: "t1".into(), founder: "a".into(), founder_root: root.device.clone() };
-        let d = daemon.device.as_str();
-
-        take_move(&mut saved, mv(&mkeys, &mallory, d, Some(&pin), 5));
-        assert_eq!(saved.team_pin(), None, "not by someone else");
-        take_move(&mut saved, mv(&keys, &root, "other", Some(&pin), 5));
-        assert_eq!(saved.team_pin(), None, "not one signed for another machine");
-
-        let into = mv(&keys, &root, d, Some(&pin), 5);
-        take_move(&mut saved, into.clone());
-        assert_eq!((saved.team_pin(), saved.moved_at), (Some(&pin), 5));
-        take_move(&mut saved, mv(&keys, &root, d, None, 9));
-        assert_eq!((saved.team_pin(), saved.moved_at), (None, 9));
-        // Control replays the move into the team: too old.
-        take_move(&mut saved, into);
-        assert_eq!(saved.team_pin(), None);
+        let d = saved.cert.device.clone();
+        assert!(!take_move(&mut saved, mv(&keys, &root, &d, Some(&pin), 5)));
+        assert_eq!((saved.team_pin(), saved.moved_at), (None, 0));
     }
 
     /// aru-141 (Arugula #1004): a move on control's word, which a person
@@ -7413,80 +6960,6 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// #332: a member's machine in a team; the team's owners may take it
-    /// out, but not put it anywhere, and an editor may do neither.
-    #[test]
-    fn a_teams_owners_take_a_members_machine_out() {
-        let (_, root) = device("m", Kind::Browser);
-        let (_, daemon) = device("m", Kind::Daemon);
-        let (okeys, owner) = device("o", Kind::Browser);
-        let (ekeys, editor) = device("e", Kind::Browser);
-        let member = |account: &str, root: &Cert, role| arugula_e2e::team::Member {
-            account: account.into(),
-            root: root.device.clone(),
-            role,
-            name: account.into(),
-        };
-        let roster = Roster {
-            v: 1,
-            team: "t1".into(),
-            name: "Acme".into(),
-            version: 2,
-            at: 1,
-            members: vec![
-                member("o", &owner, TeamRole::Owner),
-                member("e", &editor, TeamRole::Editor),
-                member("m", &root, TeamRole::Editor),
-            ],
-            spent: vec![],
-            redeem: None,
-            by: String::new(),
-            sig: String::new(),
-        };
-        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: owner.device.clone() };
-        let mut saved = Saved {
-            url: String::new(),
-            root: Root::Pinned(Trust { account: "m".into(), root: root.device.clone() }),
-            cert: daemon.clone(),
-            certs: vec![root],
-            revocations: vec![],
-            kind: MachineKind::Team(InTeam {
-                pin: pin.clone(),
-                roster: Some(roster),
-                certs: [
-                    ("o".to_owned(), (vec![owner.clone()], vec![])),
-                    ("e".to_owned(), (vec![editor.clone()], vec![])),
-                ]
-                .into_iter()
-                .collect(),
-                former: Default::default(),
-                names: Default::default(),
-                locked: false,
-                lock: None,
-            }),
-            seen: Default::default(),
-            peers: Default::default(),
-            shared_teams: Default::default(),
-            held_teams: Default::default(),
-            held_peers: Default::default(),
-            login: String::new(),
-            moved_at: 0,
-        };
-        let d = daemon.device.as_str();
-
-        take_move(&mut saved, mv(&ekeys, &editor, d, None, 5));
-        assert_eq!(saved.team_pin(), Some(&pin), "not by an editor");
-        let other = TeamPin { team: "t2".into(), ..pin.clone() };
-        take_move(&mut saved, mv(&okeys, &owner, d, Some(&other), 5));
-        assert_eq!(saved.team_pin(), Some(&pin), "an owner doesn't move it elsewhere");
-
-        take_move(&mut saved, mv(&okeys, &owner, d, None, 6));
-        assert_eq!((saved.team_pin(), saved.moved_at), (None, 6));
-        // Out of the team, its owners are nobody to it.
-        take_move(&mut saved, mv(&okeys, &owner, d, None, 7));
-        assert_eq!(saved.moved_at, 6);
-    }
-
     /// M180: on a hosted workspace a team project's editors get in as the
     /// owner (full use, Jake 2026-10-21) and viewers as viewers; on a team
     /// machine an editor stays an editor.
@@ -7557,11 +7030,9 @@ pub(crate) mod tests {
             kind: MachineKind::Hosted(HostedPin {
                 cert: arugula_e2e::hosted::HostedCert::new(&d, "hw_1", "box", &"0".repeat(64), &"0".repeat(64), 2),
                 delegation: d,
-                revocations: vec![],
                 closed: vec![],
                 purpose: Purpose::People,
                 team: team_saved.team().cloned(),
-                legacy_app_children: None,
                 passkey_logs: Default::default(),
                 passkey_origins: None,
             }),
@@ -7570,251 +7041,83 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("arugula-hosted-roles-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let acl = Arc::new(Acl::open(&dir));
-        let who = |saved: &Saved, c: &Cert| {
+        // Its people come with control's tokens (`e2e::token_grant`: an
+        // editor's is the owner's here); the roster gives its viewers their
+        // role, and has control route them all.
+        let roles = |saved: &Saved| {
             let e = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false);
-            let p = e.others.iter().find(|(x, _)| x.device == c.device).map(|(_, p)| p.clone()).unwrap();
-            (p == Principal::Owner, e.team_roles.get(&format!("account:{}", c.account)).copied())
+            (e.team_roles.clone(), e.accounts())
         };
-        assert_eq!(who(&hosted_saved, &editor), (true, None));
-        assert_eq!(who(&hosted_saved, &viewer), (false, Some(Role::Viewer)));
-        assert_eq!(who(&hosted_saved, &owner), (true, None));
+        let (team_roles, accounts) = roles(&hosted_saved);
+        assert_eq!(team_roles, [("account:v".to_owned(), Role::Viewer)].into());
+        assert_eq!(accounts, ["e", "v"], "this machine's own account aside");
         // A deploy's box (M219): nobody at all, its owners included.
         let mut deploy_saved = hosted_saved.clone();
         deploy_saved.hosted_mut().unwrap().purpose = Purpose::Deploy;
         let e = Enrolled::build(deploy_saved.clone(), Arc::new(DeviceKeys::generate()), &acl, true, false);
-        assert!(e.others.is_empty() && e.drivers.is_empty() && e.trusted.devices.is_empty() && e.team_roles.is_empty());
+        assert!(e.team_roles.is_empty() && e.accounts().is_empty());
         // Nor by a machine token (aru-141): refused before it's read.
         let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
         c.install(Some(e));
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         assert_eq!(rt.block_on(c.check_machine_token("a.b.c")).unwrap_err(), crate::machine_token::Refused::Closed);
-        assert_eq!(who(&team_saved, &editor), (false, Some(Role::Editor)));
-
-        // M186: members' previews. A block's grant counts from the
-        // project's owners' and editors' devices, never a viewer's or an
-        // outsider's.
-        let (_, outsider) = device("x", Kind::Browser);
-        let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
-        c.install(Some(Enrolled::build(hosted_saved, Arc::new(DeviceKeys::generate()), &acl, false, false)));
-        for (who, c2, ok) in [
-            ("owner", &owner, true),
-            ("editor", &editor, true),
-            ("viewer", &viewer, false),
-            ("outsider", &outsider, false),
-        ] {
-            assert_eq!(c.block_signer(&c2.device).is_some(), ok, "{who}");
-        }
+        // A team machine: an editor stays an editor.
+        let (team_roles, accounts) = roles(&team_saved);
+        assert_eq!(team_roles, [("account:e".to_owned(), Role::Editor), ("account:v".to_owned(), Role::Viewer)].into());
+        assert_eq!(accounts, ["e", "v"]);
     }
 
-    /// M184: on a hosted workspace, its owners' and editors' machines drive
-    /// it as the owner, a viewer's don't (its agents only), and nothing
-    /// drives a team machine that way; a locked team's editors don't either.
-    #[test]
-    fn a_hosted_workspaces_people_machines_drive_it() {
-        let (o_keys, owner) = device("o", Kind::Browser);
-        let (e_keys, editor) = device("e", Kind::Browser);
-        let (v_keys, viewer) = device("v", Kind::Browser);
-        let (_, this) = device("o", Kind::Daemon);
-        let machine = |account: &str, by: &DeviceKeys| {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, account, Kind::Daemon, "laptop");
-            c.sign_with(by);
-            c
-        };
-        let (o_box, e_box, v_box) = (machine("o", &o_keys), machine("e", &e_keys), machine("v", &v_keys));
-        let member = |account: &str, root: &Cert, role| arugula_e2e::team::Member {
-            account: account.into(),
-            root: root.device.clone(),
-            role,
-            name: account.into(),
-        };
-        let roster = Roster {
-            v: 1,
-            team: "t1".into(),
-            name: "Acme".into(),
-            version: 1,
-            at: 1,
-            members: vec![
-                member("o", &owner, TeamRole::Owner),
-                member("e", &editor, TeamRole::Editor),
-                member("v", &viewer, TeamRole::Viewer),
-            ],
-            spent: vec![],
-            redeem: None,
-            by: String::new(),
-            sig: String::new(),
-        };
-        let key = arugula_e2e::hosted::HostedKey::generate();
-        let d = arugula_e2e::hosted::Delegation {
-            project: "prj_1".into(),
-            owner: "team:t1".into(),
-            key: key.public(),
-            at: 1,
-            by: owner.device.clone(),
-            sig: String::new(),
-        };
-        let team_saved = Saved {
-            url: String::new(),
-            root: Root::Pinned(Trust { account: "o".into(), root: owner.device.clone() }),
-            cert: this,
-            certs: vec![],
-            revocations: vec![],
-            kind: MachineKind::Team(InTeam {
-                pin: TeamPin { team: "t1".into(), founder: "o".into(), founder_root: owner.device.clone() },
-                roster: Some(roster),
-                certs: [("o", &owner, &o_box), ("e", &editor, &e_box), ("v", &viewer, &v_box)]
-                    .into_iter()
-                    .map(|(a, c, m)| (a.to_owned(), (vec![c.clone(), m.clone()], vec![])))
-                    .collect(),
-                former: Default::default(),
-                names: Default::default(),
-                locked: false,
-                lock: None,
-            }),
-            seen: Default::default(),
-            peers: Default::default(),
-            shared_teams: Default::default(),
-            held_teams: Default::default(),
-            held_peers: Default::default(),
-            login: String::new(),
-            moved_at: 0,
-        };
-        let hosted_saved = Saved {
-            kind: MachineKind::Hosted(HostedPin {
-                cert: arugula_e2e::hosted::HostedCert::new(&d, "hw_1", "box", &"0".repeat(64), &"0".repeat(64), 2),
-                delegation: d,
-                revocations: vec![],
-                closed: vec![],
-                purpose: Purpose::People,
-                team: team_saved.team().cloned(),
-                legacy_app_children: None,
-                passkey_logs: Default::default(),
-                passkey_origins: None,
-            }),
-            ..team_saved.clone()
-        };
-        let dir = std::env::temp_dir().join(format!("arugula-hosted-drivers-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let acl = Arc::new(Acl::open(&dir));
-        let drivers = |saved: &Saved| {
-            let e = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false);
-            assert!(e.drivers.iter().all(|(_, p)| *p == Principal::Owner));
-            let mut ids: Vec<String> = e.drivers.iter().map(|(c, _)| c.account.clone()).collect();
-            ids.sort();
-            ids
-        };
-        assert_eq!(drivers(&hosted_saved), ["e", "o"]);
-        assert!(drivers(&team_saved).is_empty(), "a team machine has no drivers");
-        let mut locked = hosted_saved.clone();
-        locked.team_mut().unwrap().locked = true;
-        assert_eq!(drivers(&locked), ["o"]);
-        // The viewer's machine still calls its agents.
-        let e = Enrolled::build(hosted_saved, Arc::new(DeviceKeys::generate()), &acl, false, false);
-        assert!(e.agent_callers.iter().any(|(c, p)| c.device == v_box.device && !p.is_owner()));
-    }
-
-    /// #386: a team's other owner gets in as the owner, but is someone of
-    /// their own by account: `account:o` reaches their devices alone, the
-    /// owner's pushes still reach them, and an editor stays an editor.
-    /// #399: other machines get in for this one's agents as their account,
-    /// never as the owner (a team's other owner's daemon included); a
-    /// pinned team's members' only while this machine offers agents, and
-    /// those are what control is told to route for agents alone.
+    /// #399: while this machine offers agents, control is told to route the
+    /// members of the teams sessions here are shared with for them (only a
+    /// locked team's owners), never this account: their machines get in
+    /// with `agents` tokens control mints for that (Arugula #1002), as their
+    /// account, never as the owner (`e2e.rs`'s `serve_token`). Its own team's
+    /// machines get theirs from control without it.
     #[test]
     fn machines_get_in_for_agents_as_their_account_never_the_owner() {
-        let (m_keys, m_root) = device("m", Kind::Browser);
-        let (_, this) = device("m", Kind::Daemon);
-        let approved = |account: &str, by: &DeviceKeys, kind| {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, account, kind, "box");
-            c.sign_with(by);
-            c
-        };
-        let m_other = approved("m", &m_keys, Kind::Daemon);
-        let (o_keys, o_root) = device("o", Kind::Browser);
-        let o_box = approved("o", &o_keys, Kind::Daemon);
-        let (p_keys, p_root) = device("p", Kind::Browser);
-        let p_box = approved("p", &p_keys, Kind::Daemon);
-        let member = |account: &str, root: &Cert, role| arugula_e2e::team::Member {
+        let (_, saved) = by_control(None);
+        let m = |account: &str, role| arugula_e2e::team::Member {
             account: account.into(),
-            root: root.device.clone(),
+            root: arugula_e2e::team::NO_ROOT.into(),
             role,
             name: account.into(),
         };
-        let roster = |team: &str, members| Roster {
-            v: 1,
-            team: team.into(),
-            name: team.into(),
-            version: 1,
-            at: 1,
-            members,
-            spent: vec![],
-            redeem: None,
-            by: String::new(),
-            sig: String::new(),
-        };
-        let shared = SharedTeam {
-            roster: roster("t2", vec![member("m", &m_root, TeamRole::Editor), member("p", &p_root, TeamRole::Editor)]),
-            certs: [("p".to_owned(), (vec![p_root.clone(), p_box.clone()], vec![]))].into_iter().collect(),
+        let shared = |team: &str, locked, members| SharedTeam {
+            roster: Roster {
+                v: 1,
+                team: team.into(),
+                name: team.into(),
+                version: 1,
+                at: 1,
+                members,
+                spent: vec![],
+                redeem: None,
+                by: String::new(),
+                sig: String::new(),
+            },
+            certs: Default::default(),
             names: Default::default(),
-            locked: false,
+            locked,
             lock: None,
             pin: None,
             former: Default::default(),
         };
+        let me = saved.cert.account.clone();
         let saved = Saved {
-            url: String::new(),
-            root: Root::Pinned(Trust { account: "m".into(), root: m_root.device.clone() }),
-            cert: this,
-            certs: vec![m_root.clone(), m_other.clone()],
-            revocations: vec![],
-            kind: MachineKind::Team(InTeam {
-                pin: TeamPin { team: "t1".into(), founder: "m".into(), founder_root: m_root.device.clone() },
-                roster: Some(roster(
-                    "t1",
-                    vec![member("m", &m_root, TeamRole::Owner), member("o", &o_root, TeamRole::Owner)],
-                )),
-                certs: [("o".to_owned(), (vec![o_root.clone(), o_box.clone()], vec![]))].into_iter().collect(),
-                former: Default::default(),
-                names: Default::default(),
-                locked: false,
-                lock: None,
-            }),
-            seen: Default::default(),
-            peers: Default::default(),
-            shared_teams: [("t2".to_owned(), shared)].into_iter().collect(),
-            held_teams: Default::default(),
-            held_peers: Default::default(),
-            login: "mo".into(),
-            moved_at: 0,
+            shared_teams: [
+                ("t2".to_owned(), shared("t2", false, vec![m(&me, TeamRole::Editor), m("p", TeamRole::Viewer)])),
+                ("t3".to_owned(), shared("t3", true, vec![m("q", TeamRole::Owner), m("r", TeamRole::Editor)])),
+            ]
+            .into(),
+            ..saved
         };
         let dir = std::env::temp_dir().join(format!("arugula-agent-callers-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let acl = Arc::new(Acl::open(&dir));
-        let who = |e: &Enrolled, c: &Cert| {
-            e.agent_callers.iter().find(|(x, _)| x.device == c.device).map(|(_, p)| p.id().to_owned())
-        };
-
+        let acl = Acl::open(&dir);
         let closed = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false);
-        assert_eq!(who(&closed, &m_other).as_deref(), Some("account:m"), "this account's other machine, not the owner");
-        assert_eq!(who(&closed, &o_box).as_deref(), Some("account:o"), "a team owner's machine, not the owner");
-        assert_eq!(who(&closed, &p_box), None, "a pinned team's only while agents are offered");
-        assert!(closed.agent_callers.iter().all(|(c, p)| c.kind == Kind::Daemon && !p.is_owner()));
-        assert!(closed.agent_accounts().is_empty());
-        // People are let in as before: the team owner's browser is a
-        // teammate on this account's machine (Arugula #1180).
-        assert!(closed.others.iter().any(|(c, p)| c.device == o_root.device && p.id() == "account:o"));
-        assert!(!closed.others.iter().any(|(c, _)| c.kind == Kind::Daemon));
-
+        assert!(closed.agent_accounts().is_empty(), "only while it offers agents");
         let open = Enrolled::build(saved, Arc::new(DeviceKeys::generate()), &acl, true, false);
-        assert_eq!(who(&open, &p_box).as_deref(), Some("account:p"));
-        assert_eq!(open.agent_accounts(), ["o", "p"], "control routes those, for agents; never this account");
-        let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
-        c.install(Some(open));
-        let (_, p) = c.device(&p_box.noise_key()).expect("p's machine gets in");
-        assert!(!p.is_owner());
-        let (_, o) = c.device(&o_box.noise_key()).expect("o's machine gets in");
-        assert_eq!(o.id(), "account:o");
+        assert_eq!(open.agent_accounts(), ["p", "q"], "never this account, nor a locked team's editor");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7902,7 +7205,6 @@ pub(crate) mod tests {
         assert_eq!(ids, [("account:o".to_owned(), "Olive".to_owned())], "not this machine's own, nor an editor");
         assert!(c.owns_here("o") && c.owns_here("m") && !c.owns_here("e"));
         assert!(c.is_me("m") && !c.is_me("o"));
-        assert!(c.reaches("account:o") && c.reaches("account:e") && !c.reaches("account:m"));
 
         let to = |f: fn(&Principal) -> bool| -> Vec<String> {
             c.to_push(1, "t", "b", None, f)
@@ -7917,14 +7219,12 @@ pub(crate) mod tests {
         // M's own machine in the team (Arugula #1180): O is a teammate
         // here, their owner's role the team's, and no co-owner.
         let mine = Enrolled::build(saved, Arc::new(DeviceKeys::generate()), &acl, false, false);
-        assert!(mine.others.iter().any(|(c, p)| c.device == owner.device && p.id() == "account:o"));
         assert_eq!(mine.team_roles.get("account:o"), Some(&Role::Owner));
         assert!(!mine.owner_role_owns("o") && mine.owner_role_owns("m"));
         let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
         c.install(Some(mine));
         assert!(c.co_owners().is_empty() && c.co_owner_of("o").is_none() && c.as_owner().is_empty());
         assert!(!c.owns_here("o") && c.owns_here("m"));
-        assert!(c.block_signer(&owner.device).is_none(), "a block's grant needs the machine's owner");
         let _ = std::fs::remove_dir_all(&dir);
 
         fn c_name(p: &Principal) -> String {
@@ -8028,11 +7328,9 @@ pub(crate) mod tests {
             kind: MachineKind::Hosted(HostedPin {
                 cert: arugula_e2e::hosted::HostedCert::new(&d, "hw_1", "box", &"0".repeat(64), &"0".repeat(64), 2),
                 delegation: d.clone(),
-                revocations: vec![],
                 closed: vec![],
                 purpose,
                 team: Some(in_team(r, locked)),
-                legacy_app_children: None,
                 passkey_logs: Default::default(),
                 passkey_origins: None,
             }),
@@ -8047,8 +7345,34 @@ pub(crate) mod tests {
         // The co-owners are the roster's other owners among them.
         let look_on = |saved: &Saved, team_box: bool, what: &str| -> (Vec<String>, Vec<String>) {
             let e = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, false, team_box);
-            let mut admitted: Vec<String> =
-                e.others.iter().filter(|(_, p)| p.is_owner()).map(|(c, _)| format!("account:{}", c.account)).collect();
+            // Whom control's tokens, as the roster's roles make them, let in
+            // as the owner (`e2e::token_owns`), remote input on; a locked
+            // team's only its owners, and nobody on a deploy's box.
+            let token_role = |r: TeamRole| match r {
+                Owner => arugula_control_wire::machine_token::TokenRole::Owner,
+                Editor => arugula_control_wire::machine_token::TokenRole::Editor,
+                Viewer => arugula_control_wire::machine_token::TokenRole::Viewer,
+            };
+            let deploys = saved.purpose().is_some_and(Purpose::deploys);
+            let mut admitted: Vec<String> = saved
+                .team()
+                .and_then(|t| Some((t, t.roster.as_ref()?)))
+                .map(|(t, r)| {
+                    r.members
+                        .iter()
+                        .filter(|m| !deploys && m.account != saved.cert.account && (!t.locked || m.role == Owner))
+                        .filter(|m| {
+                            crate::e2e::token_owns(
+                                token_role(m.role),
+                                saved.is_hosted(),
+                                e.owner_role_owns(&m.account),
+                                true,
+                            )
+                        })
+                        .map(|m| format!("account:{}", m.account))
+                        .collect()
+                })
+                .unwrap_or_default();
             admitted.sort();
             admitted.dedup();
             let owners: Vec<String> = saved
@@ -8176,11 +7500,9 @@ pub(crate) mod tests {
             kind: MachineKind::Hosted(HostedPin {
                 cert: arugula_e2e::hosted::HostedCert::new(&d, "hw_1", "box", &"0".repeat(64), &"0".repeat(64), 2),
                 delegation: d,
-                revocations: vec![],
                 closed: vec![],
                 purpose: Purpose::People,
                 team: Some(in_team),
-                legacy_app_children: None,
                 passkey_logs: Default::default(),
                 passkey_origins: None,
             }),
@@ -8196,9 +7518,6 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let acl = Arc::new(Acl::open(&dir));
         let mut e = Enrolled::build(saved, Arc::new(DeviceKeys::generate()), &acl, false, false);
-        for (c, p) in &e.others {
-            assert_eq!(*p, Principal::Owner, "{} gets in as the owner", c.account);
-        }
         let sub = |account: &str, device: &Cert| PushSub {
             v: 1,
             account: account.into(),
@@ -8284,11 +7603,12 @@ pub(crate) mod tests {
         };
         let dir = std::env::temp_dir().join(format!("arugula-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let acl = Acl::open(&dir);
+        let acl = Arc::new(Acl::open(&dir));
         let keys = Arc::new(keys);
-        let name = |saved: &Saved| match &Enrolled::build(saved.clone(), keys.clone(), &acl, false, false).others[0].1 {
-            Principal::User { name, .. } => name.clone(),
-            other => panic!("{other:?}"),
+        let name = |saved: &Saved| {
+            let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
+            c.install(Some(Enrolled::build(saved.clone(), keys.clone(), &acl, false, false)));
+            c.name_of_account("s").unwrap()
         };
         assert_eq!(name(&saved), "Sam-Stranger");
         saved.team_mut().unwrap().names.insert("s".into(), "Sam Stranger".into());
@@ -8438,67 +7758,64 @@ pub(crate) mod tests {
         arugula_e2e::team::Member { account: account.into(), root: root.device.clone(), role, name: account.into() }
     }
 
-    /// The account's own removals only add up: control leaving one out,
-    /// or leaving out the certificate it rests on, doesn't let the removed
-    /// device back in; a new device it sends is taken.
+    /// A team machine takes its team's roster on control's word (Arugula
+    /// #2308): a newer version whoever signed it, or nobody; never an
+    /// older one, nor another team's; and locked or not as control says.
     #[test]
-    fn own_removals_stay_when_control_leaves_them_out() {
-        let rk = DeviceKeys::generate();
-        let mut s = saved_for("https://c.example", "sam");
-        let mut rc = Cert::new(&rk, "a", Kind::Browser, "laptop");
-        rc.sign_with(&rk);
-        s.trust_mut().unwrap().root = rc.device.clone();
-        let (lk, lc) = approved_by("a", &rk, "laptop2");
-        let (_, pc) = approved_by("a", &rk, "phone");
-        let all = vec![rc.clone(), lc.clone(), pc.clone()];
-        take_own(&mut s, all.clone(), vec![arugula_e2e::Revocation::new("a", &pc.device, &lk)], 1);
-        let phone_in = |s: &Saved| s.own_devices().get(&pc.device).is_some();
-        assert!(!phone_in(&s));
-        take_own(&mut s, all.clone(), vec![], 1);
-        assert!(!phone_in(&s), "a removal control left out");
-        take_own(&mut s, vec![rc.clone(), pc.clone()], vec![], 1);
-        assert!(!phone_in(&s), "the removal's signer left out");
-        let (_, nc) = approved_by("a", &rk, "new");
-        let mut more = all;
-        more.push(nc.clone());
-        take_own(&mut s, more, vec![], 1);
-        assert!(!phone_in(&s));
-        assert!(s.own_devices().get(&nc.device).is_some(), "a new device is taken");
+    fn a_team_machine_takes_its_roster_on_controls_word() {
+        let (_, saved) = by_control(None);
+        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: "r".into() };
+        let mut s = Saved { kind: MachineKind::Team(InTeam::new(pin.clone())), ..saved };
+        let unsigned = |team: &str, version| Roster {
+            v: 1,
+            team: team.into(),
+            name: "Acme".into(),
+            version,
+            at: version,
+            members: [("o", TeamRole::Owner), ("e", TeamRole::Editor)]
+                .map(|(a, role)| arugula_e2e::team::Member {
+                    account: a.into(),
+                    root: arugula_e2e::team::NO_ROOT.into(),
+                    role,
+                    name: a.into(),
+                })
+                .into(),
+            spent: vec![],
+            redeem: None,
+            by: String::new(),
+            sig: String::new(),
+        };
+        let answer = |rosters: Vec<Roster>, locked| wire::TeamAnswer {
+            team: Some(pin.clone()),
+            locked,
+            lock: None,
+            rosters,
+            certs: Default::default(),
+            names: [("e".to_owned(), "Erin".to_owned()), ("x".to_owned(), "X".to_owned())].into(),
+        };
+        take_team(&mut s, answer(vec![unsigned("t1", 1), unsigned("t1", 3)], false));
+        assert_eq!(s.roster().map(|r| r.version), Some(3), "the newest, signed by nobody");
+        assert_eq!(s.team().unwrap().names, [("e".to_owned(), "Erin".to_owned())].into(), "members' names only");
+        take_team(&mut s, answer(vec![unsigned("t1", 2), unsigned("t2", 9)], true));
+        assert_eq!(s.roster().map(|r| r.version), Some(3), "not an older one, nor another team's");
+        assert!(s.team().unwrap().locked, "control locks it");
+        take_team(
+            &mut s,
+            wire::TeamAnswer { team: Some(TeamPin { team: "t2".into(), ..pin.clone() }), ..answer(vec![], false) },
+        );
+        assert!(s.team().unwrap().locked, "an answer for another team changes nothing");
+        let acl = Acl::open(&std::env::temp_dir());
+        let e = Enrolled::build(s, Arc::new(DeviceKeys::generate()), &acl, false, false);
+        assert_eq!(e.team_roles, [("account:o".to_owned(), Role::Owner)].into(), "locked: owners only");
     }
 
-    /// A certificate a removed device's key signs, dated before its
-    /// removal, doesn't count when this machine saw the removal first, and
-    /// what this machine first saw survives a restart (`control.json`).
-    #[test]
-    fn a_removed_devices_backdated_certificate_doesnt_count() {
-        let rk = DeviceKeys::generate();
-        let mut s = saved_for("https://c.example", "sam");
-        let mut rc = Cert::new(&rk, "a", Kind::Browser, "laptop");
-        rc.sign_with(&rk);
-        s.trust_mut().unwrap().root = rc.device.clone();
-        let (lk, lc) = approved_by("a", &rk, "laptop2");
-        let removal = arugula_e2e::Revocation::new("a", &lc.device, &rk);
-        take_own(&mut s, vec![rc.clone(), lc.clone()], vec![removal.clone()], 10);
-        // Through control.json and back, as a restart reads it.
-        let mut s: Saved = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
-        let k = DeviceKeys::generate();
-        let mut late = Cert::new(&k, "a", Kind::Browser, "stranger");
-        late.created = removal.at.saturating_sub(1000);
-        late.sign_with(&lk);
-        take_own(&mut s, vec![rc.clone(), lc.clone(), late.clone()], vec![removal], 20);
-        assert!(s.own_devices().get(&late.device).is_none(), "a removed device's backdated certificate counts");
-    }
-
-    /// A team's lock is control's word (aru-141, Arugula #1005): it locks
-    /// and unlocks it with no owner's device signing it, and a signed lock
-    /// it sends doesn't say otherwise. The same for a shared team.
+    /// A shared team's lock is control's word (aru-141, Arugula #1005): it
+    /// locks and unlocks it with no owner's device signing it.
     #[test]
     fn control_says_whether_a_team_is_locked() {
         let (ok, oc) = device("o", Kind::Browser);
-        let (ek, ec) = device("e", Kind::Browser);
+        let (_, ec) = device("e", Kind::Browser);
         let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let mut s = saved_for("https://c.example", "o");
-        s.kind = MachineKind::Team(InTeam::new(pin.clone()));
         let v1 = signed_roster(1, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Editor)], &ok);
         let certs: AccountCerts =
             [("o".to_owned(), (vec![oc.clone()], vec![])), ("e".to_owned(), (vec![ec.clone()], vec![]))].into();
@@ -8507,24 +7824,6 @@ pub(crate) mod tests {
             l.sign_with(by);
             l
         };
-        let answer = |rosters: Vec<Roster>, locked: bool, lock: Option<TeamLock>| wire::TeamAnswer {
-            team: Some(pin.clone()),
-            locked,
-            lock,
-            rosters,
-            certs: certs.clone(),
-            names: Default::default(),
-        };
-        take_team(&mut s, answer(vec![v1.clone()], true, Some(lock(true, 10, &ok))), 1);
-        assert!(s.team().unwrap().locked);
-        take_team(&mut s, answer(vec![], false, None), 1);
-        assert!(!s.team().unwrap().locked, "control unlocks it");
-        assert_eq!(s.team().unwrap().lock, Some(lock(true, 10, &ok)), "the owner's signed lock is kept");
-        take_team(&mut s, answer(vec![], true, Some(lock(false, 20, &ek))), 1);
-        assert!(s.team().unwrap().locked, "control locks it, whatever an editor signed");
-        take_team(&mut s, answer(vec![], false, Some(lock(false, 30, &ok))), 1);
-        assert!(!s.team().unwrap().locked);
-
         let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
         let shared = |locked, l| -> BTreeMap<String, wire::SharedTeamAnswer> {
             [(
@@ -8547,333 +7846,6 @@ pub(crate) mod tests {
         assert!(a["t1"].locked);
         let b = take_shared(&a, &none, &pins, shared(false, None), &mut seen, 1).0;
         assert!(!b["t1"].locked, "control unlocks a shared team");
-    }
-
-    /// DK7 (#388; Jake, 2026-10-31): a team machine takes a version that
-    /// makes an owner signed by an owner's desktop app (control asked that
-    /// owner's passkey for it too), after versions from before DK7, and the
-    /// new owner's devices come in as owners here. One a CLI signed that
-    /// makes an owner, or moves an owner's root, it never takes, whatever
-    /// control says of a passkey: an agent can read a CLI's key, and what a
-    /// machine takes stays taken after the key is revoked.
-    #[test]
-    fn a_team_machine_takes_an_owner_change_from_the_app_never_a_cli() {
-        let (ok, oc) = device("o", Kind::Browser);
-        let (_, ec) = device("e", Kind::Browser);
-        let (_, fc) = device("f", Kind::Browser);
-        let (_, mc) = device("m", Kind::Browser);
-        let by_o = |kind: Kind| {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, "o", kind, "x");
-            c.sign_with(&ok);
-            (k, c)
-        };
-        let ((cli_k, cli), (app_k, app)) = (by_o(Kind::Cli), by_o(Kind::App));
-        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let mut s = saved_for("https://c.example", "o");
-        s.kind = MachineKind::Team(InTeam::new(pin.clone()));
-        let certs: AccountCerts = [
-            ("o".to_owned(), (vec![oc.clone(), cli, app], vec![])),
-            ("e".to_owned(), (vec![ec.clone()], vec![])),
-            ("f".to_owned(), (vec![fc.clone()], vec![])),
-        ]
-        .into();
-        let answer = |rosters: Vec<Roster>| wire::TeamAnswer {
-            team: Some(pin.clone()),
-            locked: false,
-            lock: None,
-            rosters,
-            certs: certs.clone(),
-            names: Default::default(),
-        };
-        let o = member("o", &oc, TeamRole::Owner);
-        // From before DK7: e an editor, f a viewer, by the browser.
-        let v1 = signed_roster(
-            1,
-            vec![o.clone(), member("e", &ec, TeamRole::Editor), member("f", &fc, TeamRole::Viewer)],
-            &ok,
-        );
-        take_team(&mut s, answer(vec![v1]), 1);
-        // The CLI makes e an owner: not taken.
-        let by_cli = signed_roster(
-            2,
-            vec![o.clone(), member("e", &ec, TeamRole::Owner), member("f", &fc, TeamRole::Viewer)],
-            &cli_k,
-        );
-        take_team(&mut s, answer(vec![by_cli]), 2);
-        assert_eq!(s.roster().map(|r| r.version), Some(1), "an owner a CLI made");
-        // Nor the CLI moving o's own entry to another root (m's, say).
-        let moved = signed_roster(
-            2,
-            vec![
-                member("o", &mc, TeamRole::Owner),
-                member("e", &ec, TeamRole::Editor),
-                member("f", &fc, TeamRole::Viewer),
-            ],
-            &cli_k,
-        );
-        take_team(&mut s, answer(vec![moved]), 3);
-        assert_eq!(s.roster().map(|r| r.version), Some(1), "an owner's root a CLI moved");
-        // The app makes e an owner: taken, and e's devices are owners of the
-        // team's box (on a person's machine, teammates: Arugula #1180).
-        let by_app =
-            signed_roster(2, vec![o, member("e", &ec, TeamRole::Owner), member("f", &fc, TeamRole::Viewer)], &app_k);
-        take_team(&mut s, answer(vec![by_app]), 4);
-        assert_eq!(s.roster().map(|r| r.version), Some(2), "an owner the app made");
-        let dir = std::env::temp_dir().join(format!("arugula-dk7-owners-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let acl = Arc::new(Acl::open(&dir));
-        let built = Enrolled::build(s.clone(), Arc::new(DeviceKeys::generate()), &acl, false, true);
-        let p = built.others.iter().find(|(x, _)| x.device == ec.device).map(|(_, p)| p.clone());
-        assert_eq!(p, Some(Principal::Owner), "e is an owner here");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A version on control's word (aru-141, Arugula #1005), which an owner
-    /// with no device key wrote: taken as the next one, for the team's own
-    /// machine and a team a session was shared with, and a signed one after
-    /// it still has to follow it. One a device signed that doesn't follow
-    /// isn't, nor one of control's for another team.
-    #[test]
-    fn a_team_machine_takes_a_version_on_controls_word() {
-        let (ok, oc) = device("o", Kind::Browser);
-        let (_, ec) = device("e", Kind::Browser);
-        let (stranger, _) = device("x", Kind::Browser);
-        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let mut s = saved_for("https://c.example", "o");
-        s.kind = MachineKind::Team(InTeam::new(pin.clone()));
-        let certs: AccountCerts =
-            [("o".to_owned(), (vec![oc.clone()], vec![])), ("e".to_owned(), (vec![ec.clone()], vec![]))].into();
-        let answer = |rosters: Vec<Roster>| wire::TeamAnswer {
-            team: Some(pin.clone()),
-            locked: false,
-            lock: None,
-            rosters,
-            certs: certs.clone(),
-            names: Default::default(),
-        };
-        let o = member("o", &oc, TeamRole::Owner);
-        let v1 = signed_roster(1, vec![o.clone(), member("e", &ec, TeamRole::Editor)], &ok);
-        take_team(&mut s, answer(vec![v1.clone()]), 1);
-        // Control's word: e a viewer, and k, with no device, an editor.
-        let k = arugula_e2e::team::Member {
-            account: "k".into(),
-            root: arugula_e2e::team::NO_ROOT.into(),
-            role: TeamRole::Editor,
-            name: "k".into(),
-        };
-        let unsigned =
-            |version, members| Roster { version, members, by: String::new(), sig: String::new(), ..v1.clone() };
-        let v2 = unsigned(2, vec![o.clone(), member("e", &ec, TeamRole::Viewer), k.clone()]);
-        // A device that isn't an owner's, after it: not taken.
-        let forged = signed_roster(3, vec![o.clone(), member("e", &ec, TeamRole::Owner), k.clone()], &stranger);
-        take_team(&mut s, answer(vec![v2.clone(), forged]), 2);
-        assert_eq!(s.roster(), Some(&v2));
-        let built = |s: &Saved| {
-            let dir = std::env::temp_dir().join(format!("arugula-by-control-subs-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            let acl = Arc::new(Acl::open(&dir));
-            let b = Enrolled::build(s.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false);
-            let _ = std::fs::remove_dir_all(&dir);
-            b.team_roles
-        };
-        assert_eq!(built(&s).get("account:e"), Some(&Role::Viewer));
-        assert_eq!(built(&s).get("account:k"), Some(&Role::Editor));
-        // The owner's device signs on top of it: taken; another team's
-        // version on control's word isn't.
-        let v3 = signed_roster(3, vec![o.clone(), member("e", &ec, TeamRole::Editor)], &ok);
-        take_team(&mut s, answer(vec![v3.clone()]), 3);
-        assert_eq!(s.roster(), Some(&v3));
-        let other = Roster { team: "t2".into(), ..unsigned(4, vec![o.clone()]) };
-        take_team(&mut s, answer(vec![other]), 4);
-        assert_eq!(s.roster().map(|r| r.version), Some(3));
-
-        // A team a session was shared with: the same.
-        let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
-        let shared = |rosters: Vec<Roster>| -> BTreeMap<String, wire::SharedTeamAnswer> {
-            [(
-                "t1".to_owned(),
-                wire::SharedTeamAnswer {
-                    team: Some(pin.clone()),
-                    name: "Acme".into(),
-                    locked: false,
-                    lock: None,
-                    rosters,
-                    certs: certs.clone(),
-                    names: Default::default(),
-                },
-            )]
-            .into()
-        };
-        let none = BTreeMap::new();
-        let mut seen = checkpoint::Seen::default();
-        let a = take_shared(&none, &none, &pins, shared(vec![v1, v2.clone()]), &mut seen, 1).0;
-        assert_eq!(a["t1"].roster, v2);
-    }
-
-    /// A team member's removed device stays removed when control leaves
-    /// the removal out of a later answer.
-    #[test]
-    fn a_team_members_removals_stay_when_control_leaves_them_out() {
-        let (ok, oc) = device("o", Kind::Browser);
-        let (ek, ec) = device("e", Kind::Browser);
-        let (_, phone) = approved_by("e", &ek, "phone");
-        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let mut s = saved_for("https://c.example", "o");
-        s.kind = MachineKind::Team(InTeam::new(pin.clone()));
-        let v1 = signed_roster(1, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Editor)], &ok);
-        let answer = |revs: Vec<arugula_e2e::Revocation>, rosters: Vec<Roster>| wire::TeamAnswer {
-            team: Some(pin.clone()),
-            locked: false,
-            lock: None,
-            rosters,
-            certs: [
-                ("o".to_owned(), (vec![oc.clone()], vec![])),
-                ("e".to_owned(), (vec![ec.clone(), phone.clone()], revs)),
-            ]
-            .into(),
-            names: Default::default(),
-        };
-        let has_phone =
-            |s: &Saved| s.roster().unwrap().devices("e", &s.team().unwrap().certs).get(&phone.device).is_some();
-        take_team(&mut s, answer(vec![], vec![v1]), 1);
-        assert!(has_phone(&s));
-        take_team(&mut s, answer(vec![arugula_e2e::Revocation::new("e", &phone.device, &ek)], vec![]), 1);
-        assert!(!has_phone(&s));
-        take_team(&mut s, answer(vec![], vec![]), 1);
-        assert!(!has_phone(&s), "a removal control left out");
-    }
-
-    /// A member taken out and let back in under the same root: a removal
-    /// held from before they left stays, though control leaves it out.
-    #[test]
-    fn a_removal_outlives_the_members_removal_from_the_team() {
-        let (ok, oc) = device("o", Kind::Browser);
-        let (ek, ec) = device("e", Kind::Browser);
-        let (_, phone) = approved_by("e", &ek, "phone");
-        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let mut s = saved_for("https://c.example", "o");
-        s.kind = MachineKind::Team(InTeam::new(pin.clone()));
-        let with_e =
-            |v| signed_roster(v, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Editor)], &ok);
-        let answer = |revs: Vec<arugula_e2e::Revocation>, rosters: Vec<Roster>, e_in: bool| {
-            let mut certs: AccountCerts = [("o".to_owned(), (vec![oc.clone()], vec![]))].into();
-            if e_in {
-                certs.insert("e".to_owned(), (vec![ec.clone(), phone.clone()], revs));
-            }
-            wire::TeamAnswer {
-                team: Some(pin.clone()),
-                locked: false,
-                lock: None,
-                rosters,
-                certs,
-                names: Default::default(),
-            }
-        };
-        let has_phone =
-            |s: &Saved| s.roster().unwrap().devices("e", &s.team().unwrap().certs).get(&phone.device).is_some();
-        let removal = arugula_e2e::Revocation::new("e", &phone.device, &ek);
-        take_team(&mut s, answer(vec![removal], vec![with_e(1)], true), 1);
-        assert!(!has_phone(&s));
-        // e taken out, then let back in; control leaves the removal out.
-        take_team(
-            &mut s,
-            answer(vec![], vec![signed_roster(2, vec![member("o", &oc, TeamRole::Owner)], &ok)], false),
-            1,
-        );
-        assert!(s.roster().unwrap().member("e").is_none());
-        take_team(&mut s, answer(vec![], vec![with_e(3)], true), 1);
-        assert!(s.roster().unwrap().member("e").is_some());
-        assert!(!has_phone(&s), "a removal from before e left counts again");
-
-        // The same for a team a session was shared with.
-        let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
-        let shared = |revs, rosters, e_in| -> BTreeMap<String, wire::SharedTeamAnswer> {
-            let t = answer(revs, rosters, e_in);
-            [(
-                "t1".to_owned(),
-                wire::SharedTeamAnswer {
-                    team: t.team,
-                    name: "Acme".into(),
-                    locked: false,
-                    lock: None,
-                    rosters: t.rosters,
-                    certs: t.certs,
-                    names: Default::default(),
-                },
-            )]
-            .into()
-        };
-        let none = BTreeMap::new();
-        let removal = arugula_e2e::Revocation::new("e", &phone.device, &ek);
-        let v2 = signed_roster(2, vec![member("o", &oc, TeamRole::Owner)], &ok);
-        let a = take_shared(
-            &none,
-            &none,
-            &pins,
-            shared(vec![removal], vec![with_e(1)], true),
-            &mut checkpoint::Seen::default(),
-            1,
-        )
-        .0;
-        let b = take_shared(
-            &a,
-            &none,
-            &pins,
-            shared(vec![], vec![with_e(1), v2.clone()], false),
-            &mut checkpoint::Seen::default(),
-            1,
-        )
-        .0;
-        let c = take_shared(
-            &b,
-            &none,
-            &pins,
-            shared(vec![], vec![with_e(1), v2, with_e(3)], true),
-            &mut checkpoint::Seen::default(),
-            1,
-        )
-        .0;
-        assert_eq!(c["t1"].roster.version, 3);
-        assert!(
-            c["t1"].roster.devices("e", &c["t1"].certs).get(&phone.device).is_none(),
-            "a removal from before e left counts again"
-        );
-    }
-
-    /// A team's people's removals stay too (`peers`), checked from the
-    /// roots their grants pin.
-    #[test]
-    fn peoples_removals_stay_when_control_leaves_them_out() {
-        let (bk, bc) = device("b", Kind::Browser);
-        let (_, phone) = approved_by("b", &bk, "phone");
-        let roots: BTreeMap<String, String> = [("b".to_owned(), bc.device.clone())].into();
-        let got = |revs| -> BTreeMap<String, PeerCerts> {
-            [(
-                "b".to_owned(),
-                PeerCerts { name: "bea".into(), certs: vec![bc.clone(), phone.clone()], revocations: revs },
-            )]
-            .into()
-        };
-        let none = BTreeMap::new();
-        let (first, _) = take_peers(
-            &none,
-            &none,
-            got(vec![arugula_e2e::Revocation::new("b", &phone.device, &bk)]),
-            &roots,
-            &mut checkpoint::Seen::default(),
-            1,
-        );
-        let (second, _) = take_peers(&first, &none, got(vec![]), &roots, &mut checkpoint::Seen::default(), 1);
-        let t = Trust { account: "b".into(), root: bc.device.clone() };
-        let phone_in = |p: &PeerCerts| t.evaluate(&p.certs, &p.revocations).get(&phone.device).is_some();
-        assert!(!phone_in(&second["b"]), "a removal control left out");
-        // Control leaving her out: she doesn't get in, and what was held
-        // is kept for when she's back.
-        let (third, held) = take_peers(&second, &none, BTreeMap::new(), &roots, &mut checkpoint::Seen::default(), 1);
-        assert!(third.is_empty(), "someone control left out still gets in");
-        let (fourth, _) = take_peers(&third, &held, got(vec![]), &roots, &mut checkpoint::Seen::default(), 1);
-        assert!(!phone_in(&fourth["b"]), "a removal control left out while she was");
     }
 
     /// A team a session was shared with: its roster moves forward from the
@@ -8985,7 +7957,6 @@ pub(crate) mod tests {
             v.sort();
             v
         };
-        let who = |l: &[(Cert, Principal)]| sorted(l.iter().map(|(c, p)| format!("{}:{p:?}", c.device)).collect());
         let mut team_roles: Vec<(String, String)> =
             e.team_roles.iter().map(|(k, v)| (k.clone(), format!("{v:?}"))).collect();
         team_roles.sort();
@@ -9020,13 +7991,11 @@ pub(crate) mod tests {
             json!({
                 "passkey_logs": s.pinned.passkey_logs.iter().map(|(a, l)| (a.clone(), l.events.len())).collect::<BTreeMap<_, _>>(),
                 "origins": s.pinned.origins,
-                "children": s.children,
             })
         });
         let per_account = |f: &dyn Fn(&str) -> serde_json::Value| {
             ACCOUNTS.iter().map(|a| (a.to_string(), f(a))).collect::<BTreeMap<_, _>>()
         };
-        let known_roots = per_account(&|a| json!(e.known_root(a)));
         let co_owner = per_account(&|a| json!(e.co_owner(a).map(|p| format!("{p:?}"))));
         c.install(Some(Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, true, true)));
         let owns_here = per_account(&|a| json!(c.owns_here(a)));
@@ -9038,10 +8007,6 @@ pub(crate) mod tests {
         known.sort();
         let state = c.state();
         json!({
-            "trusted": sorted(e.trusted.devices.keys().cloned().collect()),
-            "others": who(&e.others),
-            "drivers": who(&e.drivers),
-            "agent_callers": who(&e.agent_callers),
             "agent_accounts": e.agent_accounts(),
             "accounts": e.accounts(),
             "team_roles": team_roles,
@@ -9054,8 +8019,6 @@ pub(crate) mod tests {
             "hosted": saved.is_hosted(),
             "owners": owners,
             "signers": signers,
-            "legacy_app_children": crate::hosted::runs::legacy_app_children(saved),
-            "known_roots": known_roots,
             "co_owner": co_owner,
             "owns_here": owns_here,
             "is_me": is_me,
@@ -9066,96 +8029,6 @@ pub(crate) mod tests {
             "team_people": sorted(c.team_people().iter().map(|p| format!("{p:?}")).collect()),
             "co_owners": sorted(c.co_owners().iter().map(|p| format!("{p:?}")).collect()),
         })
-    }
-
-    /// What this machine says of other hosted machines' certificates
-    /// (`peer::accept_hosted`), for each input in `<name>.accept.json`:
-    /// `ok <project>` or `err`.
-    pub(crate) fn accepts(saved: &Saved, dir: &Path, inputs: &serde_json::Value) -> Vec<String> {
-        let acl = Acl::open(dir);
-        let e = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, true, false);
-        inputs
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|i| {
-                match crate::peer::accept_hosted(&e, i["id"].as_str().unwrap(), &i["hosted"], &mut Default::default()) {
-                    Ok((project, _)) => format!("ok {project}"),
-                    Err(_) => "err".to_owned(),
-                }
-            })
-            .collect()
-    }
-
-    /// This daemon keeps control's word that a delegation ended: a machine it
-    /// refused stays refused when control leaves the word out, across a
-    /// restart too, and one made before is accepted.
-    #[test]
-    fn a_daemon_keeps_a_delegations_end() {
-        use arugula_e2e::hosted::{HeldClosures, HostedCert, HostedKey};
-
-        use crate::{
-            hosted::runs::tests::{MACHINE_KEY, machine},
-            peer::{HELD_FILE, accept_hosted, read_held, with_held, write_held},
-        };
-        let (saved, d, _root, _phone) = machine();
-        let dir = std::env::temp_dir().join(format!("arugula-peer-held-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let acl = Acl::open(&dir);
-        let e = Enrolled::build(saved, Arc::new(DeviceKeys::generate()), &acl, true, false);
-        let key = HostedKey::from_seed(&MACHINE_KEY);
-        let entry = |created: u64, closed: serde_json::Value| {
-            let k = DeviceKeys::generate();
-            let mut cert = HostedCert::new(
-                &d,
-                "hw_2",
-                "box",
-                &hex::encode(k.noise_public),
-                &hex::encode(k.sign_public()),
-                created,
-            );
-            key.sign(&mut cert);
-            (
-                cert.device.clone(),
-                serde_json::json!({ "cert": cert, "delegation": d, "revocations": [], "closed": closed }),
-            )
-        };
-        let none = serde_json::json!([]);
-        let (before, after) = (entry(5, none.clone()), entry(40, none));
-        let (told_id, told) = entry(40, serde_json::json!([key.close(&d, 30), {}]));
-
-        let mut held = HeldClosures::default();
-        assert!(accept_hosted(&e, &after.0, &after.1, &mut held).is_ok(), "it's heard nothing yet");
-        assert!(accept_hosted(&e, &told_id, &told, &mut held).is_err());
-        assert!(accept_hosted(&e, &after.0, &after.1, &mut held).is_err(), "control left it out");
-        assert!(accept_hosted(&e, &before.0, &before.1, &mut held).is_ok());
-
-        write_held(&dir, &held).unwrap();
-        let mut back = read_held(&dir).unwrap();
-        assert_eq!(back, held);
-        assert!(accept_hosted(&e, &after.0, &after.1, &mut back).is_err(), "after a restart");
-        // A file that doesn't read is an error, never none, and no hosted
-        // machine counts until it's fixed.
-        std::fs::write(dir.join(HELD_FILE), b"{").unwrap();
-        assert!(read_held(&dir).is_err());
-        let memory = std::sync::Mutex::new(HeldClosures::default());
-        assert!(with_held(&memory, &dir, |held| held.is_none()));
-        let _ = std::fs::remove_dir_all(&dir);
-
-        // A write that fails forgets nothing: this directory isn't there, so
-        // the file reads as none and can't be written.
-        let round = |entry: &(String, serde_json::Value)| {
-            with_held(&memory, &dir, |held| accept_hosted(&e, &entry.0, &entry.1, held.unwrap()).is_ok())
-        };
-        assert!(!round(&(told_id.clone(), told.clone())));
-        assert!(!dir.exists());
-        assert!(!round(&after), "the next round, with control leaving it out");
-        // A file left behind takes nothing back, and memory goes into it.
-        std::fs::create_dir_all(&dir).unwrap();
-        write_held(&dir, &HeldClosures::default()).unwrap();
-        assert!(!round(&after));
-        assert_eq!(read_held(&dir).unwrap(), *memory.lock().unwrap());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A read-only link's key on each kind of machine: a personal and a
@@ -9242,7 +8115,7 @@ pub(crate) mod tests {
     fn the_access_view_admits_whom_the_enrollment_admits() {
         let names = std::fs::read_dir(FIXTURES).unwrap().filter_map(|e| {
             let n = e.unwrap().file_name().into_string().unwrap();
-            n.strip_suffix(".json").filter(|n| !n.ends_with(".who") && !n.ends_with(".accept")).map(str::to_owned)
+            n.strip_suffix(".json").filter(|n| !n.ends_with(".who")).map(str::to_owned)
         });
         let mut seen = 0;
         for name in names {
@@ -9252,26 +8125,28 @@ pub(crate) mod tests {
             let saved: Saved = serde_json::from_str(&text).unwrap();
             let acl = Arc::new(Acl::open(&dir));
             let e = Enrolled::build(saved.clone(), Arc::new(DeviceKeys::generate()), &acl, true, false);
-            // Whom control's routing admits, by account, as what: the
-            // account's own devices as the owner, and the others as their
-            // principal says.
+            // Whom control's tokens admit, by account, as what (Arugula
+            // #2308): the machine's own account as the owner, and its team
+            // by the roles the roster control sent gives them here (a
+            // locked team's owners alone; nobody on a deploy's box): the
+            // owner, or their role.
             let mut admits: BTreeMap<String, &str> = BTreeMap::new();
-            for c in e.trusted.devices.values() {
-                admits.insert(c.account.clone(), "owner");
-            }
-            for (c, p) in &e.others {
-                let role = match p {
-                    Principal::Owner => "owner",
-                    Principal::User { id, .. } => match e.team_roles.get(id) {
-                        // A team owner on a person's machine: a teammate,
-                        // who watches (#1180).
-                        Some(Role::Owner) => "viewer",
-                        Some(Role::Editor) => "editor",
-                        Some(Role::Viewer) => "viewer",
-                        other => panic!("{name}: {id} admitted with no team role: {other:?}"),
-                    },
-                };
-                admits.insert(c.account.clone(), role);
+            if !saved.purpose().is_some_and(Purpose::deploys) {
+                admits.insert(saved.cert.account.clone(), "owner");
+                if let Some(t) = saved.team()
+                    && let Some(r) = &t.roster
+                {
+                    for m in r.members.iter().filter(|m| !t.locked || m.role == TeamRole::Owner) {
+                        let role = match e.team_roles.get(&format!("account:{}", m.account)) {
+                            None => "owner",
+                            // A team owner on a person's machine: a
+                            // teammate, who watches (#1180).
+                            Some(Role::Owner | Role::Viewer) => "viewer",
+                            Some(Role::Editor) => "editor",
+                        };
+                        admits.insert(m.account.clone(), role);
+                    }
+                }
             }
             let c = Control::new(&dir, vec![], String::new(), acl.clone(), false);
             c.install(Some(e));
@@ -9363,19 +8238,18 @@ pub(crate) mod tests {
 
     /// #672: `control.json` files written by the code before the kind was
     /// one type, one per kind and purpose (`tests/fixtures/control-json`),
-    /// load, come out as the same file (so a daemon from before reads what
-    /// this one saves), and decide the same: who's trusted, who gets in
-    /// and as whom, who drives it and calls its agents, who may sign for
-    /// its project, which other hosted machines it accepts, and what it
-    /// says of itself and of each account, as that code recorded beside
-    /// each (`<name>.who.json`, `<name>.accept.json`).
+    /// load, and decide as recorded beside each (`<name>.who.json`): who
+    /// gets in and as what, who may sign for its project, and what it says
+    /// of itself and of each account. Since device keys went (Arugula
+    /// #2308) a personal or team machine loads joined on control's word,
+    /// and nobody gets in by a device: the records were made again then.
     #[test]
     fn control_json_from_before_the_kind_was_one_type_loads_and_decides_the_same() {
         let mut names: Vec<String> = std::fs::read_dir(FIXTURES)
             .unwrap()
             .filter_map(|e| {
                 let n = e.unwrap().file_name().into_string().unwrap();
-                n.strip_suffix(".json").filter(|n| !n.ends_with(".who") && !n.ends_with(".accept")).map(str::to_owned)
+                n.strip_suffix(".json").filter(|n| !n.ends_with(".who")).map(str::to_owned)
             })
             .collect();
         names.sort();
@@ -9427,14 +8301,22 @@ pub(crate) mod tests {
                 _ => unreachable!(),
             };
             assert_eq!(kind(&saved), want, "{name}");
-            // The same file (up to the order of a map's keys).
-            let file: serde_json::Value = serde_json::from_str(&text).unwrap();
-            assert_eq!(serde_json::to_value(&saved).unwrap(), file, "{name}: written differently");
-            let again: Saved = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
-            assert_eq!(again.kind, saved.kind, "{name}");
+            // Since device keys went (Arugula #2308) a personal or team
+            // machine loads joined on control's word, and every file is
+            // written back without what nobody gets in by now; what's
+            // written reads back the same.
+            let hosted = name.starts_with("hosted");
+            assert_eq!(saved.by_control().is_some(), !hosted, "{name}");
+            let written = serde_json::to_value(&saved).unwrap();
+            let again: Saved = serde_json::from_value(written.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&again).unwrap(), written, "{name}: written differently");
             // The same decisions.
-            let who: serde_json::Value = serde_json::from_str(&read(".who.json")).unwrap();
             let got = outcomes(&saved, &dir);
+            if std::env::var_os("ARUGULA_WRITE_FIXTURES").is_some() {
+                let path = Path::new(FIXTURES).join(format!("{name}.who.json"));
+                std::fs::write(path, serde_json::to_vec_pretty(&got).unwrap()).unwrap();
+            }
+            let who: serde_json::Value = serde_json::from_str(&read(".who.json")).unwrap();
             for (k, v) in who.as_object().unwrap() {
                 assert_eq!(&got[k], v, "{name}: {k} decided differently");
             }
@@ -9443,10 +8325,6 @@ pub(crate) mod tests {
                 who.as_object().unwrap().len(),
                 "{name}: a decision not recorded"
             );
-            let accept: serde_json::Value = serde_json::from_str(&read(".accept.json")).unwrap();
-            let want: Vec<String> =
-                accept.as_array().unwrap().iter().map(|i| i["expect"].as_str().unwrap().to_owned()).collect();
-            assert_eq!(accepts(&saved, &dir, &accept), want, "{name}: accepts differently");
         }
     }
 
@@ -9472,21 +8350,29 @@ pub(crate) mod tests {
             );
             e
         };
+        // A machine that pinned its account's root loads on control's word
+        // (Arugula #2308) with no team's roster, lock or members'
+        // certificates when it pins no team, however they were written.
         let mut team = read("team-locked");
         team.as_object_mut().unwrap().remove("team");
-        let e = said(team, "a roster with no pin");
-        assert!(e.contains("no team pinned") && e.contains("`arugulad leave`"), "{e}");
+        let mut pinless = read("personal-joined");
+        pinless["locked"] = true.into();
+        let mut certs = read("personal-joined");
+        certs["team_certs"] = read("team")["team_certs"].clone();
+        for v in [team, pinless, certs, read("personal-joined")] {
+            let s: Saved = serde_json::from_value(v).unwrap();
+            assert!(s.by_control().is_some() && s.team().is_none(), "{s:?}");
+        }
+        // Joined on control's word, members' certificates are something
+        // else's.
+        let mut by_control = serde_json::to_value(serde_json::from_value::<Saved>(read("team")).unwrap()).unwrap();
+        assert!(refused(by_control.clone()).is_none(), "the file itself loads");
+        by_control["team_certs"] = read("team")["team_certs"].clone();
+        assert!(said(by_control, "members' certificates on control's word").contains("certificates"));
         let mut hosted = read("hosted-team");
         hosted.as_object_mut().unwrap().remove("team");
         let e = said(hosted, "a hosted roster with no pin");
         assert!(e.contains("no team pinned") && e.contains("rebuild the workspace"), "a hosted machine's advice: {e}");
-        let mut pinless = read("personal-joined");
-        pinless["locked"] = true.into();
-        assert!(said(pinless, "locked with no team").contains("no team pinned"));
-        let mut certs = read("personal-joined");
-        certs["team_certs"] = read("team")["team_certs"].clone();
-        assert!(said(certs, "members' certificates with no team").contains("no team pinned"));
-        assert!(refused(read("personal-joined")).is_none(), "the file itself loads");
 
         let mut no_team = read("hosted-team");
         for f in ["team", "roster", "team_certs", "team_names", "former_members"] {
@@ -9541,9 +8427,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let acl = Acl::open(&dir);
         let e = Enrolled::build(both, Arc::new(DeviceKeys::generate()), &acl, true, false);
-        assert!(
-            e.others.is_empty() && e.drivers.is_empty() && e.trusted.devices.is_empty() && e.agent_callers.is_empty()
-        );
+        assert!(e.team_roles.is_empty() && e.accounts().is_empty() && e.agent_accounts().is_empty());
     }
 
     /// #672: `arugulad leave` on a file that doesn't load still forgets

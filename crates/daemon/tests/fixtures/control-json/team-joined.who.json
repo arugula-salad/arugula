@@ -2,12 +2,8 @@
   "accounts": [],
   "agent_accounts": [
     "p",
+    "q",
     "r"
-  ],
-  "agent_callers": [
-    "1979f8d48a54d8cc:User { id: \"account:r\", name: \"Robin\", pic: None }",
-    "9c48b675829a24e5:User { id: \"account:a\", name: \"jake\", pic: None }",
-    "d06da3aed6e92ea7:User { id: \"account:p\", name: \"p\", pic: None }"
   ],
   "already_in": [
     "this machine is already in the team t1 on https://control.example. That puts the machine in t1, not your account: if t1 isn't in the app when you sign in, ask one of its owners (jake added this machine) for an invite link to it. To move it, use Team … beside it in Devices and machines… (the account menu). `arugulad leave`, then join again, also moves it, but takes it off control until it's approved again.",
@@ -41,7 +37,6 @@
     "x": null
   },
   "co_owners": [],
-  "drivers": [],
   "hosted": false,
   "is_me": {
     "a": true,
@@ -66,20 +61,6 @@
     "Known { account: \"q\", root: \"c88fd0f838ac3623\", name: \"q\", role: Editor }",
     "Known { account: \"r\", root: \"0fe891b6ffa4c9a8\", name: \"r\", role: Owner }"
   ],
-  "known_roots": {
-    "a": "2fd78ba2a5780271",
-    "acct1": null,
-    "e": null,
-    "m": null,
-    "o": null,
-    "p": "6a330f42647017f0",
-    "q": "c88fd0f838ac3623",
-    "r": "0fe891b6ffa4c9a8",
-    "s": null,
-    "v": null,
-    "x": null
-  },
-  "legacy_app_children": {},
   "name_of_account": {
     "a": "jake",
     "acct1": null,
@@ -93,7 +74,6 @@
     "v": null,
     "x": null
   },
-  "others": [],
   "owners": null,
   "owns_here": {
     "a": false,
@@ -129,11 +109,5 @@
   ],
   "team_people": [],
   "team_roles": [],
-  "trusted": [
-    "2fd78ba2a5780271",
-    "9c48b675829a24e5",
-    "c95b41d8598649c5",
-    "fc05fb621ffbc559"
-  ],
   "whose": "the team t1"
 }

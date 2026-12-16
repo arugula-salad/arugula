@@ -5,39 +5,33 @@
 
 use anyhow::{Context, ensure};
 use arugula_control_wire::hosted;
-use arugula_e2e::{
-    Cert, DeviceKeys, Kind, Trust,
-    cert::verify_hex,
-    checkpoint::{kept, refresh_account, take_lock},
-    hosted::{Owner, Owners},
-};
+use arugula_e2e::{Cert, DeviceKeys, Kind, Trust, cert::verify_hex, hosted::Owner};
 use std::collections::BTreeMap;
 
 use arugula_e2e::passkey::{Log, Origins, check_chain, extends};
 use tracing::warn;
 
-use crate::control::{HostedPin, InTeam, MachineKind, Purpose, Saved, retire_members, take_members};
+use crate::control::{HostedPin, InTeam, MachineKind, Purpose, Saved};
 
 /// What a hosted machine keeps of control's [`hosted::Enrollment`], checked:
 /// its certificate is for its own keys and signed with the key the
-/// delegation names; the delegation is signed by an owner of the project as
-/// it's described. At enrollment that description is control's word (the
-/// operator can read the box anyway: "Hosted: the operator can read"); after
-/// it, a team's roster must follow the one it holds, as a team machine's
-/// does, and the project, team and account root can't change. Removals
-/// (of a member's or the account's devices, and of the delegation) are
-/// kept: a refresh adds to them, never takes from them.
+/// delegation names, and the two name each other. The rest is control's
+/// word (Arugula #2308, decided in #2305: control is the anchor): the
+/// delegation, whoever signed it, which a box no longer checks against the
+/// project owners' devices, and the project's team, its roster and whether
+/// it's locked. The project, team and account can't change, and a refresh
+/// can't swap the certificate, so it can't move a box between delegations.
 ///
-/// Who gets in is the project's people: a team's members by their roles
-/// (owners as the owner), or an account's own devices.
+/// Control's word that an owner's delegation ended is kept (the earliest
+/// heard), and a refresh never takes it away; control sends it for one an
+/// owner revoked too, from the earliest revoke. Owners' own signed revokes
+/// of a delegation aren't held: nothing here can check a device's
+/// signature now. A delegation control made itself (aru-141,
+/// [`Delegation::made_by_control`]) holds no ends either.
 ///
-/// A delegation control made itself (aru-141, [`Delegation::made_by_control`]:
-/// a project with no owner's live delegation) is taken on control's word:
-/// no owner signed it, so nothing checks who did, and owners' revokes and
-/// control's word that it ended aren't held for it. The certificate and the
-/// delegation must still name each other, and the certificate be signed
-/// with the delegation's key. A refresh can't swap one kind for the other:
-/// the certificate names the delegation, and it can't change.
+/// Who gets in is the project's people, with control's machine tokens: a
+/// team's owners and editors as the owner, its viewers as viewers
+/// (`crate::control::Enrolled::build`).
 ///
 /// [`Delegation::made_by_control`]: arugula_e2e::hosted::Delegation::made_by_control
 pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Saved>) -> anyhow::Result<Saved> {
@@ -45,20 +39,15 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
         url,
         cert,
         delegation,
-        revocations,
         closed,
         team,
         roster,
-        certs,
         trust,
-        account_certs,
-        account_revocations,
-        locked: got_locked,
-        lock: got_lock,
-        legacy_app_children,
+        locked,
         passkey_logs: got_passkey_logs,
         passkey_origins: got_passkey_origins,
         purpose,
+        ..
     } = got;
     ensure!(cert.device == keys.id(), "control sent a certificate for another key");
     cert.check_form()?;
@@ -76,15 +65,8 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
     if let Some(p) = prev.and_then(|p| p.hosted()) {
         ensure!(p.cert == cert, "control sent another certificate for this machine");
     }
-    // Control's own (aru-141): no owner's revokes or ends to hold for it.
+    // Control's own (aru-141): no ends to hold for it.
     let by_control = delegation.made_by_control();
-    // Removals once seen stay (a refresh adds, never takes away): control
-    // leaving one out mustn't let a removed device count again.
-    let revocations = if by_control {
-        vec![]
-    } else {
-        kept(revocations, prev.and_then(|p| p.hosted()).map_or(&[][..], |h| h.revocations.as_slice()))
-    };
     // Control's word that the delegation ended: the earliest heard, held.
     let held_closed = prev.and_then(|p| p.hosted()).map_or(&[][..], |h| h.closed.as_slice());
     let closed: Vec<_> = closed
@@ -95,122 +77,34 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
         .cloned()
         .into_iter()
         .collect();
-    // When this box first saw each certificate and removal it holds.
-    let mut seen = prev.map(|p| p.seen.clone()).unwrap_or_default();
-    let now = seen.next();
-    let (account, trust, own_certs, own_revocations, team) = match delegation.owner() {
+    let (account, trust, team) = match delegation.owner() {
         Some(Owner::Team(id)) => {
             let pin = team.context("a team's project came without its team")?;
             ensure!(pin.team == id, "the project's team isn't the delegation's");
-            let mut r = roster.context("a team's project came without its roster")?;
-            // Each member's removed devices, as the box last held them, stay
-            // removed (members taken out since included), checked from the
-            // root the roster held names; a member control leaves out keeps
-            // them for later. Before the roster's checked, so a removed
-            // device can't sign it.
-            let held = prev.and_then(|p| p.team());
-            let held_roster = held.and_then(|t| t.roster.as_ref());
-            let none = Default::default();
-            let mut former = held.map(|t| t.former.clone()).unwrap_or_default();
-            let mut certs = take_members(held.map_or(&none, |t| &t.certs), held_roster, &former, certs, &mut seen, now);
             if let Some(p) = prev {
                 ensure!(p.team_pin() == Some(&pin), "control changed this machine's team");
-                // A newer version on control's word (aru-141, Arugula #1005),
-                // which an owner with no device key wrote, is taken as it is.
-                if let Some(last) = p.roster()
-                    && r != *last
-                    && !(r.on_controls_word() && r.version > last.version)
-                    && !r.follows(Some(last), &pin, &certs)
-                {
-                    warn!(
-                        version = r.version,
-                        "hosted: a team roster from control doesn't check out; keeping the last"
-                    );
-                    r = last.clone();
-                }
             }
+            let r = roster.context("a team's project came without its roster")?;
             ensure!(r.team == pin.team && r.well_formed(), "the team's roster isn't well formed");
-            ensure!(
-                by_control || delegation.signed_for(&Owners::Team { roster: &r, certs: &certs }),
-                "the delegation isn't signed by an owner of the team"
-            );
-            retire_members(held_roster, Some(&r), &mut certs, &mut former);
             let trust = Trust { account: pin.founder.clone(), root: pin.founder_root.clone() };
-            // Locked or not as control says (aru-141, Arugula #1005); an
-            // owner's signed lock is kept for the record (`take_lock`).
-            let held_lock = held.map_or((false, None), |t| (t.locked, t.lock.as_ref()));
-            let (_, lock) = take_lock(held_lock, got_lock, got_locked, Some(&r), &certs);
-            let locked = got_locked;
-            let team = InTeam { pin, roster: Some(r), certs, former, names: Default::default(), locked, lock };
-            (team.pin.founder.clone(), trust, vec![], vec![], Some(team))
+            let team = InTeam {
+                pin,
+                roster: Some(r),
+                certs: Default::default(),
+                former: Default::default(),
+                names: Default::default(),
+                locked,
+                lock: None,
+            };
+            (team.pin.founder.clone(), trust, Some(team))
         }
         Some(Owner::Account(id)) => {
             let t = trust.context("an account's project came without its account")?;
             ensure!(t.account == id, "the project's account isn't the delegation's");
-            if let Some(p) = prev {
-                ensure!(p.trust().is_some_and(|r| r.root == t.root), "control changed the account's root");
-            }
-            let (account_certs, account_revocations) = match prev {
-                Some(p) => {
-                    let (c, r, refused) = refresh_account(
-                        &t,
-                        (account_certs, account_revocations),
-                        (&p.certs, &p.revocations),
-                        &mut seen,
-                        now,
-                    );
-                    if refused {
-                        warn!(
-                            "hosted: the account's certificates would let a removed device back in; keeping the last"
-                        );
-                    }
-                    (c, r)
-                }
-                None => {
-                    arugula_e2e::checkpoint::stamp(&mut seen, &account_certs, &account_revocations, now);
-                    (account_certs, account_revocations)
-                }
-            };
-            ensure!(
-                by_control
-                    || delegation.signed_for(&Owners::Account {
-                        trust: &t,
-                        certs: &account_certs,
-                        revocations: &account_revocations
-                    }),
-                "the delegation isn't signed by the account's device"
-            );
-            (id, t, account_certs, account_revocations, None)
+            (id, t, None)
         }
         None => anyhow::bail!("the delegation names no owner"),
     };
-    // What grandfathered app windows approved (M219's `check_apply`): the
-    // first set control sends is pinned, and every later one only takes
-    // from it (what both say), never adds; one control doesn't send keeps
-    // what's pinned. Only for the accounts whose certificates the box keeps.
-    let pinned = prev.and_then(|p| p.hosted()).and_then(|h| h.legacy_app_children.as_ref());
-    let legacy_app_children = match (pinned, legacy_app_children) {
-        (old, None) => old.cloned(),
-        (None, Some(new)) => Some(new),
-        (Some(old), Some(new)) => Some(
-            old.iter()
-                .map(|(a, ids)| {
-                    let sent = new.get(a).map(Vec::as_slice).unwrap_or_default();
-                    (a.clone(), ids.iter().filter(|id| sent.contains(id)).cloned().collect::<Vec<_>>())
-                })
-                .collect(),
-        ),
-    }
-    .map(|mut m| {
-        m.retain(|a, ids| {
-            !ids.is_empty()
-                && match &team {
-                    Some(t) => t.certs.contains_key(a),
-                    None => *a == account,
-                }
-        });
-        m
-    });
     let (passkey_logs, passkey_origins) =
         pinned_passkeys(prev.and_then(|p| p.hosted()), got_passkey_logs, got_passkey_origins);
     let own = Cert {
@@ -234,34 +128,21 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
         _ => Purpose::People,
     };
     let purpose = prev.and_then(|p| p.hosted()).map_or(Purpose::People, |h| h.purpose).or(told);
-    let mut out = Saved {
+    Ok(Saved {
         url: url.trim_end_matches('/').to_owned(),
         root: crate::control::Root::Pinned(trust),
         cert: own,
-        certs: own_certs,
-        revocations: own_revocations,
-        kind: MachineKind::Hosted(HostedPin {
-            cert,
-            delegation,
-            revocations,
-            closed,
-            purpose,
-            team,
-            legacy_app_children,
-            passkey_logs,
-            passkey_origins,
-        }),
-        seen,
+        certs: vec![],
+        revocations: vec![],
+        kind: MachineKind::Hosted(HostedPin { cert, delegation, closed, purpose, team, passkey_logs, passkey_origins }),
+        seen: Default::default(),
         peers: Default::default(),
         shared_teams: Default::default(),
         held_teams: Default::default(),
         held_peers: Default::default(),
         login: String::new(),
         moved_at: 0,
-    };
-    crate::control::prune_seen(&mut out);
-    out.seen.settle(now);
-    Ok(out)
+    })
 }
 
 /// What a box pins of its people's passkeys (aru-126: a deploy's box for
@@ -398,96 +279,6 @@ mod tests {
         file["hosted"].as_object_mut().unwrap().remove("closed");
         let before: Saved = serde_json::from_value(file).unwrap();
         assert!(before.hosted().unwrap().closed.is_empty());
-    }
-
-    #[test]
-    fn an_account_devices_removal_stays_when_control_leaves_it_out() {
-        let keys = DeviceKeys::generate();
-        let (mut got, root) = enrollment(&keys);
-        let (_, phone) = approved("acct1", &root);
-        got.account_certs.push(phone.clone());
-        let held = |s: &Saved| s.own_devices().get(&phone.device).is_some();
-        let first = saved_from(got.clone(), &keys, None).unwrap();
-        assert!(held(&first));
-        // The phone is removed; then control drops the removal.
-        let mut removed = got.clone();
-        removed.account_revocations.push(arugula_e2e::Revocation::new("acct1", &phone.device, &root));
-        let second = saved_from(removed, &keys, Some(&first)).unwrap();
-        assert!(!held(&second));
-        let third = saved_from(got, &keys, Some(&second)).unwrap();
-        assert!(!held(&third), "a removal dropped by control counts again");
-        assert_eq!(third.revocations.len(), 1);
-    }
-
-    /// A removal stays when control leaves out the certificate it rests
-    /// on (its signer's), not only the removal itself.
-    #[test]
-    fn an_account_devices_removal_stays_when_control_leaves_its_signer_out() {
-        let keys = DeviceKeys::generate();
-        let (mut got, root) = enrollment(&keys);
-        let (laptop, laptop_cert) = approved("acct1", &root);
-        let (_, phone) = approved("acct1", &root);
-        got.account_certs.extend([laptop_cert.clone(), phone.clone()]);
-        got.account_revocations.push(arugula_e2e::Revocation::new("acct1", &phone.device, &laptop));
-        let held = |s: &Saved| s.own_devices().get(&phone.device).is_some();
-        let first = saved_from(got.clone(), &keys, None).unwrap();
-        assert!(!held(&first));
-        got.account_certs.retain(|c| c.device != laptop_cert.device);
-        let second = saved_from(got, &keys, Some(&first)).unwrap();
-        assert!(!held(&second), "the phone counts again");
-    }
-
-    /// What grandfathered app windows approved, as control sends it, is
-    /// pinned with the certificates (another account's is dropped): the
-    /// first set taken, and then only shrunk. A refresh that adds an id
-    /// doesn't add it; one that leaves an id out takes it away for good. A
-    /// box from before (none pinned) takes its first set at a refresh. (Runs'
-    /// grants still go by it, M211; a deploy's approval no longer does, DK4.)
-    #[test]
-    fn what_grandfathered_app_windows_approved_is_pinned_and_only_shrinks() {
-        use arugula_e2e::cert::LegacyAppChildren;
-        let keys = DeviceKeys::generate();
-        let (mut got, root) = enrollment(&keys);
-        let window = DeviceKeys::generate();
-        let mut wc = Cert::new(&window, "acct1", Kind::Browser, "Arugula app on jake-air");
-        wc.sign_with(&root);
-        let (firefox, fc) = approved("acct1", &window);
-        let (edge, ec) = approved("acct1", &window);
-        got.account_certs.extend([wc, fc, ec]);
-        let set = |ids: &[&DeviceKeys]| {
-            LegacyAppChildren::from([("acct1".to_owned(), ids.iter().map(|k| k.id()).collect::<Vec<_>>())])
-        };
-        let mut with_other = set(&[&firefox]);
-        with_other.insert("someone-else".into(), vec!["x".into()]);
-        got.legacy_app_children = Some(with_other);
-        let first = saved_from(got.clone(), &keys, None).unwrap();
-        let pinned = |s: &Saved| s.hosted().unwrap().legacy_app_children.clone();
-        assert_eq!(pinned(&first), Some(set(&[&firefox])), "another account's is dropped");
-
-        // A refresh that adds Edge: not added.
-        got.legacy_app_children = Some(set(&[&firefox, &edge]));
-        let second = saved_from(got.clone(), &keys, Some(&first)).unwrap();
-        assert_eq!(pinned(&second), Some(set(&[&firefox])), "a refresh never adds");
-        // One from a control that doesn't send it: kept as pinned.
-        got.legacy_app_children = None;
-        let third = saved_from(got.clone(), &keys, Some(&second)).unwrap();
-        assert_eq!(pinned(&third), Some(set(&[&firefox])));
-        // One that leaves Firefox out: gone, and a later one can't bring it back.
-        got.legacy_app_children = Some(set(&[&edge]));
-        let fourth = saved_from(got.clone(), &keys, Some(&third)).unwrap();
-        assert_eq!(pinned(&fourth), Some(LegacyAppChildren::new()));
-        got.legacy_app_children = Some(set(&[&firefox]));
-        let fifth = saved_from(got.clone(), &keys, Some(&fourth)).unwrap();
-        assert_eq!(pinned(&fifth), Some(LegacyAppChildren::new()));
-
-        // A box from before this (its saved state has no set) against a
-        // control that sends one: it takes its first set at a refresh.
-        let mut old = serde_json::to_value(&first).unwrap();
-        old["hosted"].as_object_mut().unwrap().remove("legacy_app_children");
-        let old: Saved = serde_json::from_value(old).unwrap();
-        assert_eq!(pinned(&old), None);
-        let refreshed = saved_from(got, &keys, Some(&old)).unwrap();
-        assert_eq!(pinned(&refreshed), Some(set(&[&firefox])));
     }
 
     /// DK4: a deploy's box pins its people's passkey logs and the origins
@@ -628,7 +419,6 @@ mod tests {
         got: hosted::Enrollment,
         o: DeviceKeys,
         e: DeviceKeys,
-        phone: Cert,
     }
 
     fn team(keys: &DeviceKeys) -> Team {
@@ -690,76 +480,7 @@ mod tests {
             passkey_origins: None,
             purpose: None,
         };
-        Team { got, o, e, phone }
-    }
-
-    #[test]
-    fn a_team_members_removal_stays_and_a_newer_roster_still_applies() {
-        use arugula_e2e::team::TeamRole;
-        let keys = DeviceKeys::generate();
-        let Team { got, o, e, phone } = team(&keys);
-        let has_phone =
-            |s: &Saved| s.roster().unwrap().devices("e", &s.team().unwrap().certs).get(&phone.device).is_some();
-        let first = saved_from(got.clone(), &keys, None).unwrap();
-        assert!(has_phone(&first));
-        // The editor removes the phone; then control drops the removal.
-        let mut removed = got.clone();
-        removed.certs.get_mut("e").unwrap().1.push(arugula_e2e::Revocation::new("e", &phone.device, &e));
-        let second = saved_from(removed, &keys, Some(&first)).unwrap();
-        assert!(!has_phone(&second));
-        let third = saved_from(got.clone(), &keys, Some(&second)).unwrap();
-        assert!(!has_phone(&third), "a removal dropped by control counts again");
-        // Control leaving the member out of a refresh altogether keeps it too.
-        let mut left_out = got.clone();
-        left_out.certs.remove("e");
-        let fourth = saved_from(left_out, &keys, Some(&third)).unwrap();
-        assert!(!has_phone(&saved_from(got.clone(), &keys, Some(&fourth)).unwrap()));
-
-        // A newer roster an owner signed still applies: the editor made a
-        // viewer. Control can't roll it back to the version before.
-        let mut newer = got.clone();
-        let mut r = newer.roster.clone().unwrap();
-        r.version = 2;
-        r.members[1].role = TeamRole::Viewer;
-        r.sign_with(&o);
-        newer.roster = Some(r);
-        let fifth = saved_from(newer, &keys, Some(&fourth)).unwrap();
-        let role = |s: &Saved| s.roster().unwrap().member("e").unwrap().role;
-        assert_eq!(role(&fifth), TeamRole::Viewer);
-        assert_eq!(role(&saved_from(got, &keys, Some(&fifth)).unwrap()), TeamRole::Viewer);
-    }
-
-    /// A member taken out and let back in: a removal held from before
-    /// stays, though control leaves it out.
-    #[test]
-    fn a_removal_outlives_the_members_removal_from_the_team() {
-        let keys = DeviceKeys::generate();
-        let Team { got, o, e, phone } = team(&keys);
-        let has_phone =
-            |s: &Saved| s.roster().unwrap().devices("e", &s.team().unwrap().certs).get(&phone.device).is_some();
-        let mut removed = got.clone();
-        removed.certs.get_mut("e").unwrap().1.push(arugula_e2e::Revocation::new("e", &phone.device, &e));
-        let first = saved_from(removed, &keys, None).unwrap();
-        assert!(!has_phone(&first));
-        let roster_at = |v: u64, with_e: bool| {
-            let mut r = got.roster.clone().unwrap();
-            r.version = v;
-            if !with_e {
-                r.members.retain(|m| m.account != "e");
-            }
-            r.sign_with(&o);
-            r
-        };
-        let mut out = got.clone();
-        out.roster = Some(roster_at(2, false));
-        out.certs.remove("e");
-        let second = saved_from(out, &keys, Some(&first)).unwrap();
-        assert!(second.roster().unwrap().member("e").is_none());
-        let mut back = got.clone();
-        back.roster = Some(roster_at(3, true));
-        let third = saved_from(back, &keys, Some(&second)).unwrap();
-        assert!(third.roster().unwrap().member("e").is_some());
-        assert!(!has_phone(&third), "a removal from before e left counts again");
+        Team { got, o, e }
     }
 
     /// A team's hosted machine holds the team's lock as ordinary team
@@ -839,21 +560,19 @@ mod tests {
         assert_eq!((saved.url.as_str(), saved.cert.device.as_str()), ("http://control", keys.id().as_str()));
         assert_eq!(saved.cert.account, "acct1");
         assert!(saved.is_hosted());
-        // The account's own devices get in, as the owner.
-        assert!(saved.own_devices().get(&root.id()).is_some());
+        // No device's certificate is kept (Arugula #2308).
+        assert!(saved.certs.is_empty() && saved.revocations.is_empty());
         // And again on a refresh.
         assert!(saved_from(got.clone(), &keys, Some(&saved)).is_ok());
-        // Another key's certificate, one not signed by the delegation's key,
-        // a delegation nobody in the project signed, a root that changed.
+        // Another key's certificate, one not signed by the delegation's
+        // key, another delegation at a refresh.
         assert!(saved_from(got.clone(), &DeviceKeys::generate(), None).is_err());
         let mut bad = got.clone();
         bad.cert.sig = "00".repeat(64);
         assert!(saved_from(bad, &keys, None).is_err());
-        let mut bad = got.clone();
-        bad.delegation.sign_with(&DeviceKeys::generate());
-        assert!(saved_from(bad, &keys, None).is_err());
         let (other, _) = enrollment(&keys);
         assert!(saved_from(other, &keys, Some(&saved)).is_err());
+        let _ = root;
     }
 
     /// `got` under a delegation control made itself (aru-141): unsigned,
@@ -892,11 +611,10 @@ mod tests {
         let first = saved_from(got.clone(), &keys, None).expect("an account's project");
         let pin = first.hosted().unwrap();
         assert!(pin.delegation.made_by_control());
-        assert!(pin.revocations.is_empty() && pin.closed.is_empty(), "nothing held that would end it");
+        assert!(pin.closed.is_empty(), "nothing held that would end it");
         assert_eq!(first.cert.account, "acct1");
-        assert!(first.own_devices().get(&root.id()).is_some(), "the account's devices are its people");
         let again = saved_from(got.clone(), &keys, Some(&first)).expect("a refresh");
-        assert!(again.hosted().unwrap().revocations.is_empty() && again.hosted().unwrap().closed.is_empty());
+        assert!(again.hosted().unwrap().closed.is_empty());
 
         let t = team(&keys);
         let saved = saved_from(under_control(t.got, &keys, &key), &keys, None).expect("a team's project");
@@ -920,11 +638,13 @@ mod tests {
         assert!(saved_from(got, &keys, Some(&owners)).is_err());
     }
 
-    /// An owner's delegation keeps its checks (#1015): one a stranger
-    /// signed for an account's project, or a team's editor for a team's,
-    /// is refused, and the revokes and ends it's told are held.
+    /// An owner's delegation is control's word too (Arugula #2308, decided
+    /// in #2305): one a stranger signed for an account's project, or a
+    /// team's editor for a team's, is taken, as a box can't check a
+    /// device's signature now. Owners' own revokes of it aren't held;
+    /// control's word that it ended is.
     #[test]
-    fn an_owners_delegation_keeps_its_checks() {
+    fn an_owners_delegation_is_taken_on_controls_word() {
         let keys = DeviceKeys::generate();
         let resign = |mut got: hosted::Enrollment, by: &DeviceKeys, key: &HostedKey| {
             got.delegation.key = key.public();
@@ -938,18 +658,22 @@ mod tests {
         let key = HostedKey::from_seed(&ENROLLED_KEY);
         let (got, root) = enrollment(&keys);
         let stranger = DeviceKeys::generate();
-        let e = saved_from(resign(got.clone(), &stranger, &key), &keys, None).expect_err("a stranger signed it");
-        assert!(e.to_string().contains("isn't signed by the account's device"), "{e}");
+        let taken = saved_from(resign(got.clone(), &stranger, &key), &keys, None).expect("a stranger signed it");
+        assert!(!taken.hosted().unwrap().delegation.made_by_control());
 
         let mut told = got.clone();
         told.revocations = vec![arugula_e2e::hosted::DelegationRevoke::new(&got.delegation, 5, &root)];
         told.closed = vec![key.close(&got.delegation, 6)];
         let held = saved_from(told, &keys, None).unwrap();
-        assert_eq!(held.hosted().unwrap().revocations.len(), 1);
         assert_eq!(held.hosted().unwrap().closed.len(), 1);
+        let mut file = serde_json::to_value(&held).unwrap();
+        assert!(file["hosted"].get("revocations").is_none(), "no owner's revoke is held");
+        // A file from before that held one reads without it.
+        file["hosted"]["revocations"] = serde_json::to_value(&got.revocations).unwrap();
+        assert!(serde_json::from_value::<Saved>(file).is_ok());
 
         let t = team(&keys);
-        let e = saved_from(resign(t.got, &t.e, &HostedKey::generate()), &keys, None).expect_err("an editor signed it");
-        assert!(e.to_string().contains("isn't signed by an owner of the team"), "{e}");
+        let r = saved_from(resign(t.got, &t.e, &HostedKey::generate()), &keys, None).expect("an editor signed it");
+        assert!(r.team().is_some_and(|t| t.roster.is_some()));
     }
 }

@@ -1,12 +1,8 @@
 {
   "accounts": [
-    "a",
-    "o"
+    "a"
   ],
   "agent_accounts": [],
-  "agent_callers": [
-    "116952298439d2ae:User { id: \"account:o\", name: \"o\", pic: None }"
-  ],
   "already_in": [
     "this machine is already in the team Acme on https://control.example. That puts the machine in Acme, not your account: if Acme isn't in the app when you sign in, ask one of its owners for an invite link to it. To move it, use Team … beside it in Devices and machines… (the account menu). `arugulad leave`, then join again, also moves it, but takes it off control until it's approved again.",
     "this machine is already in the team Acme on https://control.example. That puts the machine in Acme, not your account: if Acme isn't in the app when you sign in, ask one of its owners for an invite link to it.",
@@ -41,9 +37,6 @@
   "co_owners": [
     "User { id: \"account:a\", name: \"a\", pic: None }"
   ],
-  "drivers": [
-    "116952298439d2ae:Owner"
-  ],
   "hosted": true,
   "is_me": {
     "a": false,
@@ -68,24 +61,6 @@
     "Known { account: \"e\", root: \"ddb304a78f3174b9\", name: \"e\", role: Editor }",
     "Known { account: \"v\", root: \"7a6968289d341618\", name: \"v\", role: Viewer }"
   ],
-  "known_roots": {
-    "a": "2fd78ba2a5780271",
-    "acct1": null,
-    "e": "ddb304a78f3174b9",
-    "m": null,
-    "o": "54cc8bcf23f1bda2",
-    "p": null,
-    "q": null,
-    "r": null,
-    "s": null,
-    "v": "7a6968289d341618",
-    "x": null
-  },
-  "legacy_app_children": {
-    "o": [
-      "54cc8bcf23f1bda2"
-    ]
-  },
   "name_of_account": {
     "a": "a",
     "acct1": null,
@@ -99,30 +74,8 @@
     "v": "v",
     "x": null
   },
-  "others": [
-    "2fd78ba2a5780271:Owner",
-    "54cc8bcf23f1bda2:Owner",
-    "fc05fb621ffbc559:Owner"
-  ],
   "owners": {
-    "certs": {
-      "a": [
-        2,
-        0
-      ],
-      "e": [
-        3,
-        1
-      ],
-      "o": [
-        2,
-        0
-      ],
-      "v": [
-        1,
-        0
-      ]
-    },
+    "certs": {},
     "kind": "team",
     "members": [
       "o:Owner:54cc8bcf23f1bda2",
@@ -147,11 +100,11 @@
     "x": false
   },
   "reaches": {
-    "a": true,
+    "a": false,
     "acct1": false,
     "e": false,
     "m": false,
-    "o": true,
+    "o": false,
     "p": false,
     "q": false,
     "r": false,
@@ -161,11 +114,6 @@
   },
   "shared_roles": [],
   "signers": {
-    "children": {
-      "o": [
-        "54cc8bcf23f1bda2"
-      ]
-    },
     "origins": {},
     "passkey_logs": {}
   },
@@ -175,6 +123,5 @@
   ],
   "team_people": [],
   "team_roles": [],
-  "trusted": [],
   "whose": "the team Acme"
 }

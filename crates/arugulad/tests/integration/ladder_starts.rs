@@ -181,12 +181,18 @@ async fn trust(State(f): State<Fake>) -> Json<Value> {
 
 async fn directory(State(f): State<Fake>) -> Json<Value> {
     let off = f.offline.lock().unwrap().clone();
+    let certs = f.certs.lock().unwrap().clone();
+    // Each machine's key, as control lists it (a machine reaches another by
+    // control's word, Arugula #2308).
+    let noise = |id: &str| certs.iter().find(|c| c.device == id).map(|c| c.noise.clone());
     let daemons: Vec<Value> = f
         .machines
         .lock()
         .unwrap()
         .iter()
-        .map(|(id, name)| json!({ "id": id, "name": name, "account": ACCOUNT, "online": !off.contains(id) }))
+        .map(|(id, name)| {
+            json!({ "id": id, "name": name, "account": ACCOUNT, "online": !off.contains(id), "noise": noise(id) })
+        })
         .collect();
     Json(json!({ "daemons": daemons }))
 }

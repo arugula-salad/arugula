@@ -2,9 +2,16 @@
 
 One file per kind of machine and purpose, as `crates/daemon/src/control.rs`
 wrote them before a machine's kind was one type (Arugula #672), with what
-that code decided from each beside it. The test
+what it decides beside each. The test
 `control::tests::control_json_from_before_the_kind_was_one_type_loads_and_decides_the_same`
-loads each, writes it back as the same JSON, and checks it decides the same.
+loads each, checks what it writes back reads the same, and checks it decides
+as recorded.
+
+Since device keys went (Arugula #2308) a personal or team machine's file
+loads joined on control's word, and nobody gets in by a device's
+certificate, so the records changed then: `ARUGULA_WRITE_FIXTURES=1` on that
+test writes each `<name>.who.json` again from what the code decides now. The
+`<name>.json` files themselves are still as the code before #672 wrote them.
 
 | File | What it is |
 |---|---|
@@ -23,15 +30,12 @@ loads each, writes it back as the same JSON, and checks it decides the same.
 
 Beside each `<name>.json`:
 
-- `<name>.who.json`: what the code decided from it, as the test's `outcomes`
-  function prints it: who's trusted, who gets in and as whom, who drives it
-  and calls its agents, who may sign for its project, the pinned passkeys,
-  and what it says of itself and of each account.
-- `<name>.accept.json`: other hosted machines' certificates, under
-  delegations for `t1` (signed by an owner, and by an editor), `t2` (by its
-  owner, and by an editor), `t3`, `t9`, account `a` (by its root, and by a
-  stranger) and account `acct1`, and what
-  `peer::accept_hosted` said of each (`ok <project>` or `err`).
+- `<name>.who.json`: what the code decides from it, as the test's `outcomes`
+  function prints it: whom control is told to route, and for agents, the
+  roles it gives, who may sign for its project, the pinned passkeys, and
+  what it says of itself and of each account. (Before Arugula #2308 it also
+  said which devices got in, and a `<name>.accept.json` beside it which
+  other hosted machines it accepted by their owners' certificates.)
 
 ## How they were made
 
@@ -61,4 +65,6 @@ cd - && git worktree remove --force /tmp/arugula-before-672
 ```
 
 Every run makes new keys, so the files differ each time; what they decide
-doesn't.
+doesn't. The generator writes the old records (and the `.accept.json` files,
+which nothing reads now); run the test with `ARUGULA_WRITE_FIXTURES=1` after
+copying them in.

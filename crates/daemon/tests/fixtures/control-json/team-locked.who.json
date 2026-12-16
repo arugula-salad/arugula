@@ -1,18 +1,11 @@
 {
   "accounts": [
-    "a",
     "o"
   ],
   "agent_accounts": [
-    "o",
     "p",
+    "q",
     "r"
-  ],
-  "agent_callers": [
-    "116952298439d2ae:User { id: \"account:o\", name: \"o\", pic: None }",
-    "1979f8d48a54d8cc:User { id: \"account:r\", name: \"Robin\", pic: None }",
-    "9c48b675829a24e5:User { id: \"account:a\", name: \"jake\", pic: None }",
-    "d06da3aed6e92ea7:User { id: \"account:p\", name: \"p\", pic: None }"
   ],
   "already_in": [
     "this machine is already in the team Acme on https://control.example. That puts the machine in Acme, not your account: if Acme isn't in the app when you sign in, ask one of its owners (jake added this machine) for an invite link to it. To move it, use Team … beside it in Devices and machines… (the account menu). `arugulad leave`, then join again, also moves it, but takes it off control until it's approved again.",
@@ -48,7 +41,6 @@
   "co_owners": [
     "User { id: \"account:o\", name: \"o\", pic: None }"
   ],
-  "drivers": [],
   "hosted": false,
   "is_me": {
     "a": true,
@@ -76,20 +68,6 @@
     "Known { account: \"r\", root: \"0fe891b6ffa4c9a8\", name: \"r\", role: Owner }",
     "Known { account: \"v\", root: \"7a6968289d341618\", name: \"v\", role: Viewer }"
   ],
-  "known_roots": {
-    "a": "2fd78ba2a5780271",
-    "acct1": null,
-    "e": "ddb304a78f3174b9",
-    "m": null,
-    "o": "54cc8bcf23f1bda2",
-    "p": "6a330f42647017f0",
-    "q": "c88fd0f838ac3623",
-    "r": "0fe891b6ffa4c9a8",
-    "s": null,
-    "v": "7a6968289d341618",
-    "x": null
-  },
-  "legacy_app_children": {},
   "name_of_account": {
     "a": "jake",
     "acct1": null,
@@ -103,11 +81,6 @@
     "v": "v",
     "x": null
   },
-  "others": [
-    "2fd78ba2a5780271:Owner",
-    "54cc8bcf23f1bda2:Owner",
-    "fc05fb621ffbc559:Owner"
-  ],
   "owners": null,
   "owns_here": {
     "a": true,
@@ -123,11 +96,11 @@
     "x": false
   },
   "reaches": {
-    "a": true,
+    "a": false,
     "acct1": false,
     "e": false,
     "m": false,
-    "o": true,
+    "o": false,
     "p": false,
     "q": false,
     "r": false,
@@ -143,11 +116,5 @@
   ],
   "team_people": [],
   "team_roles": [],
-  "trusted": [
-    "2fd78ba2a5780271",
-    "9c48b675829a24e5",
-    "c95b41d8598649c5",
-    "fc05fb621ffbc559"
-  ],
   "whose": "the team Acme"
 }
