@@ -484,7 +484,7 @@ fn your_failed_pipeline_reruns_then_changes_a_mention_and_merged() {
     });
     d.wait_for("merged", || info(&d, block)["reason"]["headline"].as_str().is_some_and(|h| h.contains("merged")));
     let text = d.raw("GET", &format!("/api/panes/{block}/capture?format=text"), None).1;
-    assert!(text.contains(&format!("{REPO}#{N} fix(issue): reject invalid list output flags")), "{text}");
+    assert!(text.contains(&format!("{REPO}#{N} \"fix(issue): reject invalid list output flags")), "{text}");
     assert!(text.contains("rev approved"), "{text}");
     assert!(text.contains("sam asked jhgaylor for a review"), "{text}");
 }

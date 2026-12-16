@@ -711,7 +711,7 @@ mod tests {
         assert!(matches!(&w[..], [Want::Done { key, .. }] if key == "merged"), "{w:?}");
         assert!(attention(&p, &me("someone", &[]), 0).is_empty());
         let text = p.text("jhgaylor/illogical");
-        assert!(text.starts_with("jhgaylor/illogical#84 CI: delete the kept build"), "{text}");
+        assert!(text.starts_with("jhgaylor/illogical#84 \"CI: delete the kept build"), "{text}");
         assert!(text.contains("success   check / linux (push)"), "{text}");
     }
 
@@ -851,9 +851,9 @@ mod tests {
         assert!(matches!(&w[..], [Want::Done { key, .. }] if key == "closed"), "{w:?}");
         assert!(issue_attention(&i, &me("mfenniak", &[]), 0).is_empty());
         let text = i.text("forgejo/forgejo");
-        assert!(text.starts_with("forgejo/forgejo#14663 test: intermittent test failure"), "{text}");
+        assert!(text.starts_with("forgejo/forgejo#14663 \"test: intermittent test failure"), "{text}");
         assert!(text.contains("assigned to: wetneb"), "{text}");
-        assert!(text.contains("  #14667 merged fix(tests)"), "{text}");
+        assert!(text.contains("  #14667 merged \"fix(tests)"), "{text}");
     }
 
     #[test]

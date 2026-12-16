@@ -456,7 +456,7 @@ fn an_issue_given_to_you_a_mention_and_closing() {
     assert_eq!(i["attention"], "done");
     assert!(i["reason"]["headline"].as_str().unwrap().contains("closed"), "{i}");
     let text = d.raw("GET", &format!("/api/panes/{block}/capture?format=text"), None).1;
-    assert!(text.starts_with(&format!("{REPO}#{N} Add a frobnicator to the CLI\nissue · closed")), "{text}");
+    assert!(text.starts_with(&format!("{REPO}#{N} \"Add a frobnicator to the CLI\"\nissue · closed")), "{text}");
     assert!(text.contains("assigned to: jhgaylor"), "{text}");
     assert!(text.contains("#14571 open"), "{text}");
     assert!(text.contains("kim commented: @jhgaylor which CLI flag"), "{text}");

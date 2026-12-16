@@ -5578,7 +5578,7 @@ async fn capture_of_a_board_block_is_the_boards_text() {
     }
     let read = call(&s, "board_read", json!({ "board": "brd_1", "verbose": true })).await;
     let want = read["text"].as_str().unwrap().to_owned();
-    assert!(want.starts_with("Launch\n") && want.contains("Next"), "{want}");
+    assert!(want.starts_with("\"Launch\"\n") && want.contains("Next"), "{want}");
 
     let block = d.open_with(json!({ "type": "board", "config": { "board": "brd_1" } }));
     let path = format!("/api/panes/{block}/capture");
