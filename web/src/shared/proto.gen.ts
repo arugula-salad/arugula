@@ -8109,7 +8109,8 @@ role: string,
  */
 path: string, 
 /**
- * How it got in: `token` or `device`.
+ * How it got in: `token`, `device`, `window` (a token from one of the
+ * machine's own windows) or `link` (a read-only link's key).
  */
 by: string, 
 /**

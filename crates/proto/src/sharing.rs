@@ -178,7 +178,8 @@ pub struct RemoteSession {
     pub role: String,
     /// `relay` (through control) or `direct`.
     pub path: String,
-    /// How it got in: `token` or `device`.
+    /// How it got in: `token`, `device`, `window` (a token from one of the
+    /// machine's own windows) or `link` (a read-only link's key).
     pub by: String,
     /// When it opened, in ms since the epoch.
     pub opened_ms: u64,

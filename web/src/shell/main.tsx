@@ -161,8 +161,8 @@ if (session) {
     prefs: () => session.pushPrefs(),
     setPrefs: (p) => session.setPushPrefs(p),
     // #468: a subscription this browser still has but control has none of
-    // (or one from a key it no longer approves) is handed over again, signed
-    // by this device's key now: nothing reached it, and the switch said on.
+    // (or one it can't use) is handed over again: nothing reached it, and
+    // the switch said on.
     check: async () => {
       const sub = await currentSubscription();
       const parts = sub && subscriptionParts(sub);

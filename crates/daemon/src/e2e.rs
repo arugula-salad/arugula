@@ -209,6 +209,10 @@ async fn serve(
         return crate::block_channel::serve(app, &enrolled.keys.id(), responder, who, &payload, inbound, out, relayed)
             .await;
     }
+    // A read-only link (M19): its own key, made for the link, not a device.
+    if let Some(principal) = app.control.link(&who) {
+        return serve_link(app, responder, who, principal, inbound, out, relayed, changed).await;
+    }
     let Some((device, principal)) = app.control.device(&who) else {
         warn!(key = hex::encode(&who[..8]), "refused a channel from a device this daemon doesn't trust");
         // Said, not just hung up (#913): a browser approved a moment ago
@@ -241,7 +245,7 @@ async fn serve(
     // Anyone's device but this account's own, whose root this machine
     // pinned when it joined, goes by remote input as a token does: a team's
     // roster, and so its members' roots, is control's word now (#1005).
-    let input_off_holds = !app.control.own_device(&who) && !principal.id().starts_with("link:");
+    let input_off_holds = !app.control.own_device(&who);
     let viewer_only = input_off_holds && !arugula_proto::sharing::remote_input(app.control.state_dir());
     let (principal, held) = device_hold(principal, &device, viewer_only);
     if let Some((id, hold)) = &held {
@@ -262,6 +266,36 @@ async fn serve(
     };
     let hands = (device.device.clone(), device.name.clone());
     run_client(app, inbound, out, principal, caller, hands, log, relayed, changed, input_off_holds, still).await
+}
+
+/// A read-only link's channel (M19, #2307): a viewer of the one session its
+/// link is for, as the ACL has it, until the link expires or is removed or
+/// the machine stops taking links (a deploy's box). Remote input doesn't
+/// change it: a link never types. Not a hand.
+#[allow(clippy::too_many_arguments)]
+async fn serve_link(
+    app: Arc<App>,
+    responder: Responder,
+    who: [u8; 32],
+    principal: crate::acl::Principal,
+    inbound: mpsc::Receiver<Vec<u8>>,
+    out: mpsc::Sender<Vec<u8>>,
+    relayed: bool,
+    changed: tokio::sync::watch::Receiver<u64>,
+) -> anyhow::Result<()> {
+    let (m2, ch) = responder.finish(&Welcome { now: arugula_e2e::now_ms() }.encode())?;
+    out.send(m2).await?;
+    let out = Arc::new(Out::new(ch, out));
+    let id = principal.id().to_owned();
+    let name = match &principal {
+        crate::acl::Principal::User { name, .. } => name.clone(),
+        crate::acl::Principal::Owner => String::new(),
+    };
+    let caller = Caller { account: String::new(), device: id.clone(), name: name.clone() };
+    let log = Opened { account: String::new(), name: name.clone(), role: "viewer".into(), by: "link", held: None };
+    let was = principal.clone();
+    let still = move |app: &App| no_longer(app.control.link(&who), &was);
+    run_client(app, inbound, out, principal, caller, (id, name), log, relayed, changed, false, still).await
 }
 
 /// Who another person's device channel is with remote input off here

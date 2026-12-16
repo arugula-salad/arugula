@@ -4,8 +4,8 @@
 //! instead.
 //!
 //! The page subscribes the way a browser does (`push.ts`, control's
-//! `push::subscribe`), signed by the window's device key, with keys this
-//! module makes and keeps; only the endpoint is control's own live one
+//! `push::subscribe`), with keys this module makes and keeps; only the
+//! endpoint is control's own live one
 //! (control's `push_live.rs`). So everything that would reach a phone
 //! reaches the app, under the same Push choices: chat, the machines' panes
 //! (encrypted by each daemon for this subscription alone) and projects, and

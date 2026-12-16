@@ -278,7 +278,12 @@ fn serve(fake: Shared) -> String {
                 let f = f.lock().unwrap();
                 let served = |a: &String| f.routed.contains(a) && f.published.contains(a);
                 let subs: Vec<&PushSub> = f.subs.iter().filter(|s| served(&s.account)).collect();
-                Json(json!({ "subs": subs }))
+                // As control says it (aru-141): each account it serves, by
+                // the role a machine token would give it. None of them owns
+                // this machine, so any role is their account here: `guest`.
+                let roles: serde_json::Map<String, Value> =
+                    subs.iter().map(|s| (s.account.clone(), json!("guest"))).collect();
+                Json(json!({ "subs": subs, "roles": roles }))
             }),
         )
         .route(

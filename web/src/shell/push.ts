@@ -120,9 +120,8 @@ export function subscriptionParts(sub: PushSubscription): { endpoint: string; p2
 
 /** The desktop app's notifications (crates/desktop/src/notices.rs): the app
  * makes the subscription's keys and keeps them, control takes it at its own
- * live endpoint (signed by this device, as any subscription is) and answers
- * the token the app listens with, and the app holds the stream open while
- * it runs. */
+ * live endpoint and answers the token the app listens with, and the app
+ * holds the stream open while it runs. */
 export function desktopPush(
   invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>,
   control: {
@@ -176,16 +175,17 @@ export async function enablePush(): Promise<PushState> {
   return "on";
 }
 
-/** Control mode (M21): subscribe once with control's key, and sign the
- * subscription with this device's key so control can't swap it. */
-export async function enableControlPush(vapid: string, sign: (sub: { endpoint: string; p256dh: string; auth: string }) => Promise<unknown>): Promise<PushState> {
+/** Control mode (M21): subscribe once with control's key, and hand control
+ * the subscription (`give`), which it vouches for to the machines this
+ * account may reach (#2307). */
+export async function enableControlPush(vapid: string, give: (sub: { endpoint: string; p256dh: string; auth: string }) => Promise<unknown>): Promise<PushState> {
   if (!supported()) return "unsupported";
   if ((await Notification.requestPermission()) !== "granted") return "denied";
   const reg = (await navigator.serviceWorker.getRegistration()) ?? (await navigator.serviceWorker.register("/sw.js"));
   await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key(vapid) });
   const j = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
-  await sign({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
+  await give({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth });
   return "on";
 }
 
