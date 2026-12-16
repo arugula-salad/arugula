@@ -128,6 +128,7 @@ mod pipe;
 mod program_status;
 mod prompt;
 mod questions;
+mod reads_refused;
 mod reboot;
 #[cfg(feature = "labs")]
 mod recipes;

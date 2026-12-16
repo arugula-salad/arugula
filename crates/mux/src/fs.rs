@@ -17,8 +17,10 @@
 //!   couldn't `cat` themselves. On top of that it refuses `/proc`, `/sys`
 //!   and `/dev` (other processes' environments and memory, kernel knobs,
 //!   devices that block or never end), its own state directory, and the
-//!   secrets it knows of (the provider token, agent credentials), and the
-//!   usual homes of the user's own logins and keys ([`CREDENTIALS`]). Paths are
+//!   secrets it knows of (the provider token, agent credentials), the
+//!   usual homes of the user's own logins and keys ([`CREDENTIALS`]), and
+//!   files named as logins wherever they are ([`CREDENTIAL_NAMES`]); on
+//!   macOS and Windows whatever the case. Paths are
 //!   resolved (symlinks followed) before that check, and an opened file or
 //!   directory is checked again by what the kernel says it is
 //!   (`/proc/self/fd`), so a link, or one swapped in between the check and
@@ -124,6 +126,30 @@ pub const CREDENTIALS: &[&str] = &[
     ".password-store",
 ];
 
+/// File names that are a login wherever they are: Claude Code's, in
+/// whichever config directory `CLAUDE_CONFIG_DIR` names.
+pub const CREDENTIAL_NAMES: &[&str] = &[".credentials.json"];
+
+/// [`CREDENTIALS`] under `~/.config`, where `$XDG_CONFIG_HOME` puts them
+/// instead (gh and git look there first).
+pub fn credentials_in_config_home(config_home: &Path) -> Vec<PathBuf> {
+    CREDENTIALS.iter().filter_map(|c| c.strip_prefix(".config/")).map(|c| config_home.join(c)).collect()
+}
+
+/// Whether the disk ignores case: macOS's and Windows's do, so there
+/// `~/.SSH` is `~/.ssh`.
+const FOLDS_CASE: bool = cfg!(any(target_os = "macos", windows));
+
+/// `p`'s parts as the disk compares them.
+fn folded(p: &Path) -> Vec<String> {
+    p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect()
+}
+
+/// `p` is `dir` or in it.
+fn under(p: &Path, dir: &Path) -> bool {
+    if FOLDS_CASE { folded(p).starts_with(&folded(dir)) } else { p.starts_with(dir) }
+}
+
 /// `p` resolved as far as it exists, the rest as written: a link in the
 /// home directory's path (macOS's `/var`) is followed, so it compares
 /// with what a read resolves to even before the file is there.
@@ -172,7 +198,11 @@ impl Scope {
         {
             return Some(FsError::Denied(format!("{}: only what's in {} is served here", p.display(), dir.display())));
         }
-        self.private.iter().any(|x| p.starts_with(x)).then(|| {
+        let named = p.file_name().is_some_and(|n| {
+            let n = if FOLDS_CASE { n.to_string_lossy().to_lowercase() } else { n.to_string_lossy().into_owned() };
+            CREDENTIAL_NAMES.contains(&n.as_str())
+        });
+        (named || self.private.iter().any(|x| under(p, x))).then(|| {
             FsError::Denied(format!(
                 "{}: Arugula's own state and secrets, and logins and keys, aren't served",
                 p.display()
@@ -627,6 +657,46 @@ mod tests {
         // The rest of those directories is the user's as before.
         assert!(s.read("~/.claude/settings.json", 0, 10).is_ok());
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// Claude Code's login file wherever its config directory is, the
+    /// logins `$XDG_CONFIG_HOME` moves, and, where the disk ignores case,
+    /// a refused place spelled in another case.
+    #[test]
+    fn refuses_by_name_config_home_and_case() {
+        let home = tmp("names");
+        let xdg = tmp("names-xdg");
+        for f in [".claude-two/.credentials.json", ".claude-two/settings.json", ".ssh/id_ed25519"] {
+            std::fs::create_dir_all(home.join(f).parent().unwrap()).unwrap();
+            std::fs::write(home.join(f), "x").unwrap();
+        }
+        for f in ["gh/hosts.yml", "git/credentials", "git/config"] {
+            std::fs::create_dir_all(xdg.join(f).parent().unwrap()).unwrap();
+            std::fs::write(xdg.join(f), "x").unwrap();
+        }
+        symlink(home.join(".claude-two/.credentials.json"), home.join("c")).unwrap();
+        let s = Scope::new(home.clone(), credentials_in_config_home(&xdg));
+        let x = xdg.display();
+        for p in
+            ["~/.claude-two/.credentials.json", "~/c", &format!("{x}/gh/hosts.yml"), &format!("{x}/git/credentials")]
+        {
+            assert!(matches!(s.read(p, 0, 10), Err(FsError::Denied(_))), "{p}");
+        }
+        assert!(matches!(s.list(&format!("{x}/gh"), false), Err(FsError::Denied(_))));
+        assert!(s.read("~/.claude-two/settings.json", 0, 10).is_ok());
+        assert!(s.read(&format!("{x}/git/config"), 0, 10).is_ok());
+        // Another case: refused where the disk ignores it, not there
+        // otherwise (a different file, here none).
+        let folds = home.join(".SSH").exists();
+        for p in ["~/.SSH/id_ed25519", "~/.Ssh/../.ssh/ID_ED25519", "~/.claude-two/.Credentials.json"] {
+            match s.read(p, 0, 10) {
+                Err(FsError::Denied(_)) => {}
+                Err(FsError::NotFound(_)) if !folds => {}
+                r => panic!("{p}: {:?}", r.map(|(b, _)| b)),
+            }
+        }
+        std::fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(xdg).unwrap();
     }
 
     /// Inside a directory: nothing outside it, by `..` or a link.

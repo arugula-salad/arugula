@@ -1148,9 +1148,14 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
     let studio_file = args.studio_file.clone().unwrap_or_else(|| state_dir.join("studio.json"));
     lab_hooks::labs().install_studio(studio_file.clone(), args.studio_file.is_some());
     // What `fs` never serves, besides the state directory and people's
-    // logins (`fs::CREDENTIALS`): the config directory (the CLI's device
-    // key, agents' keys) and the secrets kept elsewhere.
-    let private = vec![
+    // logins (`fs::CREDENTIALS`): the config directory (the CLI's login,
+    // agents' keys) under either name (both stay where one couldn't be
+    // moved), the logins `$XDG_CONFIG_HOME` moves out of `~/.config`, and
+    // the secrets kept elsewhere.
+    let config_home = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut private = config_home.as_deref().map(arugula_mux::fs::credentials_in_config_home).unwrap_or_default();
+    private.extend([
+        config.with_file_name(arugula_proto::rename::OLD),
         config,
         old_wisp_token,
         loam_key_file,
@@ -1158,7 +1163,7 @@ async fn run(mut args: RunArgs, mut kept: std::collections::HashMap<String, pane
         secrets.claude_token.clone(),
         studio_file.clone(),
         local_token_file,
-    ];
+    ]);
     let acl = std::sync::Arc::new(acl::Acl::open(&state_dir));
     let mcp_tokens = mcp::Tokens::open(&state_dir);
     // Agent blocks reach MCP on loopback (M16).

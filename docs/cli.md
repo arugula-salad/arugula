@@ -77,3 +77,35 @@ direct), when the session opened and how long it lasted, or that it's open
 now (Arugula #1094). It reads `remote-sessions.jsonl` in the state directory,
 so it works with the daemon stopped. The machine's Settings page shows the
 same list to its owner, under Remote sessions.
+
+## What agents read without asking
+
+`arugula hooks install` lets Claude Code run what only reads with no
+permission prompt, and that includes the two ways to read a file:
+`arugula fs` (`cat`, `ls`, `stat`, `watch`) and MCP's `read_file`. What
+acts (running commands, typing into panes, starting agents) still asks,
+unless you add `--allow-acting`.
+
+Neither one reads these, whoever asks (nor does Files in the app):
+
+- your logins and keys where they usually are in your home directory:
+  `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`, `~/.kube`,
+  `~/.docker/config.json`, `~/.netrc`, `~/.git-credentials`, the gh, git,
+  gcloud and hub logins under `~/.config` (or `$XDG_CONFIG_HOME`), Claude
+  Code's and Codex's login files, `~/.npmrc`, `~/.pypirc`, Cargo's
+  credentials, `~/.fly`, your keyrings and `~/.password-store`;
+- Claude Code's login file (`.credentials.json`) in any directory, so a
+  `CLAUDE_CONFIG_DIR` of your own is covered too;
+- Arugula's config directory, where `arugula login` keeps the CLI's session
+  and where the agents' keys are, under its old name `illogical` too;
+- the daemon's state directory, wherever `--state-dir` puts it, and the
+  key and token files its flags point at;
+- `/proc`, `/sys` and `/dev`.
+
+A path is checked as written and again once links and `..` are resolved,
+so a link to one of those places, or `..` out of a project, is refused the
+same way. On macOS and Windows, where the disk ignores case, so does the
+check. The rest of those directories (`~/.claude/settings.json`, say)
+reads as before. A terminal still reaches all of them as you: this keeps an
+agent's file reads, which you don't see asked for, away from them. Tests in
+`crates/arugulad/tests/integration/reads_refused.rs` pin the list.
