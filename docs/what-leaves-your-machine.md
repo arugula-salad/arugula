@@ -49,11 +49,9 @@ telemetry on. It does reach out to these:
 - **Web Push**, to the push service a browser subscribed with (Google's,
   Apple's, Mozilla's): each notification, encrypted for that browser
   (aes128gcm), with a signed VAPID token (`crates/daemon/src/push.rs`,
-  `deliver` and `vapid_jwt`). The token's `sub` claim is
-  `mailto:` and the machine's owner login (`--owner`, else the Tailscale
-  login that owns the node), or `arugula@localhost` with none
-  (`crates/daemon/src/lib.rs`, where `Push::open` is called), so the push
-  service sees that login. Nothing is sent until a browser subscribes.
+  `deliver` and `vapid_jwt`). The token's `sub` claim is the fixed
+  `mailto:push@arugula.io` (`SUBJECT` there), so the push service learns no
+  login. Nothing is sent until a browser subscribes.
 - **GitHub, for PR and issue blocks:** GitHub's REST API, from this machine,
   as you, with the token `gh auth token` gives
   (`crates/arugulad-forge/src/github.rs`, `GhToken::gh` and `api_for`). The
