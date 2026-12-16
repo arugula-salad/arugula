@@ -67,7 +67,8 @@ final class LiveKitCallRoom: CallRoom {
         let mic = p.audioTracks.first
         return CallJoin(
             identity: p.identity?.stringValue ?? "", metadata: p.metadata, name: p.name ?? "",
-            me: me, muted: mic == nil || mic?.isMuted == true, speaking: p.isSpeaking, joinedAt: p.joinedAt)
+            me: me, muted: mic == nil || mic?.isMuted == true, speaking: p.isSpeaking, joinedAt: p.joinedAt,
+            attributes: p.attributes)
     }
 
     /// Why LiveKit let go of you, in the web's words (call-people.ts's
@@ -104,6 +105,7 @@ final class LiveKitCallRoom: CallRoom {
         func room(_: Room, didUpdateSpeakingParticipants _: [Participant]) { changed() }
         func room(_: Room, participant _: Participant, didUpdateName _: String) { changed() }
         func room(_: Room, participant _: Participant, didUpdateMetadata _: String?) { changed() }
+        func room(_: Room, participant _: Participant, didUpdateAttributes _: [String: String]) { changed() }
         func room(_: Room, participant _: Participant, trackPublication _: TrackPublication, didUpdateIsMuted _: Bool) { changed() }
         func room(_: Room, participant _: RemoteParticipant, didPublishTrack _: RemoteTrackPublication) { changed() }
         func room(_: Room, participant _: RemoteParticipant, didUnpublishTrack _: RemoteTrackPublication) { changed() }

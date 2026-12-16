@@ -81,8 +81,11 @@ struct CallJoin: Equatable {
     var muted: Bool
     var speaking: Bool
     var joinedAt: Date?
+    /// What the join says of itself: a character's talker sets `stage`
+    /// (Arugula #2285).
+    var attributes: [String: String]
 
-    init(identity: String, metadata: String?, name: String, me: Bool = false, muted: Bool = false, speaking: Bool = false, joinedAt: Date? = nil) {
+    init(identity: String, metadata: String?, name: String, me: Bool = false, muted: Bool = false, speaking: Bool = false, joinedAt: Date? = nil, attributes: [String: String] = [:]) {
         self.identity = identity
         whose = Whose(identity: identity, metadata: metadata)
         self.name = name
@@ -90,6 +93,33 @@ struct CallJoin: Equatable {
         self.muted = muted
         self.speaking = speaking
         self.joinedAt = joinedAt
+        self.attributes = attributes
+    }
+}
+
+/// What the bar says of a character asked onto the call until it's on with
+/// its notes (Arugula #2285, #2304), in the web's words (call-people.ts's
+/// `joiningWords`, `readingOf`, `JOIN_SLOW_MS`).
+enum CallJoining {
+    /// How long a character is only "joining…" before the bar says why. A
+    /// warm join is on in about this.
+    static let slowAfter: Duration = .seconds(4)
+
+    /// Whether a character's talker is on the call but still reading its
+    /// notes (its pack), from its join's `stage` attribute.
+    static func reading(_ joins: [CallJoin]) -> Bool {
+        joins.contains { $0.whose.agent && $0.attributes["stage"] == "reading" }
+    }
+
+    /// "joining…" from the moment it's asked; once that's been `slowAfter`
+    /// (`slow`) with the call's worker not in the call yet (`worker`), that
+    /// its machine is getting ready (the worker starts there, and builds
+    /// after an update); on the call (`joined`), while it reads its notes.
+    /// Then nothing.
+    static func words(_ name: String, joined: Bool, reading: Bool, worker: Bool, slow: Bool) -> String? {
+        if joined { return reading ? "\(name) is reading its notes…" : nil }
+        if slow, !worker { return "\(name) is joining: getting its machine ready…" }
+        return "\(name) is joining…"
     }
 }
 
