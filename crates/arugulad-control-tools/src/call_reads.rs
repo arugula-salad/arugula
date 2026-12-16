@@ -382,8 +382,12 @@ impl Talker {
                 }
                 "forge_read" => self.item(r, need("item")?).await?,
                 "read_thread" => {
-                    let room = arg("room").unwrap_or(&self.ask.room);
-                    self.thread(r, room, ask.args.get("thread").and_then(Value::as_i64), now).await?
+                    // A room that isn't an id is this call's (#2319: the LLM
+                    // sent "this call's", and control refused the path).
+                    let room = arg("room").filter(|r| is_id(r)).unwrap_or(&self.ask.room);
+                    let thread = ask.args.get("thread");
+                    let seq = thread.and_then(Value::as_i64).or_else(|| thread?.as_str()?.trim().parse().ok());
+                    self.thread(r, room, seq, now).await?
                 }
                 "doc_read" => {
                     let d = self.doc(r, need("doc")?, arg("project")).await?;
@@ -688,6 +692,17 @@ struct CallDoc {
 /// The read names, for a refusal.
 fn names() -> String {
     TOOLS.iter().map(|t| t.name).collect::<Vec<_>>().join(", ")
+}
+
+/// Whether `s` looks like a room's id (`dm_…`, `iss_…`, `brd_…`): a
+/// prefix, `_`, then letters and digits; never words.
+fn is_id(s: &str) -> bool {
+    s.split_once('_').is_some_and(|(kind, rest)| {
+        !kind.is_empty()
+            && kind.bytes().all(|b| b.is_ascii_lowercase())
+            && !rest.is_empty()
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    })
 }
 
 /// A forge item, and a PR's checks, as the talker reads them.

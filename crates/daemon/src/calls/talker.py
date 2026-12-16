@@ -84,11 +84,12 @@ dropped once it's handed on: it never says it can't find what the
 session's answer is about to give. Its fixed lines are constants,
 together. When the session replies in the thread, the daemon sends `talker.say` {text}, and the
 talker says it at the next gap in the talk (`Talker.later`), never over
-anyone, and only as much as still fits the talk (#2218, `Talker.fit`):
-all of it if no one has spoken since it was asked; after a short lead-in
-(`LATE_LEAD`) and cut short while the talk is still on it; none once it has
-moved on, or once it was said on the call, as the thread has it. Several
-waiting at one gap are said as one short catch-up. A person's turn that
+anyone, and only while it still fits the talk (#2218, `Talker.fit`):
+all of it, in order (#2319: Aaron holds whole conversations by voice,
+driving, with nothing to read), after a short lead-in (`LATE_LEAD`) if
+people talked on while the talk is still on it; none once it has moved on,
+or once it was said on the call, as the thread has it. Several waiting at
+one gap are said as one catch-up. Talking over it stops it, as any line. A person's turn that
 waited behind another reply while people talked on is answered short, or
 not at all (`LATE_TURN`). Its own name is never
 said as a prefix ("Chief of staff: I'm listening", `unname`).
@@ -242,22 +243,18 @@ GAP_S = 1.0
 LATER_WAIT_S = 120.0
 # A session's answer that comes after people have talked on (#2218: on
 # Aaron and Jake's call of 2026-12-11, three of them played back to back at
-# a pause, minutes late) is late. It's said at that pause, after `LATE_LEAD`
-# and cut to `LATE_SENTENCES` in all, only while the talk is still on it:
-# its last `LATE_RECENT` turns share `LATE_SHARED` of the words it's about
-# (`about`) with what was asked and answered. If the talk has moved on, it
-# isn't said: the session already put it in the thread. Nor is one that
-# was said on the call since it was asked (`LATE_SAID` of its words), late
-# or not. A cut keeps every question whole (`cut`, #2235).
+# a pause, minutes late) is late. It's said at that pause, after `LATE_LEAD`,
+# only while the talk is still on it: its last `LATE_RECENT` turns share
+# `LATE_SHARED` of the words it's about (`about`) with what was asked and
+# answered. Then all of it is said (#2319: cut to two sentences, Aaron heard
+# "Since yesterday morning, I did five things." and none of them). If the
+# talk has moved on, it isn't said: the session already put it in the
+# thread. Nor is one that was said on the call since it was asked
+# (`LATE_SAID` of its words), late or not.
 LATE_RECENT = 2
 LATE_SHARED = 2
-LATE_SENTENCES = 2
 LATE_SAID = 0.7
 LATE_LEAD = "{name}, on your earlier question:"
-# How many sentences after a question a cut keeps with it: its options, and
-# a pick (#2235: Aaron never heard "Do you want a test written first, or
-# will you make an exception?").
-AFTER_QUESTION = 2
 # The hand-offs whose answers it keeps track of, newest.
 ASKS_KEPT = 8
 # Words too common to say what a line is about (`about`).
@@ -1028,17 +1025,6 @@ def sentences(buf):
     """Whole sentences in `buf`, and what's left after them."""
     parts = SENTENCE_END.split(buf)
     return [p.strip() for p in parts[:-1] if p.strip()], parts[-1]
-
-
-def cut(said, n):
-    """`said`'s first `n` sentences, and every question in it with the
-    `AFTER_QUESTION` sentences after it, in order (#2235): a cut answer
-    never drops what it asks."""
-    keep = set(range(min(n, len(said))))
-    for i, s in enumerate(said):
-        if s.endswith("?"):
-            keep.update(range(i, min(i + 1 + AFTER_QUESTION, len(said))))
-    return [s for i, s in enumerate(said) if i in keep]
 
 
 CLAUSE_END = re.compile(r"(?<=[,;:\u2014])\s+")
@@ -2318,6 +2304,7 @@ class Talker:
         self.eou = None  # the worker's turn model (#2068), when it has one
         self.last_said = None  # its own last line, until someone's turn is heard
         self.voiced = []  # [start, end, sentence] it spoke, `ECHO_KEEP_S` of them (#2221)
+        self.played = []  # the sentences of its line being said that it has begun (#2319)
         self.echoing = {}  # whose mic its own voice came back through -> when it last did
         self.text_only = None  # why it can't speak, as the bar shows it (#2102)
         self.machine = start.get("machine") or ""
@@ -3070,8 +3057,8 @@ class Talker:
     async def say(self, queue):
         """Speak each piece as it comes, making the next while one plays."""
         if self.speaker is None or self.source is None:
-            while await queue.get() is not None:
-                pass
+            while (s := await queue.get()) is not None:
+                self.played.append(s)
             return
         made = asyncio.Queue(maxsize=2)
 
@@ -3096,6 +3083,7 @@ class Talker:
                     piece[1] = self.now()
                 piece = [self.now(), None, s]
                 self.voiced = [p for p in self.voiced if p[1] is None or self.now() - p[1] < ECHO_KEEP_S] + [piece]
+                self.played.append(s)
                 await self.play(pcm)
             await self.source.wait_for_playout()
         finally:
@@ -3211,11 +3199,11 @@ class Talker:
         return {w for n in self.names for w in words(n)} | self.gate.others
 
     def fit(self, w):
-        """How much of `w`, a session's answer waiting for a gap, still fits
-        the talk (#2218): all of it while no one has spoken since it was
-        asked; else, while the talk is still on it, its first
-        `LATE_SENTENCES` after `LATE_LEAD`; else none. None of one that's
-        been said since it was asked. As (lead, sentences), or None."""
+        """Whether `w`, a session's answer waiting for a gap, still fits the
+        talk (#2218): all of it while no one has spoken since it was asked;
+        else, while the talk is still on it, all of it after `LATE_LEAD`
+        (#2319); else none. None of one that's been said since it was
+        asked. As (lead, sentences), or None."""
         asked, skip = w["asked"], self.names_said()
         since = self.talk[asked["n"] + 1 :]
         theirs = [t for mine, t in since if not mine]
@@ -3234,28 +3222,16 @@ class Talker:
             return None
         first = (asked["name"] or "").split()
         lead = LATE_LEAD.format(name=first[0]) if first else LATE_LEAD.split(", ", 1)[1].capitalize()
-        kept = cut(said, LATE_SENTENCES)
-        log(f"an answer after {len(theirs)} turn(s) still on it: said late, {len(kept)} of {len(said)} sentence(s)")
-        return lead, kept
+        log(f"an answer after {len(theirs)} turn(s) still on it: said late, {len(said)} sentence(s)")
+        return lead, said
 
     async def catch_up(self):
         """Say every answer waiting for this gap as one line (#2218), each
-        as `fit` has it, in the order they came: a late one after its
-        lead-in (once for each asker in a row), and `LATE_SENTENCES` of
-        late ones in all, the newest kept, and any that asks something.
-        Its caller holds `replying`."""
+        as `fit` has it, whole, in the order they came (#2319): a late one
+        after its lead-in (once for each asker in a row). Its caller holds
+        `replying`."""
         waiting, self.waiting = self.waiting, []
         fits = [self.fit(w) for w in waiting]
-        late = [i for i, f in enumerate(fits) if f and f[0] and not waiting[i]["news"]]
-        if len(late) > 1:
-            asking = [i for i in late if any(s.endswith("?") for s in fits[i][1])]
-            for i in late[:-LATE_SENTENCES]:
-                if i not in asking:
-                    log("a late answer past the catch-up's length: left to the thread")
-                    fits[i] = None
-            for i in late:
-                if fits[i] is not None:
-                    fits[i] = (fits[i][0], cut(fits[i][1], 1))  # several: a sentence each, and its questions
         parts, lead = [], None
         for w, f in zip(waiting, fits):
             w["said"] = f is not None
@@ -3270,20 +3246,27 @@ class Talker:
 
     async def line(self, text):
         """Say `text` as it is, a sentence at a time, and write it: a fixed
-        line, or the session's reply. Its caller holds `replying`."""
+        line, or the session's reply. Talked over, it writes only what it
+        began to say (#2319), so an answer asked for again isn't taken as
+        said. Its caller holds `replying`."""
         text = unname(text, self.names)[0]
         queue = asyncio.Queue()
         done, rest = sentences(text.strip() + " ")
-        for s in done + ([rest.strip()] if rest.strip() else []):
+        whole = done + ([rest.strip()] if rest.strip() else [])
+        for s in whole:
             queue.put_nowait(s)
         queue.put_nowait(None)
         start = now_ms()
         self.turn_at = time.monotonic()
+        self.played = []
         speak = self.speaking = asyncio.ensure_future(self.say(queue))
         try:
             await speak
         except asyncio.CancelledError:
-            log("talked over: stopped")
+            log(f"talked over: stopped after {len(self.played)} of {len(whole)} sentence(s)")
+            text = " ".join(self.played)
+            if not text:
+                return
         self.window.add(f"{self.name} (you)", text)
         self.last_said = text
         self.talk.append((True, text))
@@ -6879,6 +6862,24 @@ def _barge_tests():
         for h in t.holding.values():
             h["task"].cancel()
 
+        # A long answer of the session's, said whole now (#2319): talking
+        # over it still stops it, mid-list, and nothing after is said.
+        t.stopped("acc_a")
+        clock[0] += GAP_S
+        t.speaker.said.clear()
+        reply = asyncio.ensure_future(t.later(REPLY_1233, poll=0))
+        await frames(src, 4)
+        assert t.speaking and not t.speaking.done()
+        speaking = t.speaking
+        vad("acc_a", 0.1, 0.2, 0.31)
+        assert await reply, "said, though cut"
+        assert speaking.cancelled() and src.cleared == 3, "stopped"
+        whole, heard = sentences(REPLY_1233 + " ")[0], t.played
+        assert heard == whole[: len(heard)] and 0 < len(heard) < len(whole) // 2, (heard, len(whole))
+        # Only what it began is in the talk: asked again, it's said again.
+        assert t.talk[-1] == (True, " ".join(heard)), t.talk[-1]
+        t.stopped("acc_a")
+
         # Someone else in their room (#2155): the VAD hears speech, but
         # well under their own level: back up at `BARGE_SPEECH_S`, never
         # cut, and the line the transcriber drops changes nothing.
@@ -7084,13 +7085,36 @@ def _pack_tests():
     asyncio.run(run())
 
 
+# The Chief's replies in thread 1230 on Aaron's call of 2026-12-16 (#2319),
+# as `spoken` (call_acts.rs) sends them down: 1233's list an item a sentence.
+REPLY_1233 = (
+    "Sorry about that. Since yesterday morning, I did five things. I cut four server releases, 186 through 189. "
+    "They carried Jake's call-join fix, his security fixes, the faster inbox, and a pin-bot catch-up. Mobile cut "
+    "185 itself. I handled four reds on cloud main overnight, and each was a one-off. One was a test reading the "
+    "wrong push, one a timing test, one Safari misreading a VM on Jake's runner, and one a GitHub download blip. "
+    "Two got real fixes, and production was never affected. I kept dust's disk alive. It went critical once, at "
+    "four gigabytes, and low a few times. I cleared build caches each time, and the leads now build one at a "
+    "time. I pushed the Feedback and voice leads, which got your whole demo-call batch shipped. I filed your "
+    "restart-in-place feedback, and the call evidence with its correction. Next: one release covering Jake's two "
+    'device-key changes and the call bar\'s "joining" text, by about noon.'
+)
+REPLY_1237 = (
+    "Here it is in full. Since yesterday morning I cut four server releases, which carried Jake's call-join fix, "
+    "his security fixes, the faster inbox and a catch-up. I handled four overnight test failures on cloud main, "
+    "all one-offs, and production was never affected. I kept this machine's disk from filling up by clearing "
+    "build caches, and the leads now build one at a time. I pushed the Feedback and voice leads, and your whole "
+    "demo-call batch shipped. I also filed your restart feedback and the call evidence. Next is one more release, "
+    "with Jake's device-key changes and the new joining text on the call bar, around noon."
+)
+
+
 def _late_tests():
     """A session's answer that comes late (#2218), replayed as on Aaron and
     Jake's call of 2026-12-11: asked, handed on, then the two of them talk
     on before it comes. Said whole when nothing was said since; after a
-    lead-in, cut short, while the talk is still on it; never once it has
-    moved on, or once it was said on the call; several at one gap as one
-    short catch-up."""
+    lead-in, and whole (#2319), while the talk is still on it; never once
+    it has moved on, or once it was said on the call; several at one gap as
+    one catch-up."""
     aaron = {"kind": "account", "id": "acc_a"}
     jake = {"kind": "account", "id": "acc_j"}
 
@@ -7144,17 +7168,18 @@ def _late_tests():
         assert await answer(t, "The Android release goes out Thursday. QA signs off Wednesday.") is False
         assert lines(n) == [], lines(n)
 
-        # Still on it: after the lead-in, cut short.
+        # Still on it: after the lead-in, all of it (#2319).
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 43)
         await talk(t, (jake, "I think the Android build is still in TestFlight review."), (aaron, "Right, the release hangs on that."))
         n = len(said)
         assert await answer(t, "The Android release goes out Thursday. QA signs off Wednesday. Then the store.")
-        assert lines(n) == ["Aaron, on your earlier question: The Android release goes out Thursday. QA signs off Wednesday."], lines(n)
+        assert lines(n) == [
+            "Aaron, on your earlier question: The Android release goes out Thursday. QA signs off Wednesday. Then the store."
+        ], lines(n)
 
         # Still on it, and the answer asks something (#2235, the Chief's seq
-        # 393 on Aaron's call of 2026-12-11): the cut keeps the question
-        # and its options whole.
+        # 393 on Aaron's call of 2026-12-11): all of it, its question too.
         t = call()
         await ask(t, "Chief, anything else we need to settle while we're here?", 49)
         await talk(t, (jake, "The Escape fix is the one I'd settle now."), (aaron, "Yeah, the Escape fix first."))
@@ -7166,11 +7191,10 @@ def _late_tests():
             "gantries has a new design question.",
         )
         assert lines(n) == [
-            "Aaron, on your earlier question: Yes, a few things. First, the companion mod's Escape fix. "
-            "Do you want a test written first, or will you make an exception for this one? Second, Freight gantries "
-            "has a new design question."
+            "Aaron, on your earlier question: Yes, a few things. First, the companion mod's Escape fix. It has no "
+            "test, so under the new rules it's held. Do you want a test written first, or will you make an exception "
+            "for this one? Second, Freight gantries has a new design question."
         ], lines(n)
-        assert cut(["A.", "B?", "C.", "D.", "E.", "F?"], 1) == ["A.", "B?", "C.", "D.", "F?"]
 
         # Said on the call since it was asked: never said again.
         t = call()
@@ -7181,7 +7205,8 @@ def _late_tests():
         assert lines(n) == [], lines(n)
 
         # Three asked, then two minutes of talk while all three came in:
-        # at the pause, one short catch-up of those the talk is still on.
+        # at the pause, one catch-up of those the talk is still on, each
+        # whole (#2319).
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 45)
         await ask(t, "Chief, who's writing the pricing copy?", 46)
@@ -7209,13 +7234,12 @@ def _late_tests():
         clock[0] += GAP_S
         assert [await a for a in answers] == [True, False, True]
         assert lines(n) == [
-            "Aaron, on your earlier question: The staging deploy is fixed: it went green at noon. "
-            "The Android release goes out Thursday."
+            "Aaron, on your earlier question: The staging deploy is fixed: it went green at noon. The cause was a "
+            "stale pin. The Android release goes out Thursday. QA signs off Wednesday."
         ], lines(n)
         assert t.talk[-1] == (True, lines(n)[0]) and not t.waiting
 
-        # The same three, the oldest asking something: past the catch-up's
-        # length, but never left out for it (#2235), and its question whole.
+        # The same three, the oldest asking something: all three, whole.
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 50)
         await ask(t, "Chief, who's writing the pricing copy?", 51)
@@ -7245,9 +7269,37 @@ def _late_tests():
         assert [await a for a in answers] == [True, True, True]
         assert lines(n) == [
             "Aaron, on your earlier question: The staging deploy is fixed. Do you want it promoted to production "
-            "today, or after the release? I'd wait for the release. Maya is writing the pricing copy. "
-            "The Android release goes out Thursday."
+            "today, or after the release? I'd wait for the release. Maya is writing the pricing copy. She'll have "
+            "it Friday. The Android release goes out Thursday. QA signs off Wednesday."
         ], lines(n)
+
+        # Aaron's call of 2026-12-16 (#2319, the staff room's thread 1230),
+        # replayed: two answers of the Chief's, each heard only to its second
+        # sentence ("…I did five things." and nothing more). Each is said
+        # whole now, in order, the list item by item as `spoken` sends it.
+        t = call()
+        await ask(t, "Chief, well, what did you do since yesterday morning?", 1232)
+        await talk(t, (aaron, "Sorry, you didn't actually read out what you did since yesterday morning."))
+        n = len(said)
+        assert await answer(t, REPLY_1233)
+        assert lines(n) == [f"Aaron, on your earlier question: {REPLY_1233}"], lines(n)
+        assert t.talk[-1] == (True, lines(n)[0])
+        # And as the call went: it heard 1233's first two sentences (seq
+        # 1235), Aaron asked again (1236), and 1237 is said whole.
+        t = call()
+        await ask(t, "Chief, well, what did you do since yesterday morning?", 1232)
+        async with t.replying:
+            await t.line("Aaron, on your earlier question: Sorry about that. Since yesterday morning, I did five things.")
+        await talk(
+            t,
+            (aaron, "Okay, so it seems like the spoken response is just giving me the first sentence and isn't "
+                    "actually reading out all of the content that has come back in the answer."),
+        )
+        await ask(t, "Chief, you have access to the transcript, just read the whole answer here.", 1236)
+        await talk(t, (aaron, "The whole answer, what you did since yesterday morning."))
+        n = len(said)
+        assert await answer(t, REPLY_1237)
+        assert lines(n) == [f"Aaron, on your earlier question: {REPLY_1237}"], lines(n)
 
         # A hand-off that didn't go in after all is news however late: it's
         # in no thread.

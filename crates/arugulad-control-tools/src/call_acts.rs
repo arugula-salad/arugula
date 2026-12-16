@@ -90,16 +90,17 @@ pub const REPLY_EVERY: Duration = Duration::from_secs(2);
 pub const REPLY_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// The most of a reply the talker says whole, in characters ([`spoken`]):
-/// about a minute and a half of speech, so a reply written to be spoken is
-/// (#2235: Aaron's of 720 lost their questions at 600). A longer one is
-/// said briefly, in about as long.
-const SPOKEN_WHOLE: usize = 1500;
+/// about three minutes of speech, so a reply written to be spoken is
+/// (#2235: Aaron's of 720 lost their questions at 600), and a long answer
+/// on a call held by voice alone too (#2319: a 250-word one is about 1500).
+/// A longer one is said briefly, in about as long.
+const SPOKEN_WHOLE: usize = 3000;
 /// How many sentences after a question a brief reply keeps with it: its
 /// options, and a pick.
 const AFTER_QUESTION: usize = 2;
-/// The most of any reply said, a guard against a runaway one: about two
+/// The most of any reply said, a guard against a runaway one: about four
 /// minutes of speech.
-const SPOKEN_MAX: usize = 2000;
+const SPOKEN_MAX: usize = 4000;
 
 /// What the talker says once it has handed its owner's request on, or
 /// posted a [`ActAsk::later`] (the talker's own `LATER`): the session's

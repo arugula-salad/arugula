@@ -562,6 +562,36 @@ fn a_reply_is_said_as_plain_words_all_of_it() {
     assert!(long.chars().count() <= SPOKEN_MAX + 1, "{}", long.chars().count());
 }
 
+/// The Chief's seq 1233 on Aaron's call of 2026-12-16 (#2319), of which the
+/// call heard only "Sorry about that. Since yesterday morning, I did five
+/// things.": all of it goes down, each item a sentence of its own, in order.
+#[test]
+fn a_reply_with_a_list_goes_down_whole_item_by_item() {
+    let reply = "Sorry about that. Since yesterday morning, I did five things.\n\
+        - I cut four server releases, 186 through 189. They carried Jake's call-join fix, his security fixes, the faster inbox, and a pin-bot catch-up. Mobile cut 185 itself.\n\
+        - I handled four reds on cloud main overnight, and each was a one-off. One was a test reading the wrong push, one a timing test, one Safari misreading a VM on Jake's runner, and one a GitHub download blip. Two got real fixes, and production was never affected.\n\
+        - I kept dust's disk alive. It went critical once, at four gigabytes, and low a few times. I cleared build caches each time, and the leads now build one at a time.\n\
+        - I pushed the Feedback and voice leads, which got your whole demo-call batch shipped.\n\
+        - I filed your restart-in-place feedback, and the call evidence with its correction.\n\
+        Next: one release covering Jake's two device-key changes and the call bar's \"joining\" text, by about noon.";
+    assert_eq!(
+        spoken(reply),
+        "Sorry about that. Since yesterday morning, I did five things. \
+        I cut four server releases, 186 through 189. They carried Jake's call-join fix, his security fixes, the faster inbox, and a pin-bot catch-up. Mobile cut 185 itself. \
+        I handled four reds on cloud main overnight, and each was a one-off. One was a test reading the wrong push, one a timing test, one Safari misreading a VM on Jake's runner, and one a GitHub download blip. Two got real fixes, and production was never affected. \
+        I kept dust's disk alive. It went critical once, at four gigabytes, and low a few times. I cleared build caches each time, and the leads now build one at a time. \
+        I pushed the Feedback and voice leads, which got your whole demo-call batch shipped. \
+        I filed your restart-in-place feedback, and the call evidence with its correction. \
+        Next: one release covering Jake's two device-key changes and the call bar's \"joining\" text, by about noon."
+    );
+    // A 250-word answer with a list, the issue's bar: said whole, never briefly.
+    let long = format!("{reply}\n\n{}", "Then I read the board again and the voice row is next on it. ".repeat(10));
+    assert!(long.split_whitespace().count() >= 250, "{}", long.split_whitespace().count());
+    let said = spoken(&long);
+    assert!(said.ends_with("the voice row is next on it."), "{said}");
+    assert_eq!(said.matches("the voice row is next on it.").count(), 10, "{said}");
+}
+
 /// The Chief's replies on Aaron's call of 2026-12-10 (#2126), of which the
 /// call heard only the first two sentences, so he agreed to options he
 /// never heard: every one is said now.
@@ -585,7 +615,7 @@ fn a_long_reply_says_every_option_briefly() {
         \x20 - **(c) Drop them** (the lead's pick and mine). All volatile ore comes from rail pockets out in the \
         scorch, the hollow miner has no job and joins the cut list, and the game has one clear pattern.";
     let said = spoken(peninsulas);
-    // Said whole: it fits in a minute and a half.
+    // Said whole: it fits in about three minutes.
     for part in [
         "Yes. The peninsulas are fingers of hot ground",
         "The question is whether to keep them,",
@@ -712,8 +742,8 @@ fn a_long_reply_keeps_its_questions_and_cuts_the_context() {
         placeholders that need replacing? I think kitbash.\n\n{}\n\n\
         Third, the Moshine licence isn't confirmed. Who should check it with the author? The Bradbury lead could \
         draft a message. Or we could drop that piece of art.",
-        context.repeat(4),
-        context.repeat(4),
+        context.repeat(8),
+        context.repeat(8),
     );
     assert!(reply.chars().count() > SPOKEN_WHOLE, "{}", reply.chars().count());
     let said = spoken(&reply);
@@ -752,9 +782,9 @@ fn a_list_of_facts_is_no_options_and_keeps_its_content() {
     assert!(!said.contains("options"), "{said}");
     assert!(said.contains("The biggest snags were these. The cache warmer timed out twice."), "{said}");
 
-    // Longer than a minute and a half: briefly, still no count, and the
+    // Longer than about three minutes: briefly, still no count, and the
     // lead-in still with what it leads to.
-    let long = facts.replace("Its logs were clean,", &format!("Its logs were clean{},", " and quiet".repeat(20)));
+    let long = facts.replace("Its logs were clean,", &format!("Its logs were clean{},", " and quiet".repeat(40)));
     assert!(long.chars().count() > SPOKEN_WHOLE);
     let said = spoken(&long);
     assert!(!said.contains("options"), "{said}");
@@ -765,7 +795,7 @@ fn a_list_of_facts_is_no_options_and_keeps_its_content() {
 /// when the reply is said briefly and doesn't count them itself.
 #[test]
 fn the_count_comes_only_before_real_choices() {
-    let pad = "This part is background the call can do without, said only when there's time. ".repeat(20);
+    let pad = "This part is background the call can do without, said only when there's time. ".repeat(40);
     let choose = format!("{pad}\n\nWhich way do you want to go?\n- Keep them.\n- Drop them.\n- Make them fill.");
     let said = spoken(&choose);
     assert_eq!(said.matches("There are 3 options.").count(), 1, "{said}");
