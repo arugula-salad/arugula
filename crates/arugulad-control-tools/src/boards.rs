@@ -758,15 +758,9 @@ async fn raised_ask(c: &Call<'_>, view: &BoardView, row: &str) {
     if ask.raised || ask.id.is_empty() || ask.who.is_empty() {
         return;
     }
-    arugulad_base::calls::cards::raised(arugulad_base::calls::cards::Card {
-        id: ask.id.clone(),
-        kind: "ask",
-        session,
-        person: Some(ask.who.clone()),
-        text: ask.question.clone(),
-        starts: None,
-        at: std::time::Instant::now(),
-    });
+    let card =
+        arugulad_base::calls::cards::Card::new(&ask.id, "ask", &session, Some(ask.who.clone()), &ask.question, None);
+    arugulad_base::calls::cards::raised(c.app().control.state_dir(), card);
 }
 
 /// Post `ask`, and whether it went in as an approval. A control from
@@ -2017,7 +2011,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 }
                 Err(e) => return Err(said(e)),
             };
-            arugulad_base::calls::cards::gone(&open.id);
+            arugulad_base::calls::cards::gone(c.app().control.state_dir(), &open.id);
             let what = format!("Withdrew the ask on {label}: it left {who}'s Needs you.");
             one_row(&view_of(v)?, &what, &row.id, a.verbose)
         }

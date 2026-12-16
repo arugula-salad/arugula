@@ -39,8 +39,6 @@ use arugula_proto::{
     BlockType, PaneId,
     api::{AcpAgent, PaneSummary},
 };
-use std::time::Instant;
-
 use arugulad_base::calls::cards::Card;
 use reqwest::Method;
 use schemars::JsonSchema;
@@ -569,14 +567,14 @@ async fn withdraw(c: &Call<'_>, a: &AskApprovalArgs) -> Out {
         // Answered, withdrawn or gone: it no longer waits.
         Err(CloudRefused::Said { status: 404 | 409, said, .. }) if !said.starts_with("control answered") => {
             c.app().mux.api(|r| Api::WaitsSettled(ask.clone(), r)).await;
-            arugulad_base::calls::cards::gone(&ask);
+            arugulad_base::calls::cards::gone(c.app().control.state_dir(), &ask);
             return Err(format!("{ask} wasn't withdrawn: {said}"));
         }
         Err(e) => return Err(card_refused(e)),
     };
     let p: ProposalCancelled = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
     c.app().mux.api(|r| Api::WaitsSettled(p.ask.clone(), r)).await;
-    arugulad_base::calls::cards::gone(&p.ask);
+    arugulad_base::calls::cards::gone(c.app().control.state_dir(), &p.ask);
     done(
         format!("Withdrew card {}: it left your person's Needs you.", p.ask),
         json!({ "ask": p.ask, "state": "cancelled" }),
@@ -665,21 +663,14 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     // The cards it replaced no longer hold its block.
     for old in &p.withdrew {
         c.app().mux.api(|r| Api::WaitsSettled(old.clone(), r)).await;
-        arugulad_base::calls::cards::gone(old);
+        arugulad_base::calls::cards::gone(c.app().control.state_dir(), old);
     }
     // Its block waits on it until it's answered, and a call its character
     // is on says so (Arugula #2331).
     c.app().mux.api(|r| Api::WaitsOn(me, p.ask.clone(), what, r)).await;
     let kind = if matches!(body.proposal, Proposal::Todo { .. }) { "todo" } else { "approval" };
-    arugulad_base::calls::cards::raised(Card {
-        id: p.ask.clone(),
-        kind,
-        session: raiser,
-        person: None,
-        text: said,
-        starts,
-        at: Instant::now(),
-    });
+    let card = Card::new(&p.ask, kind, &raiser, None, &said, starts);
+    arugulad_base::calls::cards::raised(c.app().control.state_dir(), card);
     done(
         asked_text(&p, supersedes.as_deref(), kept_old),
         json!({ "ask": p.ask, "room": p.room, "seq": p.seq, "project": project, "link": p.link, "withdrew": p.withdrew }),

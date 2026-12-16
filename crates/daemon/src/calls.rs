@@ -1532,10 +1532,18 @@ async fn run(
                         if let (Some(line), Some(c)) = (text_only, &speaking_as) {
                             tell_text_only(app, room, c.clone(), line);
                         }
-                        // The cards already waiting on people on the call
-                        // (Arugula #2331).
-                        let owner = app.control.account().unwrap_or_default();
-                        tell_worker = speaking_as.as_ref().and_then(|c| cards::open_for(&c.session, &people, &owner));
+                        // The cards already waiting on people on the call,
+                        // as control still has them (Arugula #2331).
+                        if let Some(c) = &speaking_as {
+                            let owner = app.control.account().unwrap_or_default();
+                            let (app, back, session, people) =
+                                (app.clone(), back.clone(), c.session.clone(), people.clone());
+                            crate::task::spawn(async move {
+                                if let Some(msg) = cards::seed(&app, &session, &people, &owner).await {
+                                    let _ = back.send(Back::Tell(msg));
+                                }
+                            });
+                        }
                     }
                     Ok(Said::TalkerTextOnly { text }) => {
                         if let Some(c) = &speaking_as {
