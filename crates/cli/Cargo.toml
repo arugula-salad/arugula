@@ -41,6 +41,8 @@ workspace = true
 
 [dev-dependencies]
 arugula-proto = { workspace = true, features = ["fixture-server"] }
+# Signs a test release's SHA256SUMS (ssh.rs).
+ed25519-dalek = { workspace = true }
 proptest = { workspace = true }
 
 # A pipe server for pipe.rs's test.

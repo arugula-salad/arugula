@@ -24,7 +24,7 @@
 //! macOS's app runs the daemon in its bundle, as its launch agent. That
 //! copy can't be replaced without breaking the app's signature, so an
 //! update goes into `~/.local/bin` and the bundle's copy hands on to it
-//! when it's newer (`hand_on`).
+//! when it's newer and signed by the app's own team (`hand_on`).
 
 use std::{
     path::{Path, PathBuf},
@@ -437,9 +437,10 @@ fn ask(question: &str) -> anyhow::Result<bool> {
 /// bundle. When a newer one is in `~/.local/bin` (an update put it there)
 /// or where the app put the newest release on a first install
 /// (`service::fetched_daemon`, #2156), run the newest of them instead (same
-/// arguments, same environment). The app's copy only when it's signed by
-/// this bundle's own team: nothing runs a download that isn't ours. Called
-/// first thing, before anything else starts.
+/// arguments, same environment). Either only when it's signed by this
+/// bundle's own team, as the release's are: the app's agent runs nothing
+/// else, not even for its `--version`. Called first thing, before anything
+/// else starts.
 #[cfg(target_os = "macos")]
 pub fn hand_on() {
     use std::os::unix::process::CommandExt;
@@ -458,19 +459,19 @@ pub fn hand_on() {
 }
 
 /// What a bundle's daemon at `current`, signed by `team`, hands on to:
-/// the newest newer one of `~/.local/bin`'s and the app's download, which
-/// counts only when it's `team`'s (none: never). `None`: itself.
+/// the newest newer one of `~/.local/bin`'s and the app's download, each
+/// counting only when it's `team`'s (none: never). `None`: itself.
 #[cfg(target_os = "macos")]
 fn handed_on_to(current: &str, team: Option<&str>, home: &Path) -> Option<PathBuf> {
-    let mut found = vec![home.join(".local/bin/arugulad")];
-    let fetched = arugula_proto::service::fetched_daemon(home);
-    if fetched.is_file() {
-        match team {
-            Some(team) if arugula_proto::service::signed_by_team(&fetched, team) => found.push(fetched),
-            _ => eprintln!("arugulad: not running {}: it isn't signed by this app's team", fetched.display()),
+    let found = [home.join(".local/bin/arugulad"), arugula_proto::service::fetched_daemon(home)];
+    let ours = found.into_iter().filter(|p| p.is_file()).filter(|p| match team {
+        Some(team) if arugula_proto::service::signed_by_team(p, team) => true,
+        _ => {
+            eprintln!("arugulad: not running {}: it isn't signed by this app's team", p.display());
+            false
         }
-    }
-    newest(current, found.into_iter().filter_map(|p| version_of(&p).map(|v| (p, v)))).map(|(p, _)| p)
+    });
+    newest(current, ours.filter_map(|p| version_of(&p).map(|v| (p, v)))).map(|(p, _)| p)
 }
 
 /// The newest of `found` that's newer than `current`, this daemon's.
@@ -488,9 +489,9 @@ fn newest(current: &str, found: impl Iterator<Item = (PathBuf, String)>) -> Opti
 mod tests {
     use super::*;
 
-    /// The app's download, ad-hoc signed or not signed at all, never runs
-    /// (not even for its `--version`): the bundled daemon carries on. The
-    /// same file in `~/.local/bin`, the daemon's own update's, still does.
+    /// The app's download or `~/.local/bin`'s daemon, ad-hoc signed or not
+    /// signed at all, never runs (not even for its `--version`): the
+    /// bundled daemon carries on.
     #[cfg(target_os = "macos")]
     #[test]
     fn an_unsigned_download_never_runs() {
@@ -517,11 +518,19 @@ mod tests {
         assert_eq!(arugula_proto::service::team_of(&fetched), None);
         assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), None);
         assert!(!ran.exists(), "the download ran");
-        // ~/.local/bin's is the daemon's own update's: as before.
+        // The same goes for ~/.local/bin's, where any of the user's
+        // programs can write.
+        std::fs::remove_file(&fetched).unwrap();
         let local = home.join(".local/bin/arugulad");
         std::fs::create_dir_all(local.parent().unwrap()).unwrap();
         put(&local);
-        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), Some(local));
+        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), None);
+        assert_eq!(handed_on_to("1.0.0", None, home), None);
+        std::fs::copy("/usr/bin/true", &local).unwrap();
+        let signed = Command::new("codesign").args(["-s", "-", "-f"]).arg(&local).output().unwrap();
+        assert!(signed.status.success(), "{}", String::from_utf8_lossy(&signed.stderr));
+        assert_eq!(handed_on_to("1.0.0", Some("HNDPMQPF22"), home), None);
+        assert!(!ran.exists(), "~/.local/bin's ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

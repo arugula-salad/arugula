@@ -171,6 +171,7 @@ dependencies = [
  "arugula-proto",
  "base64 0.23.1",
  "clap",
+ "ed25519-dalek",
  "nix",
  "proptest",
  "rustls",
