@@ -44,6 +44,11 @@
 //! `quiet` {left}, and control is told to take it off, as for one that
 //! couldn't join.
 //!
+//! While a character asked on waits for the call's worker, the daemon
+//! tells control why (Arugula #2303): the warm-up is still going, or none
+//! finished and the worker builds its own environment, or it's only
+//! starting. The call bar names the machine and says so.
+//!
 //! When it left because everyone had (`ended`), control answers that batch
 //! with the whole call's transcript, and this machine writes the call's
 //! summary ([`summary`], Arugula #1923).
@@ -58,8 +63,9 @@ use std::{
 
 use arugula_control_wire::{
     chat::{
-        CallCharacterOff, CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted, TranscriptItem,
-        agent_room_call, agent_room_call_character, agent_room_call_transcriber, agent_room_call_transcript,
+        CallCharacterJoining, CallCharacterOff, CallTranscriberAsk, CallTranscript, ChatCallTicket, ChatPosted,
+        JoinStage, TranscriptItem, agent_room_call, agent_room_call_character, agent_room_call_character_joining,
+        agent_room_call_transcriber, agent_room_call_transcript,
     },
     forge::{CallStopAsk, CallTalkAsk, CallTranscribeAsk, CallVoiceAsk, OpAnswer},
 };
@@ -70,7 +76,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    sync::mpsc,
+    sync::{mpsc, watch},
 };
 
 use crate::{
@@ -387,6 +393,7 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
         };
         spawn(app, uv, state, transcribe, rx);
     }
+    tell_joining(app, &ask);
     OpAnswer::Done { url: None, routed: None }
 }
 
@@ -461,6 +468,40 @@ fn tell_text_only(app: &Arc<App>, room: &str, c: Character, line: String) {
             tracing::warn!("call talker for {room}: saying it can't speak: {e}");
         }
     });
+}
+
+/// Tell control where this machine is in starting the call's worker for
+/// `ask`'s character (Arugula #2303), under the call's lease: its stage
+/// now ([`stage_of`]) and, while the warm-up is still going, again once
+/// it's done. The call bar names the machine and says why a slow join is
+/// slow. A worker already in the call makes it moot, and the bar says
+/// nothing of it then.
+fn tell_joining(app: &Arc<App>, ask: &CallTalkAsk) {
+    let (app, room) = (app.clone(), ask.room.clone());
+    let (lease, character) = (ask.lease.clone(), ask.character.clone());
+    let mut warm = WARM.subscribe();
+    crate::task::spawn(async move {
+        loop {
+            let now = *warm.borrow_and_update();
+            let joining =
+                CallCharacterJoining { lease: lease.clone(), character: character.clone(), stage: stage_of(now) };
+            let (method, path, body) = character_joining(&room, &joining);
+            if let Err(e) = app.control.cloud(method, &path, Some(&body)).await {
+                // A control without the route (an older one) says nothing
+                // of it: the bar says "getting its machine ready".
+                return tracing::info!("call talker for {room}: saying how its join goes: {}", said(&e));
+            }
+            if now != Warm::Warming || warm.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// The call to control that says how `joining`'s character's join goes
+/// on `room`'s call, as the lease's holder.
+fn character_joining(room: &str, joining: &CallCharacterJoining) -> (reqwest::Method, String, Value) {
+    (reqwest::Method::POST, agent_room_call_character_joining(room), serde_json::to_value(joining).unwrap_or_default())
 }
 
 /// The call to control that takes `off`'s character off `room`'s call,
@@ -1059,19 +1100,50 @@ fn worker(uv: &Path, state: &Path, path: &Path) -> tokio::process::Command {
     cmd
 }
 
+/// Where the worker's warm-up ([`warm`]) is, for what a character's slow
+/// join says (Arugula #2303).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Warm {
+    /// It didn't run: this machine didn't transcribe calls as the daemon
+    /// started.
+    NotRun,
+    Warming,
+    Warmed,
+    Failed,
+}
+
+/// The warm-up's [`Warm`], watched by the joins waiting on it.
+static WARM: LazyLock<watch::Sender<Warm>> = LazyLock::new(|| watch::channel(Warm::NotRun).0);
+
+/// What a character's join says of the call's worker, the warm-up being
+/// `warm`: it waits on the warm-up, or, with none finished, builds its own
+/// environment first, or it's warm and only starting.
+fn stage_of(warm: Warm) -> JoinStage {
+    match warm {
+        Warm::Warming => JoinStage::Warming,
+        Warm::Warmed => JoinStage::Starting,
+        Warm::NotRun | Warm::Failed => JoinStage::Building,
+    }
+}
+
 /// Build the worker's packages and fetch and load its models, once, as
 /// the daemon starts (so after each update too), when this machine
 /// transcribes calls (Arugula #2281): a call then never waits on a cold
 /// build. Its log is `calls/warm.log`; the daemon's says in one line
-/// whether it built the packages and which models it fetched.
+/// whether it built the packages and which models it fetched. A character
+/// asked on meanwhile says it's waiting on it ([`WARM`], Arugula #2303).
 pub fn warm(app: &Arc<App>) {
     let state = app.control.state_dir().to_owned();
     let Some(uv) = uv() else { return };
+    WARM.send_replace(Warm::Warming);
     crate::task::spawn(async move {
         let t0 = Instant::now();
         let path = match script(&state) {
             Ok(path) => path,
-            Err(e) => return tracing::warn!("call worker: not warmed: writing it: {e}"),
+            Err(e) => {
+                WARM.send_replace(Warm::Failed);
+                return tracing::warn!("call worker: not warmed: writing it: {e}");
+            }
         };
         let envs = || -> Vec<std::ffi::OsString> {
             let dir = uv_cache(&state).join("environments-v2");
@@ -1088,6 +1160,7 @@ pub fn warm(app: &Arc<App>) {
             .kill_on_drop(true)
             .status()
             .await;
+        WARM.send_replace(if matches!(&done, Ok(s) if s.success()) { Warm::Warmed } else { Warm::Failed });
         match done {
             Ok(s) if s.success() => {
                 let built = envs().iter().any(|e| !before.contains(e));
@@ -1639,6 +1712,22 @@ mod tests {
             at: 0,
             end: 0,
         })
+    }
+
+    /// A character's join says what its worker waits on (Arugula #2303),
+    /// to control under the call's lease.
+    #[test]
+    fn a_join_says_what_its_worker_waits_on() {
+        assert_eq!(stage_of(Warm::Warming), JoinStage::Warming);
+        assert_eq!(stage_of(Warm::Warmed), JoinStage::Starting);
+        assert_eq!(stage_of(Warm::Failed), JoinStage::Building);
+        assert_eq!(stage_of(Warm::NotRun), JoinStage::Building);
+        let joining =
+            CallCharacterJoining { lease: "cl_1".into(), character: "chr_1".into(), stage: JoinStage::Warming };
+        let (method, path, body) = character_joining("ch_1", &joining);
+        assert_eq!(method, reqwest::Method::POST);
+        assert_eq!(path, "/api/daemon/chat/rooms/ch_1/call/character/joining");
+        assert_eq!(body, json!({ "lease": "cl_1", "character": "chr_1", "stage": "warming" }));
     }
 
     /// The warm-up's one line (Arugula #2281): what it fetched, from the

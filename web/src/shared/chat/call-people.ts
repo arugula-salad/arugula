@@ -2,6 +2,8 @@
 // parts of ./call that need no LiveKit, so scripts/chat-call.test.mjs runs
 // them in node.
 
+import type { CallJoining, JoinStage } from "../proto";
+
 /** Someone in the call, you included, however many tabs they joined from. */
 export interface CallPerson {
   /** An account, or a character's id (`agent`). */
@@ -170,12 +172,28 @@ export const JOIN_SLOW_MS = 4000;
  * with its notes (Arugula #2285), or null: "joining…" from the moment it's
  * asked; once that's been `JOIN_SLOW_MS` (`slow`) with the call's worker
  * not in the call yet (`worker`), that its machine is getting ready (the
- * worker starts there, and builds after an update); on the call
+ * worker starts there, and builds after an update), naming the machine
+ * and why when it said (`joining`, Arugula #2303); on the call
  * (`joined`), while it reads its notes. */
-export function joiningWords(name: string, at: { joined: boolean; reading: boolean; worker: boolean; slow: boolean }): string | null {
+export function joiningWords(
+  name: string,
+  at: { joined: boolean; reading: boolean; worker: boolean; slow: boolean; joining?: CallJoining | null },
+): string | null {
   if (at.joined) return at.reading ? `${name} is reading its notes…` : null;
-  if (at.slow && !at.worker) return `${name} is joining: getting its machine ready…`;
+  if (at.slow && !at.worker) return `${name} is joining: ${at.joining ? JOIN_STAGE[at.joining.stage](at.joining.machine_name) : "getting its machine ready"}…`;
   return `${name} is joining…`;
+}
+
+/** Why a slow join is slow, as its machine (`on`, "" if unknown) said
+ * (Arugula #2303). */
+const JOIN_STAGE: Record<JoinStage, (on: string) => string> = {
+  warming: (on) => `getting ready${onMachine(on)} (first call after an update)`,
+  building: (on) => `setting up calls${onMachine(on)} (this takes a minute)`,
+  starting: (on) => `starting${onMachine(on)}`,
+};
+
+function onMachine(name: string): string {
+  return name ? ` on ${name}` : "";
 }
 
 /** One line of the live transcript: who said it, as the call shows them. */
@@ -212,6 +230,9 @@ export interface CallCharacterRow {
   on: boolean;
   /** Why it can't join now. */
   cant?: string;
+  /** Where its machine is in starting the call's worker for it, while
+   * it's asked on (Arugula #2303). */
+  joining?: CallJoining;
 }
 
 /** What the bar's add control is: "Add Chief" for the one character you

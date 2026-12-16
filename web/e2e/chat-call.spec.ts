@@ -638,14 +638,16 @@ test("a character on the call: its owner adds it, everyone sees it, push-to-ask 
   await talker?.context().close();
 });
 
-test("a character asked on says it's joining at once, why once it's slow, and while it reads its notes (Arugula #2285)", async ({ browser }) => {
+test("a character asked on says it's joining at once, why once it's slow, on which machine, and while it reads its notes (Arugula #2285, #2303)", async ({ browser }) => {
   test.setTimeout(90_000);
   let on = false;
+  let machine: { stage: string; machine_name: string } | undefined;
   // Control, as cloud answers: the add comes back at once, and the
-  // character's machine brings its talker on later.
+  // character's machine brings its talker on later, saying how it's going.
   const control: Characters = async (method) => {
     if (method === "POST") on = true;
-    return [200, method === "GET" ? { characters: [{ key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on }] } : { key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on }];
+    const chief = { key: "chr_1", name: "Chief", template: "cos", owner_name: "Sam", mine: true, on, ...(machine ? { joining: machine } : {}) };
+    return [200, method === "GET" ? { characters: [chief] } : chief];
   };
   const sam = await person(browser, "acct_a", "Sam", [], true, control);
   await join(sam);
@@ -655,6 +657,15 @@ test("a character asked on says it's joining at once, why once it's slow, and wh
   await expect(joining).toHaveText("Chief is joining…", { timeout: 1_000 });
   // No call worker in the call yet: its machine is getting ready.
   await expect(joining).toHaveText("Chief is joining: getting its machine ready…", { timeout: 8_000 });
+  // Its machine says it's still warming up after an update, and control
+  // says the room changed (Arugula #2303).
+  machine = { stage: "warming", machine_name: "dust" };
+  await sam.evaluate((room) => window.__fx.live({ type: "room", room }), GENERAL);
+  await expect(joining).toHaveText("Chief is joining: getting ready on dust (first call after an update)…", { timeout: 8_000 });
+  await expect(joining).toHaveAttribute("data-call-joining-stage", "warming");
+  machine = { stage: "starting", machine_name: "dust" };
+  await sam.evaluate((room) => window.__fx.live({ type: "room", room }), GENERAL);
+  await expect(joining).toHaveText("Chief is joining: starting on dust…", { timeout: 8_000 });
   const worker = await transcriber(browser);
   await expect(joining).toHaveText("Chief is joining…", { timeout: 15_000 });
 

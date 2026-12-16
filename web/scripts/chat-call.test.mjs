@@ -61,6 +61,14 @@ test("a character asked on says it's joining, then why it's slow, until it's on 
   assert.equal(joiningWords("Chief", at), "Chief is joining…", "at once, whatever's slow");
   assert.equal(joiningWords("Chief", { ...at, slow: true }), "Chief is joining: getting its machine ready…", "its worker isn't in the call yet");
   assert.equal(joiningWords("Chief", { ...at, slow: true, worker: true }), "Chief is joining…", "its worker is in: it's only joining");
+  // Its machine says where it is (Arugula #2303).
+  const slow = (stage, machine_name = "dust") => joiningWords("Chief", { ...at, slow: true, joining: { stage, machine_name } });
+  assert.equal(slow("warming"), "Chief is joining: getting ready on dust (first call after an update)…");
+  assert.equal(slow("building"), "Chief is joining: setting up calls on dust (this takes a minute)…");
+  assert.equal(slow("starting"), "Chief is joining: starting on dust…");
+  assert.equal(slow("starting", ""), "Chief is joining: starting…", "a machine that's gone: no name");
+  assert.equal(joiningWords("Chief", { ...at, joining: { stage: "warming", machine_name: "dust" } }), "Chief is joining…", "not slow yet");
+  assert.equal(joiningWords("Chief", { ...at, slow: true, worker: true, joining: { stage: "warming", machine_name: "dust" } }), "Chief is joining…", "its worker is in");
   assert.equal(joiningWords("Chief", { ...at, joined: true, reading: true }), "Chief is reading its notes…");
   assert.equal(joiningWords("Chief", { ...at, joined: true, worker: true }), null, "on with its notes: nothing to say");
   assert.equal(readingOf([]), false);
