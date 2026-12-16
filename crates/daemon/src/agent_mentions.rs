@@ -52,6 +52,7 @@ use std::{
     },
 };
 
+use arugula_control_wire::quote::{breaks, one_line, quoted};
 use arugula_control_wire::watch::{EXPIRES_MAX_MS, PER_SESSION, WatchTag};
 use arugula_control_wire::{
     chat::{
@@ -897,23 +898,6 @@ pub(crate) fn fenced(text: &str) -> String {
     }
     let fence = "`".repeat((longest + 1).max(3));
     format!("{fence}text\n{text}\n{fence}")
-}
-
-/// Whether `c` breaks a line, as a reader of the text would take it.
-fn breaks(c: char) -> bool {
-    matches!(c, '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}')
-}
-
-/// A name on one line: any break in it a space.
-fn one_line(s: &str) -> String {
-    s.chars().map(|c| if breaks(c) { ' ' } else { c }).collect()
-}
-
-/// Someone's words (a title, a thread's first line) inside a prompt's own
-/// sentence: on one line, in quotes its own quotes and backslashes can't
-/// close (escaped as a string is), so nothing in it reads as the prompt's.
-pub(crate) fn quoted(s: &str) -> String {
-    format!("{:?}", one_line(s))
 }
 
 /// `text` after `who: ` in a merged follow-up: its first line there, each

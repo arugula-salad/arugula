@@ -2039,7 +2039,7 @@ async fn an_agent_drafts_on_a_linked_pr_with_no_block_and_a_person_sees_it() {
         assert!(std::time::Instant::now() < deadline, "never joined: {:?}", r.content);
         tokio::time::sleep(Duration::from_millis(200)).await;
     };
-    assert!(pr["summary"].as_str().unwrap().contains("acme/app#1 [pr, open] Fix the thing"), "{pr}");
+    assert!(pr["summary"].as_str().unwrap().contains("acme/app#1 [pr, open] \"Fix the thing\""), "{pr}");
     assert_eq!(pr["item"]["id"], "fi_1", "{pr}");
     let panes = call(&s, "list", json!({ "kind": "panes" })).await;
     assert!(!panes.to_string().contains("\"forge\""), "no block opened: {panes}");
@@ -2639,7 +2639,7 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
     fake.granted.store(true, Ordering::SeqCst);
     let filed = call(&s, "issue_write", file).await;
     let id = filed["issue"]["id"].as_str().unwrap().to_owned();
-    assert!(filed["summary"].as_str().unwrap().contains("Filed #1 [open] The canary fails"), "{filed}");
+    assert!(filed["summary"].as_str().unwrap().contains("Filed #1 [open] \"The canary fails\""), "{filed}");
     assert!(filed["summary"].as_str().unwrap().contains("now, as your person's agent"), "{filed}");
 
     let commented = call(&s, "issue_write", json!({ "kind": "comment", "issue": "#1", "text": "bisected it" })).await;
@@ -2663,7 +2663,7 @@ async fn an_agent_files_comments_on_and_closes_a_native_issue() {
     let read = call(&s, "forge_read", json!({ "kind": "issue", "item": id })).await;
     assert_eq!(read["comments"].as_array().map(Vec::len), Some(2), "{read}");
     let listed = call(&s, "forge_read", json!({ "kind": "native_issues", "state": "all" })).await;
-    assert!(listed["summary"].as_str().unwrap().contains("#1 [closed, completed] The canary fails"), "{listed}");
+    assert!(listed["summary"].as_str().unwrap().contains("#1 [closed, completed] \"The canary fails\""), "{listed}");
 
     // GitHub stays a draft a person sends; a native issue isn't drafted.
     let drafted = call(&s, "forge_draft", json!({ "kind": "comment", "item": "acme/app#7", "body": "lgtm" })).await;
@@ -3633,9 +3633,9 @@ async fn an_agent_plans_a_board_in_one_call() {
     assert_eq!(fake.state.lock().unwrap().filed.len(), 3, "a refused item files nothing");
 
     let two = refused(&s, "board_write", json!({ "kind": "add_group", "board": "launch", "title": "X" })).await;
-    assert!(two.contains("Launch (brd_1) and Launch (brd_2)"), "{two}");
+    assert!(two.contains("\"Launch\" (brd_1) and \"Launch\" (brd_2)"), "{two}");
     let none = refused(&s, "board_read", json!({ "board": "Nope" })).await;
-    assert!(none.contains("Launch, Launch, Epic") && !none.contains("Old"), "{none}");
+    assert!(none.contains("\"Launch\", \"Launch\", \"Epic\"") && !none.contains("Old"), "{none}");
     s.cancel().await.unwrap();
     drop(d);
 }
@@ -3706,12 +3706,12 @@ async fn an_agent_reads_and_writes_a_board() {
     assert!(listed.get("boards").is_none(), "the JSON only when verbose: {listed}");
     let listed = call(&s, "board_read", json!({ "project": "prj_1", "verbose": true })).await;
     assert_eq!(listed["boards"][0]["id"], "brd_1", "{listed}");
-    assert!(listed["summary"].as_str().unwrap().contains("Launch (brd_1)"), "{listed}");
+    assert!(listed["summary"].as_str().unwrap().contains("\"Launch\" (brd_1)"), "{listed}");
 
     let read = call(&s, "board_read", json!({ "board": "brd_1" })).await;
     assert!(read.get("zones").is_none(), "the JSON only when verbose: {read}");
     let text = read["summary"].as_str().unwrap();
-    assert!(text.starts_with("Launch (brd_1): 2/3 done, 1 proven, 2 group(s)\nLaunch\n"), "{text}");
+    assert!(text.starts_with("\"Launch\" (brd_1): 2/3 done, 1 proven, 2 group(s)\n\"Launch\"\n"), "{text}");
     assert!(text.contains("In project prj_1."), "a bare brd_ id needs no project, and the answer names it: {text}");
     assert!(text.contains("# Phase 1"), "{text}");
     assert!(text.contains("Next") && text.contains("○ #12"), "rows by their items: {text}");
@@ -3736,7 +3736,7 @@ async fn an_agent_reads_and_writes_a_board() {
     assert!(said.contains("#31: attached to #12 (Next)"), "{said}");
     assert!(said.contains("#12: already on the board as #12"), "{said}");
     assert!(said.starts_with("Added: 1 added, 1 failed, 1 attached, 1 already there."), "{said}");
-    assert!(said.contains("Launch (brd_1): 2/3 done"), "{said}");
+    assert!(said.contains("\"Launch\" (brd_1): 2/3 done"), "{said}");
     assert!(
         refused(&s, "board_write", json!({ "kind": "add", "board": "brd_1", "items": [] })).await.contains("1 to 50")
     );
@@ -3785,7 +3785,7 @@ async fn an_agent_reads_and_writes_a_board() {
     .await;
     assert!(
         asked["summary"].as_str().unwrap().contains("Asked on #12.")
-            && asked["summary"].as_str().unwrap().contains("? Ship? (for Sam)"),
+            && asked["summary"].as_str().unwrap().contains("? \"Ship?\" (for Sam)"),
         "{asked}"
     );
     let none =

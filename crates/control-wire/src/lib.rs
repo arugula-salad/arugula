@@ -90,6 +90,7 @@ pub mod overview_seen;
 pub mod project_docs;
 pub mod projects;
 pub mod push;
+pub mod quote;
 pub mod run_logs;
 pub mod runs;
 #[cfg(all(test, feature = "schema"))]
