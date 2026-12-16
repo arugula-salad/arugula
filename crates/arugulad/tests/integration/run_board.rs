@@ -600,7 +600,7 @@ fn lead_this_board_makes_a_running_session_the_lead_and_a_new_one_takes_the_old_
     assert_eq!(leads.len(), 1, "{leads:?}");
     assert_eq!((&leads[0]["session"], &leads[0]["pane"]), (&json!("Feedback"), &json!(feedback)), "{leads:?}");
     assert!(f.issued.lock().unwrap().is_empty(), "no new session, so no start ticket");
-    d.wait_for("it hears it leads", || prompts(&d, feedback).contains("You lead the board Launch (brd_1) now"));
+    d.wait_for("it hears it leads", || prompts(&d, feedback).contains("You lead the board \\\"Launch\\\" (brd_1) now"));
     d.wait(feedback, "idle");
 
     // Control asks again for the same card (a retry after a slow answer):

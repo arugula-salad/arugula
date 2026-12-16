@@ -309,7 +309,7 @@ fn the_chief_of_staff_asks_the_person_approves_and_an_agent_starts_on_the_issue(
     assert!(Path::new(cwd).is_dir() && cwd != work.to_str().unwrap(), "{cwd}");
     assert_eq!(git(Path::new(cwd), &["branch", "--show-current"]), "feat/12-fix-the-login");
     d.wait(block, "idle");
-    assert!(prompts(&d, block).contains("Work on #12, Fix the login."), "{}", prompts(&d, block));
+    assert!(prompts(&d, block).contains("Work on #12, \\\"Fix the login\\\"."), "{}", prompts(&d, block));
     // Arugula #1440: told first that it leads #12's thread.
     assert!(prompts(&d, block).contains("You lead that issue's thread"), "{}", prompts(&d, block));
 
@@ -999,7 +999,10 @@ fn an_approved_start_with_codex_opens_a_codex_block_on_the_issue_in_a_worktree()
     assert_eq!(git(Path::new(cwd), &["branch", "--show-current"]), "feat/12-fix-the-login");
     d.wait(block, "idle");
     let told = prompts(d, block);
-    assert!(told.contains("You lead that issue's thread") && told.contains("Work on #12, Fix the login."), "{told}");
+    assert!(
+        told.contains("You lead that issue's thread") && told.contains("Work on #12, \\\"Fix the login\\\"."),
+        "{told}"
+    );
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
 
@@ -1589,7 +1592,7 @@ fn a_start_asked_by_a_replacing_chief_of_staff_launches_its_agent() {
     assert_eq!(a["answer"], "approved", "{a}");
     let block = a["block"].as_u64().unwrap();
     w.d.wait(block, "idle");
-    assert!(prompts(&w.d, block).contains("Work on #12, Fix the login."), "{}", prompts(&w.d, block));
+    assert!(prompts(&w.d, block).contains("Work on #12, \\\"Fix the login\\\"."), "{}", prompts(&w.d, block));
     let _ = std::fs::remove_dir_all(&w.tmp);
 }
 
