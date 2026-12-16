@@ -12,7 +12,7 @@ import { current, go, pathOf, type Route } from "./router";
 import { controlOrigin, session } from "./session";
 import { toast } from "./toast";
 import { openNewTeam } from "./new-team";
-import { answerItem, memberName, useProjectInbox } from "./inbox";
+import { answerItem, memberName, useInbox, useProjectInbox } from "./inbox";
 import { barProject } from "./where";
 
 const chatIn = (view?: "activity" | "saved" | "search" | "threads", q?: string, all?: boolean): Route | null => {
@@ -67,5 +67,5 @@ export const platformApi: PlatformApi = {
   controlHref: (hash) => `${controlOrigin()}/#${hash}`,
   sessionHref: (project, ses) => pathOf({ page: "session", project, session: ses }, names),
   // A board's Needs you and its card take the agents' items on its issues from here (Arugula #1469).
-  inbox: { use: useProjectInbox, me: () => session.me?.account ?? null, name: memberName, answer: answerItem },
+  inbox: { use: useProjectInbox, useAll: () => useInbox().inbox, me: () => session.me?.account ?? null, name: memberName, answer: answerItem },
 };

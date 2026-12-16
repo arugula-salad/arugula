@@ -201,10 +201,13 @@ export interface PlatformApi {
    * as a hook, the one read every mount shares (Arugula #2110), null until
    * read or for a null project. `me` is the reader's account,
    * `name` a teammate's name, `answer` an approval's or a to-do's choice
-   * (`POST /api/inbox/{id}`), throwing the server's words. A page without
-   * it draws board asks alone. */
+   * (`POST /api/inbox/{id}`), throwing the server's words. `useAll` is the
+   * reader's whole Inbox, every project's, as a hook: a call's bar shows
+   * the card raised for them during the call from it, wherever the call is
+   * (Arugula #2331). A page without it draws board asks alone. */
   inbox?: {
     use(project: string | null): Inbox | null;
+    useAll?(): Inbox | null;
     me(): string | null;
     name(account: string): string;
     answer(id: string, choice: string, note?: string): Promise<void>;

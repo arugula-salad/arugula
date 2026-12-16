@@ -27,7 +27,8 @@
 // The call itself is ./call's.
 
 import { useEffect, useState } from "preact/hooks";
-import type { ChatRoomCall } from "../proto.gen";
+import type { ChatRoomCall, Inbox } from "../proto.gen";
+import { usePlatformApi } from "../platform-api";
 import { Avatar } from "../kit/avatar";
 import { Button } from "../kit/button";
 import { control } from "../controls";
@@ -54,7 +55,7 @@ import {
   type CallPerson,
   type CallState,
 } from "./call";
-import { type CallCharacterRow, JOIN_SLOW_MS, addControl, joiningWords, onCall, onCallWho, othersPausedWords } from "./call-people.ts";
+import { type CallCharacterRow, JOIN_SLOW_MS, addControl, joiningWords, onCall, onCallWho, othersPausedWords, waitingCard } from "./call-people.ts";
 import { CallGuided, GuidedStartButton } from "./guided-pane";
 
 /** Rooms whose bar is on screen now: the dock shows only for a call whose
@@ -380,6 +381,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           <span>{call.textOnly}</span>
         </p>
       )}
+      {on && <CallCard call={call} />}
       <CallGuided room={call.room} docked={!!open} on={on} note={character && call.transcriber && !call.transcriber.pausedBy ? call.noting : null} />
       {failed && (
         <p class="chat-call-banner" role="alert" data-call-character-failed>
@@ -389,6 +391,61 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
       )}
       {on && call.transcriber && <CallTranscript call={call} />}
     </div>
+  );
+}
+
+/** No Inbox, where the page reads none. */
+const noInbox = (): Inbox | null => null;
+
+/** The card waiting on you, raised since you joined the call (Arugula
+ * #2331): its one line, with Approve for an approval card and Open to go
+ * to it, so the call's chief of staff isn't left waiting while you look
+ * for it in chat. Nothing on a page that reads no Inbox. */
+function CallCard({ call }: { call: CallState }) {
+  const api = usePlatformApi();
+  // The whole Inbox: a team channel's call is in no one project.
+  const read = (api.inbox?.useAll ?? noInbox)();
+  const [busy, setBusy] = useState("");
+  const [failed, setFailed] = useState("");
+  const inbox = api.inbox;
+  const card = read && inbox ? waitingCard(read.items ?? [], inbox.me(), call.since) : null;
+  if (!card || !inbox) return null;
+  const { item, more } = card;
+  const s = item.subject;
+  const approve = item.kind === "approval" && item.answer?.via === "card" && (item.answer.options ?? []).includes("Approve");
+  const openBoard = api.nav.openBoard;
+  const open =
+    item.kind === "board_ask" && s.project && s.board && openBoard
+      ? () => openBoard(s.project!, s.board!)
+      : s.room
+        ? () => api.nav.openRoom(s.room!, s.seq)
+        : null;
+  const answer = (choice: string) => {
+    setBusy(choice);
+    setFailed("");
+    inbox.answer(item.id, choice).then(
+      () => setBusy(""),
+      (e: Error) => (setBusy(""), setFailed(e.message)),
+    );
+  };
+  return (
+    <p class="chat-call-banner" role="status" data-call-card={item.id} data-call-card-kind={item.kind}>
+      <span>
+        Waiting on you: {item.title}
+        {more > 0 && ` (+${more} more)`}
+        {failed && <span role="alert" data-call-card-failed> Couldn't answer it: {failed}</span>}
+      </span>
+      {approve && (
+        <Button kind="primary" disabled={!!busy} data-call-card-approve onClick={() => answer("Approve")}>
+          {busy === "Approve" ? "Approving…" : "Approve"}
+        </Button>
+      )}
+      {open && (
+        <Button data-call-card-open onClick={open}>
+          Open
+        </Button>
+      )}
+    </p>
   );
 }
 
