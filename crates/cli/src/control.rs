@@ -22,15 +22,11 @@
 //! token and nothing else about the CLI. The machine's Noise key is the one
 //! control's directory gives (#994), else the certificate listed beside it.
 //!
-//! A CLI logged in before that is a `cli` device of the account (M49, with
-//! `cli-key` and `cli-control.json`): it signs its requests to control with
-//! its key (`x-arugula-auth`, as daemons sign theirs) and asks for machine
-//! tokens the same way. Only when control gives no tokens at all (404: no
-//! issuer key, as a dev control has none) or the machine's daemon is from
-//! before them does it open the channel with its key, checked against the
-//! account's pinned root (another account's machine against that account's
-//! root, pinned the first time this CLI sees it), as before. `arugula login
-//! --device` still makes one, until the key code goes (#1007).
+//! A CLI that logged in as a `cli` device of the account (M49, with
+//! `cli-key` and `cli-control.json`, from `arugula login --device`) isn't
+//! logged in any more: Arugula takes no device keys (#1007), so it's told
+//! to run `arugula login` again, and `arugula logout` or that login
+//! removes the old files.
 //!
 //! Each HTTP connection the commands make is a request carried over that
 //! one channel ([`Link::stream`]), so `run`, `ls`, `capture` and the rest
@@ -47,7 +43,7 @@ use std::os::unix::net::UnixStream;
 #[cfg(not(unix))]
 type UnixStream = std::net::TcpStream;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     fs,
     io::{BufRead, BufReader, ErrorKind, IsTerminal, Read, Write},
     path::PathBuf,
@@ -66,12 +62,8 @@ use arugula_control_wire::{
     maintenance,
 };
 use arugula_e2e::{
-    Cert, DeviceKeys, Kind, Revocation, Trust,
-    cert::{join_proof_body, request_auth},
+    Cert, DeviceKeys, Kind,
     channel::{Channel, Initiator, Msg, Refusal, RequestHead, prologue},
-    hosted::HeldClosures,
-    keys::fingerprint,
-    now_ms,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -79,8 +71,10 @@ use tungstenite::{Message, WebSocket};
 
 use crate::http::{Stream, Target, Url, json_answer, send_on};
 
-const KEY_FILE: &str = "cli-key";
-const STATE_FILE: &str = "cli-control.json";
+/// What a device login from before #1007 left (`arugula login --device`):
+/// its key, and what it pinned. Read only to say it's no longer taken.
+const OLD_KEY_FILE: &str = "cli-key";
+const OLD_STATE_FILE: &str = "cli-control.json";
 /// A session from a browser's Allow (aru-141).
 const SESSION_FILE: &str = "cli-session.json";
 /// How long a direct URL gets before the relay is tried.
@@ -91,26 +85,26 @@ fn config_dir() -> PathBuf {
     arugula_proto::dirs::config_dir().unwrap_or_else(|| PathBuf::from(".config/arugula"))
 }
 
-/// What `arugula login --device` pinned.
-#[derive(Serialize, Deserialize)]
-struct Saved {
-    url: String,
-    cert: Cert,
-    trust: Trust,
-    /// Other accounts' roots (their team's or shared machines), by account,
-    /// as first seen.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pins: BTreeMap<String, String>,
-    /// Control's word of delegations that ended, as first heard: it stays
-    /// when control leaves it out.
-    #[serde(default, skip_serializing_if = "HeldClosures::is_empty")]
-    closed: HeldClosures,
+/// What a command that needs control says when this CLI holds only a
+/// device login from before #1007.
+const DEVICE_LOGIN_GONE: &str = "this CLI signed in with a device key (`arugula login --device`), which Arugula no longer takes: run `arugula login` again";
+
+/// Whether `dir` holds a device login from before #1007.
+fn old_device_login(dir: &std::path::Path) -> bool {
+    dir.join(OLD_STATE_FILE).exists() || dir.join(OLD_KEY_FILE).exists()
 }
 
-impl Saved {
-    fn write(&self) -> anyhow::Result<()> {
-        write_private(STATE_FILE, self)
+/// Remove a device login from before #1007, if there is one: whether there was.
+fn remove_old_device_login(dir: &std::path::Path) -> anyhow::Result<bool> {
+    let mut had = false;
+    for file in [OLD_STATE_FILE, OLD_KEY_FILE] {
+        match fs::remove_file(dir.join(file)) {
+            Ok(()) => had = true,
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e).with_context(|| format!("removing {}", dir.join(file).display())),
+        }
     }
+    Ok(had)
 }
 
 /// What `arugula login` keeps since aru-141: a session of the account,
@@ -139,32 +133,14 @@ fn write_private<T: Serialize>(file: &str, value: &T) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// This CLI, logged in.
+/// This CLI, signed in with a session from a browser's Allow (aru-141).
 pub struct Enrolled {
     /// The control it's logged in to (Arugula #681: `arugula access` asks
     /// it for a machine's powers only when the machine is joined there).
     pub(crate) url: String,
     account: String,
-    how: How,
-}
-
-/// How this CLI is signed in.
-enum How {
-    /// A session from a browser's Allow (aru-141): its cookie.
-    Session(String),
-    /// A `cli` device of the account (M49), from before: its key signs
-    /// requests to control, and opens a channel when tokens can't (#1007
-    /// removes it).
-    Device(Box<Device>),
-}
-
-/// A `cli` device's key and what it pinned.
-struct Device {
-    cert: Cert,
-    trust: Trust,
-    pins: BTreeMap<String, String>,
-    closed: HeldClosures,
-    keys: DeviceKeys,
+    /// The session's cookie, `name=value`.
+    cookie: String,
 }
 
 /// `ARUGULA_DEBUG_HTTP=1`: each call to control says on stderr how long it
@@ -174,10 +150,9 @@ fn debug_http() -> bool {
 }
 
 /// Control gave no machine token: signed out, not let in to the machine,
-/// or (404) a control that gives none at all or doesn't know the machine.
+/// or a control that gives none at all or doesn't know the machine.
 #[derive(Debug)]
 struct NoToken {
-    status: u16,
     said: String,
 }
 
@@ -209,15 +184,6 @@ impl std::fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
-
-/// Whether a device should reach the machine with its key after trying a
-/// token, as the page decides (`keyAfterTokens`): control gives no tokens
-/// at all, or the machine's daemon is from before them. Anything else
-/// (signed out, not let in, a refused token) the key wouldn't fix.
-fn key_after_tokens(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<NoToken>().is_some_and(|n| n.status == 404)
-        || e.downcast_ref::<Refused>().is_some_and(|r| r.code == "malformed")
-}
 
 /// The machine (or control for it) answered, so no other route would do
 /// better.
@@ -273,80 +239,43 @@ fn noise_key(hex: &str) -> Option<[u8; 32]> {
 }
 
 impl Enrolled {
+    /// This CLI's session, if it's signed in. A device login from before
+    /// #1007, with no session, is an error that says to log in again.
     pub fn load() -> anyhow::Result<Option<Self>> {
-        let dir = config_dir();
-        if let Ok(text) = fs::read_to_string(dir.join(SESSION_FILE)) {
-            let s: SavedSession =
-                serde_json::from_str(&text).with_context(|| format!("reading {}", dir.join(SESSION_FILE).display()))?;
-            return Ok(Some(Self { url: s.url, account: s.account, how: How::Session(s.cookie) }));
-        }
-        let Ok(text) = fs::read_to_string(dir.join(STATE_FILE)) else { return Ok(None) };
-        let s: Saved =
-            serde_json::from_str(&text).with_context(|| format!("reading {}", dir.join(STATE_FILE).display()))?;
-        let keys = DeviceKeys::load(&dir.join(KEY_FILE))?;
-        if keys.id() != s.cert.device {
-            bail!("{} and {} don't match: `arugula logout`, then log in again", KEY_FILE, STATE_FILE);
-        }
-        Ok(Some(Self::device(s.url, Device { cert: s.cert, trust: s.trust, pins: s.pins, closed: s.closed, keys })))
+        Self::load_in(&config_dir())
     }
 
-    fn device(url: String, d: Device) -> Self {
-        Self { url, account: d.trust.account.clone(), how: How::Device(Box::new(d)) }
-    }
-
-    /// This CLI's key and pins, if it's a device of the account.
-    fn dev(&self) -> Option<&Device> {
-        match &self.how {
-            How::Device(d) => Some(d),
-            How::Session(_) => None,
+    fn load_in(dir: &std::path::Path) -> anyhow::Result<Option<Self>> {
+        match Self::session_in(dir)? {
+            Some(e) => Ok(Some(e)),
+            None if old_device_login(dir) => bail!("{DEVICE_LOGIN_GONE}"),
+            None => Ok(None),
         }
     }
 
-    fn dev_mut(&mut self) -> Option<&mut Device> {
-        match &mut self.how {
-            How::Device(d) => Some(d),
-            How::Session(_) => None,
-        }
-    }
-
-    /// Save what a device pinned since it was loaded.
-    fn save_device(&self) -> anyhow::Result<()> {
-        let Some(d) = self.dev() else { return Ok(()) };
-        Saved {
-            url: self.url.clone(),
-            cert: d.cert.clone(),
-            trust: d.trust.clone(),
-            pins: d.pins.clone(),
-            closed: d.closed.clone(),
-        }
-        .write()
+    /// The session saved in `dir`, if there is one.
+    fn session_in(dir: &std::path::Path) -> anyhow::Result<Option<Self>> {
+        let Ok(text) = fs::read_to_string(dir.join(SESSION_FILE)) else { return Ok(None) };
+        let s: SavedSession =
+            serde_json::from_str(&text).with_context(|| format!("reading {}", dir.join(SESSION_FILE).display()))?;
+        Ok(Some(Self { url: s.url, account: s.account, cookie: s.cookie }))
     }
 
     fn url(&self) -> anyhow::Result<Url> {
         Url::parse(&self.url)
     }
 
-    /// A CLI enrolled at `url` with a fresh key, for a command's test
-    /// against a server of the test's own.
+    /// A CLI signed in at `url`, for a command's test against a server of
+    /// the test's own.
     #[cfg(test)]
     pub(crate) fn for_tests(url: String) -> Self {
-        let keys = DeviceKeys::generate();
-        Self::device(
-            url,
-            Device {
-                cert: Cert::new(&keys, "a", Kind::Cli, "cli"),
-                trust: Trust { account: "a".into(), root: String::new() },
-                pins: BTreeMap::new(),
-                closed: Default::default(),
-                keys,
-            },
-        )
+        Self::for_tests_session(url, "ilg_session=test")
     }
 
     /// A CLI signed in at `url` with a session's `cookie`, for a test.
     #[cfg(test)]
     pub(crate) fn for_tests_session(url: String, cookie: &str) -> Self {
-        Self { url, account: "a".into(), how: How::Session(cookie.into()) }
+        Self { url, account: "a".into(), cookie: cookie.into() }
     }
 
     /// Control's URL, as this CLI logged in to it.
@@ -365,14 +294,10 @@ impl Enrolled {
         self.url.trim_end_matches('/').to_owned()
     }
 
-    /// Who's asking, for a request to control: the session's cookie (and
-    /// control's own origin, which a change made with a cookie needs), or
-    /// the device's signature over the request.
-    fn auth_headers(&self, method: &str, path: &str, body: &[u8]) -> Headers {
-        match &self.how {
-            How::Session(cookie) => vec![("Cookie", cookie.clone()), ("Origin", self.origin())],
-            How::Device(d) => vec![("x-arugula-auth", request_auth(&d.keys, method, path, body))],
-        }
+    /// Who's asking, for a request to control: the session's cookie, and
+    /// control's own origin, which a change made with a cookie needs.
+    fn auth_headers(&self) -> Headers {
+        vec![("Cookie", self.cookie.clone()), ("Origin", self.origin())]
     }
 
     /// A request to control, as this CLI. It waits out a maintenance window
@@ -384,7 +309,7 @@ impl Enrolled {
         // A route only a browser's page calls (#1018) refuses a CLI's
         // session with `page_only`, which isn't the session ending.
         let page_only = || serde_json::from_slice::<Value>(&got).is_ok_and(|v| v["reason"] == "page_only");
-        if status == 401 && matches!(self.how, How::Session(_)) && !page_only() {
+        if status == 401 && !page_only() {
             bail!(
                 "this CLI's sign-in to Arugula cloud at {} has ended: `arugula logout`, then `arugula login` again",
                 self.url
@@ -399,13 +324,12 @@ impl Enrolled {
         let bytes = body.map(|b| b.to_string()).unwrap_or_default();
         let u = self.url()?;
         let mut waits = maintenance::Waits::new(maintenance::Patience::AGENT);
+        let auth = self.auth_headers();
+        // It reads the desktop app's `app` certificates (control leaves
+        // them out for CLIs from before them).
+        let mut headers = vec![("Content-Type", "application/json"), (wire::FEATURES_HEADER, wire::APP_DEVICES)];
+        headers.extend(auth.iter().map(|(k, v)| (*k, v.as_str())));
         loop {
-            // Signed afresh each try: a signature's nonce counts once.
-            let auth = self.auth_headers(method, path, bytes.as_bytes());
-            // It reads the desktop app's `app` certificates (control
-            // leaves them out for CLIs from before them).
-            let mut headers = vec![("Content-Type", "application/json"), (wire::FEATURES_HEADER, wire::APP_DEVICES)];
-            headers.extend(auth.iter().map(|(k, v)| (*k, v.as_str())));
             let began = std::time::Instant::now();
             let res = send_on(
                 u.connect(Some(Duration::from_secs(10)))?,
@@ -446,147 +370,10 @@ impl Enrolled {
     /// The machines control lists: the account's own, its teams', those
     /// shared with it and the cloud workspaces of its projects. Control
     /// decides who reaches them (aru-141), so each is listed as control
-    /// gives it, with its Noise key: nothing is checked against a root
-    /// unless a device has to use its key ([`open`](Self::open)).
-    pub fn directory(&mut self) -> anyhow::Result<Vec<Listed>> {
+    /// gives it, with its Noise key.
+    pub fn directory(&self) -> anyhow::Result<Vec<Listed>> {
         let v = self.api("GET", "/api/directory", None)?;
         Ok(v["daemons"].as_array().into_iter().flatten().filter_map(listed).collect())
-    }
-
-    /// A device's checks of a machine, before it opens a channel with its
-    /// key: another account's machine against that account's root (pinned
-    /// here on first sight), a hosted one against its project
-    /// ([`accept_hosted`](Self::accept_hosted)). The certificate to open it
-    /// with, or none for one of the account's own, which is checked against
-    /// the account's devices when it's opened.
-    fn check(&mut self, m: &Listed) -> anyhow::Result<Option<Cert>> {
-        let mut changed = false;
-        let checked = self.check_entry(m, &mut changed);
-        if changed {
-            self.save_device()?;
-        }
-        checked
-    }
-
-    fn check_entry(&mut self, m: &Listed, changed: &mut bool) -> anyhow::Result<Option<Cert>> {
-        let d = &m.entry;
-        if m.hosted {
-            // A hosted machine (M178, M180): for its project only, as this
-            // CLI's checks of the project say, never control's word.
-            return self.accept_hosted(&d["hosted"], &mut None, changed).map(Some);
-        }
-        let Some(account) = m.account.clone() else { return Ok(None) };
-        let chain =
-            serde_json::from_value::<Chain>(d["chain"].clone()).context("control sent no certificates for it")?;
-        let trust = chain.trust.filter(|t| t.account == account).context("control sent no root for its account")?;
-        let owner = m.owner();
-        let dev = self.dev_mut().context("not one of the account's devices")?;
-        match dev.pins.get(&account) {
-            Some(root) if *root != trust.root => bail!(
-                "control says {owner}'s account is {} now, not {} as first seen here",
-                fingerprint(&trust.root),
-                fingerprint(root)
-            ),
-            Some(_) => {}
-            None => {
-                dev.pins.insert(account.clone(), trust.root.clone());
-                *changed = true;
-            }
-        }
-        let cert = trust.evaluate(&chain.certs, &chain.revocations).get(&m.id).cloned();
-        cert.filter(|c| c.kind == Kind::Daemon).context("its certificate doesn't chain to its account").map(Some)
-    }
-
-    /// A hosted machine's certificate, made into the one its channel is
-    /// opened with, if this CLI accepts it (`arugula_e2e::hosted::accept`):
-    /// against its team's roster (that team's founder pinned here on first
-    /// sight, as the page does) or this account's own devices. A device's
-    /// only, for its key: a channel opened with a machine token never asks.
-    fn accept_hosted(&mut self, v: &Value, teams: &mut Option<Vec<Value>>, pinned: &mut bool) -> anyhow::Result<Cert> {
-        use arugula_e2e::{
-            hosted::{Owner, Owners, accept_holding, ends_listed, read_cert, read_delegation},
-            team::{AccountCerts, Roster, TeamPin},
-        };
-        let cert = read_cert(&v["cert"])?;
-        let d = read_delegation(&v["delegation"])?;
-        let (revokes, closed) = ends_listed(v);
-        let (me, mut held, trust) = {
-            let dev = self.dev().context("not one of the account's devices")?;
-            (dev.cert.account.clone(), dev.closed.clone(), dev.trust.clone())
-        };
-        let ok = match d.owner().context("no owner")? {
-            Owner::Team(id) => {
-                if teams.is_none() {
-                    let t = self.api("GET", "/api/teams", None)?;
-                    *teams = Some(t["teams"].as_array().cloned().unwrap_or_default());
-                }
-                let t = teams.iter().flatten().find(|t| t["team"] == id.as_str()).context("not in its team")?;
-                let pin: TeamPin = serde_json::from_value(t["pin"].clone())?;
-                let roster: Roster = serde_json::from_value(t["roster"].clone())?;
-                let certs: AccountCerts = serde_json::from_value(t["certs"].clone()).unwrap_or_default();
-                let founder = format!("{}.{}", pin.founder, pin.founder_root);
-                let key = format!("team:{id}");
-                let pins = &mut self.dev_mut().context("not one of the account's devices")?.pins;
-                match pins.get(&key) {
-                    Some(f) if *f != founder => bail!("control says the team's founder is someone else now"),
-                    Some(_) => {}
-                    None => {
-                        pins.insert(key, founder);
-                        *pinned = true;
-                    }
-                }
-                accept_holding(
-                    &me,
-                    &cert,
-                    &d,
-                    &revokes,
-                    &closed,
-                    &Owners::Team { roster: &roster, certs: &certs },
-                    &mut held,
-                )
-            }
-            Owner::Account(_) => {
-                let v = self.api("GET", "/api/devices", None)?;
-                let certs: Vec<Cert> = serde_json::from_value(v["certs"].clone()).unwrap_or_default();
-                let revs: Vec<Revocation> = serde_json::from_value(v["revocations"].clone()).unwrap_or_default();
-                accept_holding(
-                    &me,
-                    &cert,
-                    &d,
-                    &revokes,
-                    &closed,
-                    &Owners::Account { trust: &trust, certs: &certs, revocations: &revs },
-                    &mut held,
-                )
-            }
-        };
-        let dev = self.dev_mut().context("not one of the account's devices")?;
-        if held != dev.closed {
-            dev.closed = held;
-            *pinned = true;
-        }
-        ok.map_err(|r| anyhow::anyhow!("refused: {}", r.code()))?;
-        // Its keys, to open a channel with; never one of the account's.
-        Ok(Cert {
-            v: 1,
-            account: cert.project.clone(),
-            device: cert.device.clone(),
-            kind: Kind::Daemon,
-            name: cert.name.clone(),
-            noise: cert.noise.clone(),
-            sign: cert.sign.clone(),
-            created: cert.created,
-            approver: String::new(),
-            sig: String::new(),
-        })
-    }
-
-    /// The account's devices that chain to the pinned root.
-    fn trusted(&self, dev: &Device) -> anyhow::Result<arugula_e2e::cert::Trusted> {
-        let v = self.api("GET", "/api/devices", None)?;
-        let certs: Vec<Cert> = serde_json::from_value(v["certs"].clone()).unwrap_or_default();
-        let revs: Vec<Revocation> = serde_json::from_value(v["revocations"].clone()).unwrap_or_default();
-        Ok(dev.trust.evaluate(&certs, &revs))
     }
 
     /// The Noise key of one of the account's own machines, from the
@@ -608,7 +395,7 @@ impl Enrolled {
             Some(t) if status == 200 && !t.is_empty() => Ok((t.to_owned(), limited(&v))),
             _ => {
                 let said = v["error"].as_str().or(v["reason"].as_str()).map_or(format!("HTTP {status}"), str::to_owned);
-                Err(NoToken { status, said }.into())
+                Err(NoToken { said }.into())
             }
         }
     }
@@ -618,11 +405,8 @@ impl Enrolled {
         let c = self.url()?;
         let path = format!("/api/relay/c/{id}");
         let ws = format!("{}://{}{path}", if c.tls { "wss" } else { "ws" }, c.authority);
-        let mut headers = self.auth_headers("GET", &path, b"");
-        // A cookie's WebSocket comes from control's own page; a signature
-        // says it anyway.
-        headers.retain(|(k, _)| *k != "Origin");
-        headers.push(("origin", self.origin()));
+        // A cookie's WebSocket comes from control's own page.
+        let mut headers = self.auth_headers();
         // A hosted machine that's asleep is woken (M182): the CLI opens a
         // machine only when someone asks it to.
         headers.push(("x-arugula-wake", "1".into()));
@@ -630,34 +414,16 @@ impl Enrolled {
     }
 
     /// A channel to `machine`: with a machine token (aru-141), direct first,
-    /// then through the relay. A device uses its key instead when tokens
-    /// can't reach the machine ([`key_after_tokens`]).
-    pub fn open(&mut self, machine: &Listed) -> anyhow::Result<Link> {
+    /// then through the relay.
+    pub fn open(&self, machine: &Listed) -> anyhow::Result<Link> {
         let noise = match &machine.noise {
             Some(n) => Some(n.clone()),
             None => self.own_noise(&machine.id)?,
         };
-        let tried = noise.as_deref().and_then(noise_key).map(|key| self.open_token(machine, key));
-        let failed = match tried {
-            Some(Ok(l)) => return Ok(l),
-            Some(Err(e)) => Some(e),
-            None => None,
+        let Some(key) = noise.as_deref().and_then(noise_key) else {
+            bail!("control lists {}, but gives no key to reach it with", machine.name);
         };
-        if self.dev().is_none() {
-            return Err(match failed {
-                Some(e) => e.context(format!("can't reach {}", machine.name)),
-                None => anyhow::anyhow!("control lists {}, but gives no key to reach it with", machine.name),
-            });
-        }
-        if let Some(e) = failed {
-            if !key_after_tokens(&e) {
-                return Err(e.context(format!("can't reach {}", machine.name)));
-            }
-            if verbose() {
-                eprintln!("arugula: {}: {e:#}; using this CLI's key", machine.name);
-            }
-        }
-        self.open_device(machine)
+        self.open_token(machine, key).with_context(|| format!("can't reach {}", machine.name))
     }
 
     /// [`open`](Self::open) with a machine token, each try with a new one.
@@ -679,9 +445,8 @@ impl Enrolled {
             let Ok(url) = Url::parse(u) else { continue };
             let ws = format!("{}://{}/e2e", if url.tls { "wss" } else { "ws" }, url.authority);
             let route = format!("direct {u}, with a machine token");
-            match with_new_token(|| {
-                Link::connect(&url, &ws, &[], &daemon, Hello::Token(&token), Some(DIRECT_TIMEOUT), route.clone())
-            }) {
+            match with_new_token(|| Link::connect(&url, &ws, &[], &daemon, &token, Some(DIRECT_TIMEOUT), route.clone()))
+            {
                 Ok(l) => return Ok(l),
                 Err(e) if answered(&e) => return Err(e),
                 Err(e) => errors.push(format!("{u}: {e:#}")),
@@ -690,51 +455,9 @@ impl Enrolled {
         let (c, ws, headers) = self.relay(&machine.id)?;
         let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let route = "relayed through control, with a machine token".to_owned();
-        match with_new_token(|| Link::connect(&c, &ws, &headers, &daemon, Hello::Token(&token), None, route.clone())) {
+        match with_new_token(|| Link::connect(&c, &ws, &headers, &daemon, &token, None, route.clone())) {
             Ok(l) => Ok(l),
             Err(e) if answered(&e) => Err(e),
-            Err(e) => {
-                errors.push(format!("the relay: {e:#}"));
-                bail!("can't reach {} ({})", machine.name, errors.join("; "))
-            }
-        }
-    }
-
-    /// [`open`](Self::open) with this device's key, as before machine tokens.
-    fn open_device(&mut self, machine: &Listed) -> anyhow::Result<Link> {
-        let checked = self.check(machine).with_context(|| format!("not trusting {}", machine.name))?;
-        let dev = self.dev().context("not one of the account's devices")?;
-        let trusted = self.trusted(dev)?;
-        if trusted.get(&dev.cert.device).is_none() {
-            bail!(
-                "this CLI isn't one of the account's devices any more (revoked?): `arugula logout`, then log in again"
-            );
-        }
-        let cert = match checked {
-            // Another account's or a hosted one, checked just now.
-            Some(c) => c,
-            None => trusted
-                .get(&machine.id)
-                .filter(|c| c.kind == Kind::Daemon)
-                .with_context(|| format!("control lists {}, but it isn't a machine your account trusts", machine.name))?
-                .clone(),
-        };
-        let daemon = Daemon { id: &cert.device, noise: cert.noise_key() };
-        let mut errors = Vec::new();
-        for u in &machine.urls {
-            let Ok(url) = Url::parse(u) else { continue };
-            let ws = format!("{}://{}/e2e", if url.tls { "wss" } else { "ws" }, url.authority);
-            let hello = Hello::Key(&dev.keys);
-            match Link::connect(&url, &ws, &[], &daemon, hello, Some(DIRECT_TIMEOUT), format!("direct {u}")) {
-                Ok(l) => return Ok(l),
-                Err(e) => errors.push(format!("{u}: {e:#}")),
-            }
-        }
-        let (c, ws, headers) = self.relay(&machine.id)?;
-        let headers: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
-        let hello = Hello::Key(&dev.keys);
-        match Link::connect(&c, &ws, &headers, &daemon, hello, None, "relayed through control".into()) {
-            Ok(l) => Ok(l),
             Err(e) => {
                 errors.push(format!("the relay: {e:#}"));
                 bail!("can't reach {} ({})", machine.name, errors.join("; "))
@@ -770,10 +493,6 @@ pub struct Listed {
     /// A cloud workspace's machine (M178): through the relay only.
     #[serde(skip)]
     pub hosted: bool,
-    /// The entry as control sent it, for a device's checks before it uses
-    /// its key ([`Enrolled::check`]).
-    #[serde(skip)]
-    entry: Value,
 }
 
 impl Listed {
@@ -793,7 +512,6 @@ fn listed(d: &Value) -> Option<Listed> {
     let mut m = serde_json::from_value::<Listed>(d.clone()).ok()?;
     let hosted = d.get("hosted").is_some_and(|h| !h.is_null());
     m.hosted = hosted;
-    m.entry = d.clone();
     if hosted {
         m.urls.clear();
     }
@@ -814,20 +532,10 @@ fn listed(d: &Value) -> Option<Listed> {
     Some(m)
 }
 
-/// Another account's certificates, as the directory sends them.
-#[derive(Deserialize)]
-struct Chain {
-    trust: Option<Trust>,
-    #[serde(default)]
-    certs: Vec<Cert>,
-    #[serde(default)]
-    revocations: Vec<Revocation>,
-}
-
 /// `--host NAME` through control: `None` when this CLI isn't logged in or
 /// control doesn't list the name.
 pub fn target(host: &str) -> anyhow::Result<Option<Target>> {
-    let Some(mut e) = Enrolled::load()? else { return Ok(None) };
+    let Some(e) = Enrolled::load()? else { return Ok(None) };
     let list = e.directory()?;
     let Some(m) = list.iter().find(|m| m.name == host).or_else(|| list.iter().find(|m| m.id == host)) else {
         return Ok(None);
@@ -845,15 +553,14 @@ fn verbose() -> bool {
 
 /// `arugula hosts`' control part: the URL logged in to and its machines.
 pub fn listing() -> anyhow::Result<Option<(String, Vec<Listed>)>> {
-    let Some(mut e) = Enrolled::load()? else { return Ok(None) };
+    let Some(e) = Enrolled::load()? else { return Ok(None) };
     let list = e.directory()?;
     Ok(Some((e.url.clone(), list)))
 }
 
 /// Whether this CLI is logged in to a control.
 pub fn logged_in() -> bool {
-    let dir = config_dir();
-    dir.join(SESSION_FILE).exists() || dir.join(STATE_FILE).exists()
+    config_dir().join(SESSION_FILE).exists()
 }
 
 // ---------------------------------------------------------------- login
@@ -866,11 +573,15 @@ const LOOPBACK_PATH: &str = "/arugula-signin";
 /// #1018): it didn't answer `"kind": "cli"`, so the session it would give
 /// is the desktop app's, which does what only a browser's page should.
 #[derive(Debug)]
-pub struct OlderControl(String);
+struct OlderControl(String);
 
 impl std::fmt::Display for OlderControl {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Arugula cloud at {} is older than this CLI's sign-in from a browser", self.0)
+        write!(
+            f,
+            "Arugula cloud at {} is older than this CLI's sign-in from a browser: it needs updating before this CLI can sign in",
+            self.0
+        )
     }
 }
 
@@ -881,20 +592,19 @@ impl std::error::Error for OlderControl {}
 /// signs in: a verifier this CLI keeps, a ticket from control for it, and
 /// the grant the browser hands to this CLI's loopback port once someone
 /// signed in clicks Allow. Only this CLI can swap the grant, since only it
-/// holds the verifier. A control older than a CLI's session (#1018) gets
-/// [`OlderControl`], before any link is shown.
+/// holds the verifier. A control older than a CLI's session (#1018) is an
+/// error ([`OlderControl`]) before any link is shown.
 ///
 /// `machine` is this computer's machine, its id in control's directory
 /// (from its daemon), which the session is held to (#1207): it reaches
 /// other machines fully for a while after the browser's Allow, and as a
 /// viewer after that. Logged in already to the same control, it signs in
-/// again, which renews that, and ends the session it had.
+/// again, which renews that, and ends the session it had. A device login
+/// from before #1007 is removed once it's signed in.
 pub fn login(url: &str, name: &str, machine: Option<&str>) -> anyhow::Result<()> {
     let url = url.trim_end_matches('/').to_owned();
-    let had = match Enrolled::load()? {
-        Some(e) if e.dev().is_some() => {
-            bail!("this CLI is already logged in to {} as one of the account's devices (`arugula logout` first)", e.url)
-        }
+    let dir = config_dir();
+    let had = match Enrolled::session_in(&dir)? {
         Some(e) if e.url != url && e.api_raw("GET", "/api/me", None).is_ok_and(|(s, _)| s != 401) => {
             bail!("this CLI is already logged in to {} (`arugula logout` first)", e.url)
         }
@@ -919,6 +629,8 @@ pub fn login(url: &str, name: &str, machine: Option<&str>) -> anyhow::Result<()>
         }
     })?;
     write_private(SESSION_FILE, &s)?;
+    // Best effort: the session is saved whatever happens to the old files.
+    let _ = remove_old_device_login(&dir);
     // The session it had ends (best effort): the new one replaces it.
     if let Some(e) = had {
         let _ = e.api_raw("POST", "/auth/logout", None);
@@ -986,7 +698,7 @@ fn sign_in(url: &str, name: &str, machine: Option<&str>, show: impl FnOnce(&str,
         json_answer(status, res.bytes()?).context("control didn't sign this CLI in")?;
     }
     let cookie = set.filter(|c| c.contains('=')).context("control signed this CLI in, but sent no session")?;
-    let e = Enrolled { url: url.to_owned(), account: String::new(), how: How::Session(cookie.clone()) };
+    let e = Enrolled { url: url.to_owned(), account: String::new(), cookie: cookie.clone() };
     let me = e.api("GET", "/api/me", None).context("reading who this CLI is signed in as")?;
     let account = me["account"].as_str().filter(|a| !a.is_empty()).context("control didn't say which account")?;
     let login = me["login"].as_str().filter(|l| !l.is_empty()).or(me["name"].as_str()).unwrap_or_default();
@@ -1070,207 +782,23 @@ fn grant_in(address: &str, ticket: &str) -> Option<String> {
     (!grant.is_empty() && grant.len() <= 256 && grant.bytes().all(|c| c.is_ascii_hexdigit())).then(|| grant.to_owned())
 }
 
-/// `arugula login --device`: join the account at `url` as a `cli` device,
-/// as before machine tokens (aru-141; it goes with the key code, #1007).
-/// Shows the link to approve on a signed-in device and waits; then checks the
-/// account before pinning it. The link carries a join secret (#760) when
-/// control passes its MAC on: the approving device's MAC under it says
-/// which account, with nothing to compare. Otherwise (an older control)
-/// `account`, the fingerprint the approving device shows, or asking.
-pub fn login_device(url: &str, name: &str, account: Option<&str>) -> anyhow::Result<()> {
-    let url = url.trim_end_matches('/').to_owned();
-    if let Some(e) = Enrolled::load()? {
-        bail!("this CLI is already logged in to {} (`arugula logout` first)", e.url);
-    }
-    let want = account.map(parse_fingerprint).transpose()?;
-    let u = Url::parse(&url)?;
-    if !u.tls && !private_host(&u.host) {
-        bail!("control's URL must be https:// (or http on loopback or a private network, for testing)");
-    }
-    let get = |path: &str| -> anyhow::Result<crate::http::Response> {
-        send_on(
-            u.connect(Some(Duration::from_secs(10)))?,
-            "GET",
-            path,
-            &u.authority,
-            &[(wire::FEATURES_HEADER, wire::APP_DEVICES)],
-            b"",
-        )
-    };
-    let about =
-        get(wire::CONTROL_JSON).and_then(|r| r.json()).with_context(|| format!("can't reach control at {url}"))?;
-    // Only this field, so one the CLI never reads can't make control look older.
-    let takes_cli = serde_json::from_value::<wire::ControlCliJoin>(about.clone()).ok().and_then(|c| c.cli_join);
-    // A secret in the link (#760), never sent to control.
-    let secret = serde_json::from_value::<wire::ControlJoinSecret>(about)
-        .is_ok_and(|c| c.join_secret >= 1)
-        .then(arugula_e2e::cert::join_secret);
-    if takes_cli.is_none() {
-        bail!("control at {url} doesn't take the Arugula CLI as a device yet (it's older than this CLI)");
-    }
-    let keys = DeviceKeys::generate();
-    let ask = Cert { account: String::new(), ..Cert::new(&keys, "", Kind::Cli, name) };
-    let ms = now_ms();
-    let proof = wire::JoinProof { ms, sig: hex(&keys.signature(join_proof_body(&ask, ms).as_bytes())) };
-    let features = if secret.is_some() { arugula_e2e::cert::JOIN_SECRET.to_owned() } else { String::new() };
-    let body = serde_json::to_string(&wire::CliJoinRequest { cert: ask.clone(), proof, features })?;
-    let started = send_on(
-        u.connect(Some(Duration::from_secs(10)))?,
-        "POST",
-        wire::JOIN,
-        &u.authority,
-        &[("Content-Type", "application/json")],
-        body.as_bytes(),
-    )?
-    .json()
-    .context("control")?;
-    let started: wire::JoinStarted =
-        serde_json::from_value(started).context("control sent no code or poll token it could be joined with")?;
-    let (code, poll, secs) = (started.code, started.poll, started.expires_in_secs);
-    if code != arugula_e2e::cert::join_code(&ask) {
-        bail!("control sent a code that isn't this key's; not logging in");
-    }
-    let whole = match &secret {
-        Some(s) => format!("{code}.{s}"),
-        None => code.clone(),
-    };
-    println!();
-    println!("  To make this terminal ({name}) one of your devices, open");
-    println!();
-    println!("    {url}/#join={whole}");
-    println!();
-    if secret.is_some() {
-        println!("  on a device that's signed in, and approve it there.");
-        println!("  Or sign in at {url} and type the whole code, {whole}.");
-    } else {
-        println!("  on a device that's signed in, and check the code there is {code}.");
-        println!("  Or sign in at {url} and type the code.");
-    }
-    println!();
-    // aru-141 (#1004): browsers sign in with no device key now, so most
-    // accounts have nothing that approves this: say the way that works.
-    println!("  A browser you sign in on can't approve it unless it holds a device key from before.");
-    println!("  To sign this terminal in from any browser instead: Ctrl-C, then `arugula login`.");
-    println!();
-    println!("  Waiting for approval (the code lasts {} minutes)…", secs / 60);
-    std::io::stdout().flush()?;
-    let deadline = Instant::now() + Duration::from_secs(secs);
-    let got = loop {
-        if Instant::now() > deadline {
-            bail!("nobody approved it in {} minutes; run `arugula login` again for a new code", secs / 60);
-        }
-        std::thread::sleep(Duration::from_secs(2));
-        let Ok(res) = get(&wire::JoinPoll::path(&code, &poll)) else { continue };
-        if res.status == 404 {
-            bail!("the code expired; run `arugula login` again");
-        }
-        let v: wire::JoinPoll = serde_json::from_value(res.json().context("control")?)
-            .context("control's answer about the approval isn't one this CLI can read")?;
-        if let Some(on) = &v.rejected {
-            bail!("turned down on {on}; to sign this terminal in from a browser instead, run `arugula login`");
-        }
-        if v.approved {
-            break v;
-        }
-    };
-    let cert = got.cert.context("control approved it but sent no certificate")?;
-    let trust = got.trust.context("control sent no account root")?;
-    let (certs, revs) = (got.certs, got.revocations);
-    if !cert.same_request(&ask) {
-        bail!("control sent back a certificate for a different key; not logging in");
-    }
-    // Which check failed, if one did (#327).
-    if let Some(r) = trust.refusal(&certs, &revs, &cert) {
-        bail!("the approval doesn't check out against the account's devices: {}; not logging in", r.check());
-    }
-    let approver = trust.evaluate(&certs, &revs).get(&cert.approver).map(|c| c.name.clone()).unwrap_or_default();
-    let fp = fingerprint(&trust.root);
-    // The approving device's MAC under the link's secret (#760): one guess
-    // per code, and this key is never saved unless it checks out.
-    let proven = match (&secret, &got.mac) {
-        (Some(s), Some(mac)) if arugula_e2e::cert::join_mac_ok(s, &trust, &cert, mac) => true,
-        (Some(_), Some(_)) => bail!(
-            "the approval doesn't match the secret in this terminal's link: the code was mistyped, or control changed the account it's approved into. Not logging in; run `arugula login` again for a new code"
-        ),
-        _ => false,
-    };
-    match want {
-        Some(w) if w != trust.root => {
-            bail!("control approved this CLI into the account {fp}, not {}; not logging in", fingerprint(&w))
-        }
-        Some(_) => {}
-        None if proven => {}
-        None if secret.is_some() => bail!(
-            "the approval came without the approving device's answer to this terminal's secret (approved from the code alone?), so control's word is all there is for the account; not logging in. Open the whole link, or type the whole code, or pass --account with the fingerprint your device shows"
-        ),
-        None => confirm(&approver, &fp, &trust.root)?,
-    }
-    let dir = config_dir();
-    fs::create_dir_all(&dir)?;
-    keys.save(&dir.join(KEY_FILE))?;
-    Saved { url: url.clone(), cert, trust, pins: BTreeMap::new(), closed: Default::default() }.write()?;
-    println!();
-    println!("  Logged in. This terminal is one of your devices, approved on \"{approver}\".");
-    println!("  The account is {fp}. `arugula hosts` lists your machines; `--host NAME` reaches one.");
-    Ok(())
-}
-
-fn confirm(approver: &str, fp: &str, root: &str) -> anyhow::Result<()> {
-    println!();
-    println!("  Approved on \"{approver}\". Before this CLI trusts it, check the account:");
-    println!();
-    println!("    {fp}");
-    println!();
-    println!(
-        "  The device you approved on shows its account's fingerprint under Devices and machines… in the account menu."
-    );
-    print!("  Is it the same? [y/N, or type the fingerprint] ");
-    std::io::stdout().flush()?;
-    if !std::io::stdin().is_terminal() {
-        println!();
-        bail!("no terminal to ask in, so not logging in; pass --account with the fingerprint your device shows");
-    }
-    let mut line = String::new();
-    std::io::stdin().lock().read_line(&mut line)?;
-    let said = line.trim();
-    if matches!(said.to_ascii_lowercase().as_str(), "y" | "yes") || parse_fingerprint(said).is_ok_and(|f| f == root) {
-        return Ok(());
-    }
-    bail!("not logging in. If the fingerprints differ, control isn't telling the truth about your account")
-}
-
-/// `arugula logout`: end the session (control too, if it's reached), or
-/// forget a device's key and pin. A device stays on the account's list
-/// until a device revokes it.
+/// `arugula logout`: end the session (control too, if it's reached), and
+/// remove a device login from before #1007 if one is left.
 pub fn logout() -> anyhow::Result<()> {
     let dir = config_dir();
-    let Some(e) = Enrolled::load()? else {
-        println!("Not logged in.");
-        return Ok(());
-    };
-    let Some(dev) = e.dev() else {
-        // Best effort: the file goes whatever control says.
-        let _ = e.api_raw("POST", "/auth/logout", None);
-        fs::remove_file(dir.join(SESSION_FILE))?;
-        println!("Logged out of {}.", e.url);
-        return Ok(());
-    };
-    fs::remove_file(dir.join(STATE_FILE))?;
-    fs::remove_file(dir.join(KEY_FILE))?;
-    println!(
-        "Logged out of {}. This terminal ({}) is still listed on the account: remove it under Devices and machines… to revoke it.",
-        e.url, dev.cert.name
-    );
-    Ok(())
-}
-
-/// A fingerprint as typed: 16 hex digits, dashes optional.
-fn parse_fingerprint(typed: &str) -> anyhow::Result<String> {
-    let id: String = typed.chars().filter(|c| *c != '-').map(|c| c.to_ascii_lowercase()).collect();
-    if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) {
-        bail!("an account fingerprint is 16 hex digits, like 1a2b-3c4d-5e6f-7a8b");
+    let session = Enrolled::session_in(&dir)?;
+    let had_device = remove_old_device_login(&dir)?;
+    match session {
+        Some(e) => {
+            // Best effort: the file goes whatever control says.
+            let _ = e.api_raw("POST", "/auth/logout", None);
+            fs::remove_file(dir.join(SESSION_FILE))?;
+            println!("Logged out of {}.", e.url);
+        }
+        None if had_device => println!("Removed this CLI's device login, which Arugula no longer takes."),
+        None => println!("Not logged in."),
     }
-    Ok(id)
+    Ok(())
 }
 
 fn hex(b: &[u8]) -> String {
@@ -1324,14 +852,6 @@ struct Daemon<'a> {
     noise: [u8; 32],
 }
 
-/// What a channel's first message says about who's asking.
-enum Hello<'a> {
-    /// A device of the account, by its key (M49; #1007 removes it).
-    Key(&'a DeviceKeys),
-    /// Control's word (aru-141): a fresh machine token from this.
-    Token(&'a dyn Fn() -> anyhow::Result<String>),
-}
-
 impl std::fmt::Debug for Link {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Link({})", self.route)
@@ -1339,17 +859,17 @@ impl std::fmt::Debug for Link {
 }
 
 impl Link {
+    /// A channel opened with control's word (aru-141): a fresh machine
+    /// token from `token`, asked for only once the socket is there.
     fn connect(
         at: &Url,
         ws_url: &str,
         headers: &[(&str, &str)],
         daemon: &Daemon,
-        hello: Hello,
+        token: &dyn Fn() -> anyhow::Result<String>,
         connect_timeout: Option<Duration>,
         route: String,
     ) -> anyhow::Result<Self> {
-        let token = matches!(hello, Hello::Token(_));
-        let why = if token { "" } else { " (not an approved device?)" };
         use tungstenite::client::IntoClientRequest;
         let stream = at.connect(connect_timeout.or(Some(Duration::from_secs(10))))?;
         stream.set_timeout(Some(HANDSHAKE_TIMEOUT))?;
@@ -1369,37 +889,28 @@ impl Link {
             tungstenite::HandshakeError::Failure(e) => anyhow::Error::from(e).context("websocket handshake"),
             tungstenite::HandshakeError::Interrupted(_) => anyhow::anyhow!("websocket handshake interrupted"),
         })?;
-        // Noise IK, the CLI the initiator: with this device's key, or with
-        // a key made for this channel alone and a machine token (aru-141),
-        // asked for only now that the socket is there, since the daemon
-        // takes each token once.
-        let (init, m1) = match hello {
-            Hello::Key(keys) => Initiator::start(keys, &daemon.noise, &prologue(daemon.id))?,
-            Hello::Token(next) => {
-                let hello = TokenHello { machine_token: next()? }.encode();
-                Initiator::start_with(&DeviceKeys::generate(), &daemon.noise, &prologue(daemon.id), &hello)?
-            }
-        };
+        // Noise IK, the CLI the initiator, with a key made for this channel
+        // alone and a machine token, asked for only now that the socket is
+        // there, since the daemon takes each token once.
+        let hello = TokenHello { machine_token: token()? }.encode();
+        let (init, m1) = Initiator::start_with(&DeviceKeys::generate(), &daemon.noise, &prologue(daemon.id), &hello)?;
         ws.send(Message::Binary(m1.into()))?;
         let m2 = loop {
             match ws.read() {
                 Ok(Message::Binary(b)) => break b,
-                Ok(Message::Close(_)) => bail!("closed during the handshake{why}"),
+                Ok(Message::Close(_)) => bail!("closed during the handshake"),
                 Ok(_) => {}
                 Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                     bail!("no answer to the handshake")
                 }
                 Err(e) => {
-                    return Err(anyhow::Error::from(e).context(format!("closed during the handshake{why}")));
+                    return Err(anyhow::Error::from(e).context("closed during the handshake"));
                 }
             }
         };
         let (said, ch) = init.finish(&m2)?;
         if let Some(r) = Refusal::decode(&said) {
-            if token {
-                return Err(Refused { code: r.refused, message: r.message }.into());
-            }
-            bail!("the machine refused: {}{why}", r.message);
+            return Err(Refused { code: r.refused, message: r.message }.into());
         }
         ws.get_ref().set_timeout(None)?;
         ws.get_mut().set_nonblocking(true)?;
@@ -1740,15 +1251,8 @@ fn io(mut ws: WebSocket<Box<dyn Stream>>, ch: Channel, rx: mpsc::Receiver<Out>, 
 mod tests {
     use super::*;
 
-    #[test]
-    fn fingerprints() {
-        assert_eq!(parse_fingerprint("1A2B-3c4d-5e6f-7a8b").unwrap(), "1a2b3c4d5e6f7a8b");
-        assert!(parse_fingerprint("1a2b").is_err());
-        assert!(parse_fingerprint("zzzz-3c4d-5e6f-7a8b").is_err());
-    }
-
-    /// M141: control's maintenance 503 is waited out, even for a POST, and
-    /// each try is signed afresh; another 503 to a POST isn't sent again.
+    /// M141: control's maintenance 503 is waited out, even for a POST, each
+    /// try with the session's cookie; another 503 to a POST isn't sent again.
     #[test]
     fn a_maintenance_window_is_waited_out() {
         use std::net::TcpListener;
@@ -1769,7 +1273,7 @@ mod tests {
                     if let Some(v) = lower.strip_prefix("content-length:") {
                         len = v.trim().parse().unwrap();
                     }
-                    if let Some(v) = lower.strip_prefix("x-arugula-auth:") {
+                    if let Some(v) = lower.strip_prefix("cookie:") {
                         auths.push(v.trim().to_owned());
                     }
                     if line.trim().is_empty() {
@@ -1788,8 +1292,7 @@ mod tests {
         let err = e.api("POST", "/api/grants", Some(&restore)).unwrap_err();
         assert!(format!("{err:#}").contains("no upstream"), "{err:#}");
         let auths = server.join().unwrap();
-        assert_eq!(auths.len(), 3, "the plain 503 asked once");
-        assert_ne!(auths[0], auths[1], "signed afresh");
+        assert_eq!(auths, vec!["ilg_session=test"; 3], "the plain 503 asked once");
     }
 
     /// A hosted machine is reached only through the relay: the CLI keeps
@@ -1811,82 +1314,33 @@ mod tests {
         assert!(!m.hosted && m.urls.len() == 1);
     }
 
-    /// This CLI keeps control's word that a delegation ended: a machine it
-    /// refused stays refused when control leaves the word out, and the word
-    /// is in what it saves.
+    /// A CLI that signed in with a device key (`arugula login --device`,
+    /// before #1007) isn't logged in: what needs control says to log in
+    /// again. A session beside the old files is used, and logging out or in
+    /// removes them.
     #[test]
-    fn the_cli_keeps_a_delegations_end() {
-        use arugula_e2e::hosted::{Delegation, HostedCert, HostedKey};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let keys = DeviceKeys::generate();
-        let mut me = Cert::new(&keys, "a", Kind::Browser, "laptop");
-        me.sign_with(&keys);
-        let devices = json!({ "certs": [me], "revocations": [] }).to_string();
-        let server = std::thread::spawn(move || {
-            use std::io::{BufRead, BufReader, Write};
-            for sock in listener.incoming().take(3) {
-                let mut r = BufReader::new(sock.unwrap());
-                let mut line = String::new();
-                loop {
-                    line.clear();
-                    r.read_line(&mut line).unwrap();
-                    if line == "\r\n" || line.is_empty() {
-                        break;
-                    }
-                }
-                let mut sock = r.into_inner();
-                write!(
-                    sock,
-                    "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{devices}",
-                    devices.len()
-                )
-                .unwrap();
-            }
-        });
-        let key = HostedKey::from_seed(&[9; 32]);
-        let mut d = Delegation {
-            project: "prj_1".into(),
-            owner: "account:a".into(),
-            key: key.public(),
-            at: 1,
-            by: String::new(),
-            sig: String::new(),
-        };
-        d.sign_with(&keys);
-        let boxk = DeviceKeys::generate();
-        let as_cert = Cert::new(&boxk, "a", Kind::Daemon, "box");
-        let mut cert = HostedCert::new(&d, "hw_1", "box", &as_cert.noise, &as_cert.sign, 40);
-        key.sign(&mut cert);
-        let mut e = Enrolled::device(
-            url,
-            Device {
-                cert: me.clone(),
-                trust: Trust { account: "a".into(), root: me.device.clone() },
-                pins: BTreeMap::new(),
-                closed: Default::default(),
-                keys,
-            },
-        );
-        let plain = json!({ "cert": cert, "delegation": d, "revocations": [] });
-        let told = json!({ "cert": cert, "delegation": d, "revocations": [], "closed": [key.close(&d, 30), {}] });
-        let (mut teams, mut changed) = (None, false);
-        assert!(e.accept_hosted(&plain, &mut teams, &mut changed).is_ok(), "it's heard nothing yet");
-        assert!(!changed);
-        assert!(e.accept_hosted(&told, &mut teams, &mut changed).is_err());
-        assert!(changed, "there's something to save");
-        assert!(e.accept_hosted(&plain, &mut teams, &mut changed).is_err(), "control left it out");
-        server.join().unwrap();
-        let dev = e.dev().unwrap();
-        let saved = Saved {
-            url: e.url.clone(),
-            cert: dev.cert.clone(),
-            trust: dev.trust.clone(),
-            pins: BTreeMap::new(),
-            closed: dev.closed.clone(),
-        };
-        let back: Saved = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
-        assert_eq!(back.closed, dev.closed);
+    fn an_old_device_login_says_to_log_in_again() {
+        let dir = std::env::temp_dir().join(format!("arugula-cli-old-device-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(Enrolled::load_in(&dir).unwrap().is_none(), "nothing saved: not logged in");
+        let saved = json!({ "url": "https://control.example", "cert": {}, "trust": { "account": "a", "root": "r" } });
+        fs::write(dir.join(OLD_STATE_FILE), saved.to_string()).unwrap();
+        fs::write(dir.join(OLD_KEY_FILE), "k\n").unwrap();
+        let err = Enrolled::load_in(&dir).err().expect("not logged in");
+        let said = format!("{err:#}");
+        assert!(said.contains("device key") && said.contains("`arugula login` again"), "{said}");
+        // Its key alone says so too.
+        fs::remove_file(dir.join(OLD_STATE_FILE)).unwrap();
+        assert!(Enrolled::load_in(&dir).is_err());
+        // A session beside it is the login.
+        let session = json!({ "url": "https://control.example", "cookie": "ilg_session=s", "account": "acc" });
+        fs::write(dir.join(SESSION_FILE), session.to_string()).unwrap();
+        let e = Enrolled::load_in(&dir).unwrap().unwrap();
+        assert_eq!((e.account(), e.cookie.as_str()), ("acc", "ilg_session=s"));
+        assert!(remove_old_device_login(&dir).unwrap());
+        assert!(!old_device_login(&dir) && !remove_old_device_login(&dir).unwrap());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2021,7 +1475,8 @@ mod tests {
 
     /// A control from before a CLI's own kind of session (#1018) answers
     /// with no `"kind": "cli"`: the CLI shows no link and asks nothing more,
-    /// so it never holds the app's session (#1151).
+    /// so it never holds the app's session (#1151), and says control needs
+    /// updating.
     #[test]
     fn an_older_control_gets_no_sign_in_from_a_browser() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2039,6 +1494,7 @@ mod tests {
         let mut shown = false;
         let err = sign_in(&url, "Arugula CLI on test", None, |_, _| shown = true).err().unwrap();
         assert!(err.downcast_ref::<OlderControl>().is_some(), "{err:#}");
+        assert!(format!("{err:#}").contains("needs updating"), "{err:#}");
         assert!(!shown, "no link to click");
         drop(server);
     }
@@ -2063,7 +1519,7 @@ mod tests {
     /// A signed-in CLI asks control with its session's cookie and control's
     /// origin, never a signature, and says how to sign in again once the
     /// session has ended, but not when control refuses a CLI's session on a
-    /// page's route (#1018); a device signs.
+    /// page's route (#1018).
     #[test]
     fn a_session_asks_with_its_cookie() {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2085,22 +1541,16 @@ mod tests {
                     String::new(),
                     r#"{"error":"this is for Arugula's page, in a browser","reason":"page_only"}"#.into(),
                 )),
-                4 => {
-                    assert!(a.header("cookie").is_none());
-                    assert!(a.header("x-arugula-auth").is_some());
-                    Some((200, String::new(), "{}".into()))
-                }
                 _ => None,
             }
         });
-        let e = Enrolled::for_tests_session(url.clone(), "ilg_session=s");
+        let e = Enrolled::for_tests_session(url, "ilg_session=s");
         assert_eq!(e.api("GET", "/api/directory", None).unwrap(), json!({ "daemons": [] }));
         let err = e.api("GET", "/api/directory", None).unwrap_err();
         assert!(format!("{err:#}").contains("`arugula login` again"), "{err:#}");
         // Refused as a CLI (#1018) isn't signed out: control's reason says so.
         let err = e.api("POST", "/api/devices", None).unwrap_err();
         assert!(format!("{err:#}").contains("for Arugula's page, in a browser"), "{err:#}");
-        Enrolled::for_tests(url).api("GET", "/api/directory", None).unwrap();
         drop(server);
     }
 
@@ -2116,20 +1566,14 @@ mod tests {
         assert_eq!(limited(&json!({ "token": "t", "limited": false, "say": say })), None);
     }
 
-    /// The page's rule (`keyAfterTokens`): a device uses its key only when
-    /// control gives no tokens at all (404) or the daemon is from before
-    /// them; signed out, not let in or a refused token, the key wouldn't fix.
+    /// Control's or the machine's answer ends the routes tried; only the
+    /// machine refusing the token itself asks for a new one.
     #[test]
-    fn a_device_falls_back_to_its_key_only_where_tokens_cant_work() {
-        let no = |status| anyhow::Error::from(NoToken { status, said: "x".into() });
+    fn an_answer_ends_the_routes_tried() {
+        let no = || anyhow::Error::from(NoToken { said: "x".into() });
         let refused = |code: &str| anyhow::Error::from(Refused { code: code.into(), message: "x".into() });
-        assert!(key_after_tokens(&no(404)));
-        assert!(key_after_tokens(&refused("malformed").context("can't reach geek")));
-        assert!(!key_after_tokens(&no(401)));
-        assert!(!key_after_tokens(&no(429)));
-        assert!(!key_after_tokens(&refused("machine-token")));
-        assert!(!key_after_tokens(&anyhow::anyhow!("connection refused")));
-        assert!(answered(&no(401)) && answered(&refused("machine-token")));
+        assert!(answered(&no()) && answered(&refused("machine-token")));
+        assert!(answered(&refused("malformed").context("can't reach geek")));
         assert!(!answered(&anyhow::anyhow!("timed out")));
         assert!(token_refused(&refused("machine-token")) && !token_refused(&refused("malformed")));
     }

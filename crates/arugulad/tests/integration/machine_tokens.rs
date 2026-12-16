@@ -65,12 +65,6 @@ struct Rig {
 
 /// A machine joined to a control that publishes the issuer's key.
 async fn rig() -> Rig {
-    rig_with(None).await
-}
-
-/// [`rig`], with `cli` one of the account's devices too (a CLI logged in
-/// before machine tokens).
-async fn rig_with(cli: Option<&DeviceKeys>) -> Rig {
     let device = DeviceKeys::generate();
     let mut root = Cert::new(&device, "a1", Kind::Browser, "laptop");
     root.sign_with(&device);
@@ -83,12 +77,7 @@ async fn rig_with(cli: Option<&DeviceKeys>) -> Rig {
     let daemon = DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap();
     let mut cert = Cert::new(&daemon, "a1", Kind::Daemon, "test");
     cert.sign_with(&device);
-    let mut certs = vec![root, cert.clone()];
-    if let Some(k) = cli {
-        let mut c = Cert::new(k, "a1", Kind::Cli, "cli");
-        c.sign_with(&device);
-        certs.push(c);
-    }
+    let certs = vec![root, cert.clone()];
     let control = fake_control(certs.clone()).await;
     let saved = json!({
         "url": control,
@@ -592,13 +581,11 @@ struct Hub {
     /// The Noise key the directory gives (#994), if it gives one.
     noise: Option<String>,
     certs: Vec<Cert>,
-    /// Whether it gives machine tokens (a hub without an issuer key: 404).
-    tokens: bool,
     given: std::sync::atomic::AtomicUsize,
 }
 
 /// A hub for the CLI: its directory, the account's devices and machine
-/// tokens, for a session's cookie or a device's signature.
+/// tokens, for a session's cookie.
 async fn hub(h: Hub) -> (String, std::sync::Arc<Hub>) {
     use axum::{
         extract::{Path, State},
@@ -608,7 +595,7 @@ async fn hub(h: Hub) -> (String, std::sync::Arc<Hub>) {
     };
     use std::sync::{Arc, atomic::Ordering};
     fn signed_in(h: &HeaderMap) -> bool {
-        h.get("cookie").is_some_and(|c| c == "ilg_session=s3cret") || h.contains_key("x-arugula-auth")
+        h.get("cookie").is_some_and(|c| c == "ilg_session=s3cret")
     }
     async fn directory(State(h): State<Arc<Hub>>, hs: HeaderMap) -> Response {
         if !signed_in(&hs) {
@@ -628,7 +615,7 @@ async fn hub(h: Hub) -> (String, std::sync::Arc<Hub>) {
         if !signed_in(&hs) {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        if !h.tokens || id != h.machine {
+        if id != h.machine {
             return (StatusCode::NOT_FOUND, Json(json!({ "error": "no such machine" }))).into_response();
         }
         let n = h.given.fetch_add(1, Ordering::SeqCst);
@@ -689,14 +676,13 @@ fn opened(r: &Rig) -> Vec<(String, String)> {
         .collect()
 }
 
-fn hub_for(r: &Rig, noise: Option<String>, tokens: bool) -> Hub {
+fn hub_for(r: &Rig, noise: Option<String>) -> Hub {
     Hub {
         iss: r.control.clone(),
         machine: r.daemon.id(),
         port: r.d.port,
         noise,
         certs: r.certs.clone(),
-        tokens,
         given: Default::default(),
     }
 }
@@ -707,7 +693,7 @@ fn hub_for(r: &Rig, noise: Option<String>, tokens: bool) -> Hub {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_signed_in_cli_reaches_a_machine_with_a_token() {
     let r = rig().await;
-    let (at, h) = hub(hub_for(&r, Some(hex(&r.daemon.noise_public)), true)).await;
+    let (at, h) = hub(hub_for(&r, Some(hex(&r.daemon.noise_public)))).await;
     let config = config_dir("session");
     let session = json!({ "url": at, "cookie": "ilg_session=s3cret", "account": "acct-b", "login": "bee" });
     std::fs::write(config.join("arugula/cli-session.json"), session.to_string()).unwrap();
@@ -719,28 +705,36 @@ async fn a_signed_in_cli_reaches_a_machine_with_a_token() {
     let _ = std::fs::remove_dir_all(&config);
 }
 
-/// A CLI that's a device from before machine tokens asks for a token
-/// first, and uses its key only when the hub gives none (404, as one
-/// without an issuer key answers). With no Noise key in the directory, the
-/// machine's own certificate says it.
+/// With no Noise key in the directory, the machine's own certificate says
+/// it, and a signed-in CLI reaches it with a token.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_device_cli_uses_its_key_only_when_the_hub_gives_no_tokens() {
-    let keys = DeviceKeys::generate();
+async fn a_signed_in_cli_finds_the_machines_key_in_its_certificate() {
+    let r = rig().await;
+    let (at, h) = hub(hub_for(&r, None)).await;
+    let config = config_dir("certificate");
+    let session = json!({ "url": at, "cookie": "ilg_session=s3cret", "account": "acct-b", "login": "bee" });
+    std::fs::write(config.join("arugula/cli-session.json"), session.to_string()).unwrap();
+    let out = cli_at(&config, &["--json", "ls"]).await.unwrap();
+    let panes: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
+    assert!(panes[0]["session"].is_u64(), "{panes}");
+    assert_eq!(h.given.load(std::sync::atomic::Ordering::SeqCst), 1);
+    r.d.wait_for("the token's session in the log", || opened(&r).iter().any(|(b, _)| b == "token"));
+    let _ = std::fs::remove_dir_all(&config);
+}
+
+/// A CLI that signed in with a device key (`arugula login --device`)
+/// isn't logged in: it reaches no machine, asks the hub for no token and
+/// says to run `arugula login` again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_device_login_from_before_says_to_log_in_again() {
+    let r = rig().await;
+    let (at, h) = hub(hub_for(&r, Some(hex(&r.daemon.noise_public)))).await;
     let config = config_dir("device");
-    keys.save(&config.join("arugula/cli-key")).unwrap();
-    for tokens in [false, true] {
-        let r = rig_with(Some(&keys)).await;
-        let (at, h) = hub(hub_for(&r, None, tokens)).await;
-        let cert = r.certs.iter().find(|c| c.device == keys.id()).unwrap();
-        let saved = json!({ "url": at, "cert": cert, "trust": { "account": "a1", "root": r.root } });
-        std::fs::write(config.join("arugula/cli-control.json"), saved.to_string()).unwrap();
-        let out = cli_at(&config, &["--json", "ls"]).await.unwrap();
-        let panes: Value = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}"));
-        assert!(panes[0]["session"].is_u64(), "{panes}");
-        assert_eq!(h.given.load(std::sync::atomic::Ordering::SeqCst), usize::from(tokens));
-        let by = if tokens { "token" } else { "device" };
-        r.d.wait_for("the channel in the log", || opened(&r).iter().any(|(b, _)| b == by));
-        assert!(opened(&r).iter().all(|(b, _)| b == by), "{:?}", opened(&r));
-    }
+    DeviceKeys::generate().save(&config.join("arugula/cli-key")).unwrap();
+    let saved = json!({ "url": at, "cert": r.certs[0], "trust": { "account": "a1", "root": r.root } });
+    std::fs::write(config.join("arugula/cli-control.json"), saved.to_string()).unwrap();
+    let err = cli_at(&config, &["--json", "ls"]).await.unwrap_err();
+    assert!(err.contains("device key") && err.contains("`arugula login` again"), "{err}");
+    assert_eq!(h.given.load(std::sync::atomic::Ordering::SeqCst), 0);
     let _ = std::fs::remove_dir_all(&config);
 }

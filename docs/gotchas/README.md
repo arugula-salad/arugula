@@ -36,7 +36,7 @@ What the daemon sends off your machine is a page of its own:
 ## Control and sign-in
 
 - ["Link GitHub in a browser or on a phone: the desktop app's window doesn't"](link-github-desktop.md): Linking GitHub to your account is never done in the desktop app's window.
-- ["this CLI isn't one of the account's devices any more (revoked?)"](cli-revoked.md): The CLI's device was removed from your account; log out and log in again.
+- ["this CLI signed in with a device key … run `arugula login` again"](cli-device-login.md): A CLI signed in with `arugula login --device`, which Arugula no longer takes; sign in again.
 
 ## Agents and MCP
 
