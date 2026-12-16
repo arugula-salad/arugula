@@ -24,7 +24,10 @@
 //   device") takes it back with a `call.mic` claim;
 // - asked to hang up when you're alone on the call with it (Arugula #2230),
 //   the chief of staff says goodbye and sends your joins `call.end`: the
-//   call ends here as on Leave, through the system.
+//   call ends here as on Leave, through the system;
+// - while the chief of staff joins (Arugula #2304, the web's #2285), the bar
+//   says so: "Chief is joining…", why after 4 s with no call worker, then
+//   "Chief is reading its notes…" while its talker's `stage` is `reading`.
 
 import Foundation
 
@@ -116,6 +119,9 @@ final class ChiefCall: ObservableObject {
     @Published private(set) var chief: CallCharacter?
     /// Control said you have no chief of staff that can join this room.
     @Published private(set) var noChief = false
+    /// What the bar says of your chief of staff until it's on with its
+    /// notes (`CallJoining.words`); none once it is.
+    @Published private(set) var joining: String?
 
     /// On the call, or on the way.
     var isOn: Bool { phase == .joining || phase == .on || phase == .reconnecting }
@@ -150,15 +156,20 @@ final class ChiefCall: ObservableObject {
     private var mutedBeforeAsk = false
     /// Hold to ask is held, maybe before the call is up.
     private var wantsAsk = false
+    /// The chief of staff has been only "joining…" for `joinSlow`.
+    private var slow = false
+    private var slowTimer: Task<Void, Never>?
+    private let joinSlow: Duration
 
     /// `makeSystem` answers the system and whether it's CallKit's.
     /// The system without CallKit, for when CallKit refuses a call.
     private let makePlain: @MainActor () -> CallSystem
 
-    init(makeRoom: @escaping (Bool) -> CallRoom, makeSystem: @escaping () async -> (CallSystem, Bool), makePlain: @escaping @MainActor () -> CallSystem = { PlainAudioSystem() }) {
+    init(makeRoom: @escaping (Bool) -> CallRoom, makeSystem: @escaping () async -> (CallSystem, Bool), makePlain: @escaping @MainActor () -> CallSystem = { PlainAudioSystem() }, joinSlow: Duration = CallJoining.slowAfter) {
         self.makeRoom = makeRoom
         self.makeSystem = makeSystem
         self.makePlain = makePlain
+        self.joinSlow = joinSlow
     }
 
     // MARK: What you do
@@ -315,6 +326,35 @@ final class ChiefCall: ObservableObject {
         if !to.isEmpty { try await room.send(claim.packet, topic: CallTopic.mic, to: to) }
     }
 
+    /// What the bar says of the chief of staff control asked on (`on`, and
+    /// nothing it `cant`), from who's in the room. The clock for "getting
+    /// its machine ready" runs from when you're on the call, as the web's
+    /// bar's does, until it's in the room.
+    private func showJoining() {
+        guard let room, phase == .on || phase == .reconnecting, let chief, chief.on == true, chief.cant == nil else {
+            joining = nil
+            return
+        }
+        let joined = people.contains { $0.agent && $0.account == chief.key }
+        if joined {
+            slowTimer?.cancel()
+            slowTimer = nil
+            slow = false
+        } else if slowTimer == nil, !slow {
+            let after = joinSlow
+            slowTimer = Task { [weak self] in
+                try? await Task.sleep(for: after)
+                guard !Task.isCancelled, let self else { return }
+                self.slowTimer = nil
+                self.slow = true
+                self.showJoining()
+            }
+        }
+        joining = CallJoining.words(
+            chief.name, joined: joined, reading: CallJoining.reading(room.others),
+            worker: room.others.contains { $0.whose.transcriber }, slow: slow)
+    }
+
     private func finish(_ phase: Phase) {
         let r = room
         room = nil
@@ -338,6 +378,10 @@ final class ChiefCall: ObservableObject {
         mutedBeforeAsk = false
         chief = nil
         noChief = false
+        slowTimer?.cancel()
+        slowTimer = nil
+        slow = false
+        joining = nil
     }
 
     // MARK: The project last opened
@@ -413,6 +457,7 @@ extension ChiefCall: CallRoomEvents {
             joins.insert(me, at: 0)
         }
         people = CallPerson.of(joins)
+        showJoining()
     }
 
     func joinArrived(_ join: CallJoin) {

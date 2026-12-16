@@ -141,6 +141,10 @@ struct ChiefCallBar: View {
                     .font(Face.ui(13)).foregroundStyle(Palette.fg).lineLimit(2)
                     .accessibilityIdentifier("chief-call-people")
             }
+            if let joining = call.joining {
+                Text(joining).font(Face.ui(12)).foregroundStyle(Palette.dim)
+                    .accessibilityIdentifier("chief-call-joining")
+            }
             if let chief = chiefWords {
                 Text(chief).font(Face.ui(12)).foregroundStyle(Palette.warn)
             }

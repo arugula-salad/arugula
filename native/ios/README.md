@@ -179,7 +179,11 @@ on, with Mute, Hold to ask and Leave. `ChiefCall` (`Arugula/ChiefCall.swift`)
 keeps the one call. It joins with one request,
 `POST /api/chat/projects/{project}/staff/call` (#2180), which brings the
 chief of staff on, and it remembers the staff room opened last for a call
-with no screen to start from (#2178).
+with no screen to start from (#2178). Until the chief of staff is on with
+its notes, the bar says so in the web's words (#2304,
+`CallJoining` in `Arugula/CallPeople.swift`): "Chief is joining…", why
+after 4 s with no call worker, then "Chief is reading its notes…" while
+its talker's join has `stage` `reading`.
 
 - **LiveKit's Swift SDK** (`Arugula/CallLiveKit.swift`) is the project's
   one Swift package, pinned in the pbxproj and `Package.resolved`. Its WebRTC

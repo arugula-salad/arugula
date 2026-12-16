@@ -344,6 +344,89 @@ final class ChiefCallTests: XCTestCase {
         XCTAssertEqual(call.phase, .idle)
     }
 
+    // MARK: Joining (Arugula #2304, the web's #2285)
+
+    func testTheJoiningWordsAreTheWebs() {
+        XCTAssertEqual(CallJoining.words("Chief", joined: false, reading: false, worker: false, slow: false), "Chief is joining…")
+        XCTAssertEqual(CallJoining.words("Chief", joined: false, reading: false, worker: true, slow: false), "Chief is joining…")
+        XCTAssertEqual(CallJoining.words("Chief", joined: false, reading: false, worker: false, slow: true), "Chief is joining: getting its machine ready…")
+        XCTAssertEqual(CallJoining.words("Chief", joined: false, reading: false, worker: true, slow: true), "Chief is joining…", "the worker's in: its machine is ready")
+        XCTAssertEqual(CallJoining.words("Ada", joined: true, reading: true, worker: true, slow: true), "Ada is reading its notes…")
+        XCTAssertNil(CallJoining.words("Chief", joined: true, reading: false, worker: true, slow: false))
+        XCTAssertEqual(CallJoining.slowAfter, .seconds(4))
+    }
+
+    func testReadingIsACharactersStage() {
+        var talker = chiefJoin
+        XCTAssertFalse(CallJoining.reading([talker, transcriber]))
+        talker.attributes = ["stage": "reading"]
+        XCTAssertTrue(CallJoining.reading([transcriber, talker]))
+        talker.attributes = ["stage": ""]
+        XCTAssertFalse(CallJoining.reading([talker]))
+        var person = CallJoin(identity: "account:acc_2:3333", metadata: #"{"kind":"account","id":"acc_2"}"#, name: "Jo")
+        person.attributes = ["stage": "reading"]
+        XCTAssertFalse(CallJoining.reading([person]), "only a character reads its notes")
+    }
+
+    /// The call, with "getting its machine ready" after `slow`, joined with
+    /// a chief of staff control asked on.
+    private func joining(slow: Duration) async throws {
+        let room = room!, system = system!
+        call = ChiefCall(makeRoom: { _ in room }, makeSystem: { (system, true) }, joinSlow: slow)
+        let chief = CallCharacter(key: "chr_1", name: "Chief", template: "cos", owner_name: "Me", mine: true, on: true, cant: nil)
+        await call.press(project: "prj_1", fetch: fetch(.success(staffCall(chief: chief))))
+        XCTAssertNil(call.joining, "nothing until you're on the call")
+        await call.systemStarted(try XCTUnwrap(system.started.first?.0))
+    }
+
+    func testTheChiefIsJoiningThenItsMachineThenItsNotesThenOn() async throws {
+        try await joining(slow: .milliseconds(50))
+        XCTAssertEqual(call.joining, "Chief is joining…")
+        try await eventually { self.call.joining == "Chief is joining: getting its machine ready…" }
+
+        room.others = [transcriber]
+        call.joinArrived(transcriber)
+        XCTAssertEqual(call.joining, "Chief is joining…", "its worker is in")
+
+        var talker = chiefJoin
+        talker.attributes = ["stage": "reading"]
+        room.others = [transcriber, talker]
+        call.joinArrived(talker)
+        XCTAssertEqual(call.joining, "Chief is reading its notes…")
+
+        talker.attributes = ["stage": ""]
+        room.others = [transcriber, talker]
+        call.roomChanged()
+        XCTAssertNil(call.joining)
+
+        call.leave()
+        await call.systemEnded(system.started[0].0)
+        XCTAssertNil(call.joining)
+    }
+
+    func testAWarmJoinNeverSaysItsMachine() async throws {
+        try await joining(slow: .milliseconds(50))
+        room.others = [transcriber, chiefJoin]
+        call.roomChanged()
+        XCTAssertNil(call.joining)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNil(call.joining, "the clock stopped once it was on")
+    }
+
+    func testAChiefThatCantJoinOrIsntAskedSaysNoJoining() async throws {
+        let cant = CallCharacter(key: "chr_1", name: "Chief", template: "cos", owner_name: "Me", mine: true, on: false, cant: "its machine is offline")
+        await call.press(project: "prj_1", fetch: fetch(.success(staffCall(chief: cant))))
+        await call.systemStarted(try XCTUnwrap(system.started.first?.0))
+        XCTAssertEqual(call.phase, .on)
+        XCTAssertNil(call.joining)
+        call.leave()
+        await call.systemEnded(system.started[0].0)
+
+        await call.press(project: "prj_1", fetch: fetch(.success(staffCall(chief: nil))))
+        await call.systemStarted(try XCTUnwrap(system.started.last?.0))
+        XCTAssertNil(call.joining)
+    }
+
     func testTheStaffCallDecodesAsControlSendsIt() throws {
         let got = try JSONDecoder().decode(StaffCall.self, from: Data(#"""
         {"room":{"id":"room_staff","kind":"dm","name":"","last":3,"unread":0,"mentions":0,"archived":false,"writable":true,"project":"prj_1","staff":true},
