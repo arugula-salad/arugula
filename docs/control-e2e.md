@@ -785,6 +785,13 @@ would pass. So the daemon doesn't take the root on control's word. Since
   device's, or the machine refuses it and stays unjoined. A join token
   (`arugulad join --token`) is already bound to its account and needs
   neither.
+- **Turning it down takes the code alone.** Cancel on the page
+  (`POST /api/joins/{code}/reject`) stops the machine waiting, and anyone
+  signed in who has the code may send it, as they may look the join up;
+  it's rate-limited as approving is. A limit for now: someone who has seen
+  a code can end that join once, and the machine asks again with a new
+  code and secret. Binding a cancel to the secret would need the machine
+  to check it, as it checks an approval's MAC.
 - **What this rests on:** the machine's side is the daemon's own output
   (terminal, or its local page), which control doesn't serve. The other
   side is the approving device, and it's only as trustworthy as that
