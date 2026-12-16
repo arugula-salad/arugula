@@ -15,7 +15,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use arugula_e2e::{Cert, DeviceKeys, Kind, Trust};
 use serde_json::{Value, json};
 
 const PROJECT: &str = "prj_00000000000000000000000000000001";
@@ -63,7 +62,7 @@ fn serve(st: &Mutex<State>, mut s: TcpStream) {
         let (k, v) = h.split_once(':').unwrap_or((h, ""));
         match k.to_ascii_lowercase().as_str() {
             "content-length" => len = v.trim().parse().unwrap(),
-            "x-arugula-auth" => signed = true,
+            "cookie" => signed = v.trim() == "ilg_session=s3cret",
             _ => {}
         }
     }
@@ -81,7 +80,7 @@ fn serve(st: &Mutex<State>, mut s: TcpStream) {
     };
     let mut st = st.lock().unwrap();
     st.asked.push((method.clone(), target.clone(), body.clone()));
-    assert!(signed, "every call is signed: {method} {target}");
+    assert!(signed, "every call has the session's cookie: {method} {target}");
     let seg: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     let json = |s: &mut TcpStream, status: u16, v: Value| answer(s, status, "application/json", &v.to_string());
     let now = 1_700_000_000_000u64;
@@ -296,24 +295,9 @@ impl Rig {
             }
         });
 
-        // This CLI as `arugula login` leaves it: a key, and what it pinned.
-        let keys = DeviceKeys::generate();
-        keys.save(&config.join("cli-key")).unwrap();
-        let cert = Cert {
-            v: 1,
-            account: "acc_me".into(),
-            device: keys.id(),
-            kind: Kind::Cli,
-            name: "test".into(),
-            noise: "00".repeat(32),
-            sign: "00".repeat(32),
-            created: 0,
-            approver: keys.id(),
-            sig: String::new(),
-        };
-        let trust = Trust { account: "acc_me".into(), root: keys.id() };
-        let saved = json!({ "url": url, "cert": cert, "trust": trust });
-        std::fs::write(config.join("cli-control.json"), saved.to_string()).unwrap();
+        // This CLI as `arugula login` leaves it: a session of the account.
+        let saved = json!({ "url": url, "cookie": "ilg_session=s3cret", "account": "acc_me", "login": "jake" });
+        std::fs::write(config.join("cli-session.json"), saved.to_string()).unwrap();
         let cwd = Mutex::new(dir.join("work"));
         Rig { dir, state, cwd }
     }
@@ -583,4 +567,29 @@ fn control_down_is_an_error_not_github() {
     }
     // Asked for GitHub's by name, it's GitHub's.
     assert!(rig.fails(false, &["issue", "comment", "%5", "x"]).contains("can't reach arugulad"));
+}
+
+/// A CLI that signed in with a device key (`arugula login --device`) from
+/// before Arugula stopped taking them isn't logged in: a command that needs
+/// Arugula cloud says to run `arugula login` again and asks it nothing, and
+/// `arugula logout` removes the old files.
+#[test]
+fn an_old_device_login_says_to_log_in_again() {
+    let rig = Rig::new("old-device");
+    let config = rig.dir.join("config").join("arugula");
+    std::fs::remove_file(config.join("cli-session.json")).unwrap();
+    let saved = json!({ "url": "http://127.0.0.1:9", "cert": {}, "trust": { "account": "acc_me", "root": "r" } });
+    std::fs::write(config.join("cli-control.json"), saved.to_string()).unwrap();
+    std::fs::write(config.join("cli-key"), "k\n").unwrap();
+
+    let err = rig.fails(false, &["issue", "list", "--project", "Jake"]);
+    assert!(err.contains("device key") && err.contains("`arugula login` again"), "{err}");
+    assert!(rig.state.lock().unwrap().asked.is_empty(), "nothing asked of control");
+
+    let out = rig.ok(&["logout"]);
+    assert!(out.contains("device login"), "{out}");
+    assert!(!exists(&config.join("cli-control.json")) && !exists(&config.join("cli-key")));
+    let err = rig.fails(false, &["issue", "list", "--project", "Jake"]);
+    assert!(err.contains("arugula login") && !err.contains("device key"), "{err}");
+    assert!(rig.ok(&["logout"]).contains("Not logged in."));
 }

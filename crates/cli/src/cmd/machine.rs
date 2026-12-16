@@ -28,7 +28,7 @@ pub enum MachineCmd {
 }
 
 pub fn run(cmd: MachineCmd, json_out: bool) -> anyhow::Result<i32> {
-    let Some(mut e) = Enrolled::load()? else {
+    let Some(e) = Enrolled::load()? else {
         bail!("this CLI isn't logged in to Arugula cloud: `arugula login` first");
     };
     match cmd {

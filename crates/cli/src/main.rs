@@ -423,10 +423,9 @@ enum Command {
     ///
     /// So `--host NAME` reaches every machine on your account, directly or through
     /// control's relay. Prints a link to click Allow on in a browser that's signed
-    /// in; `--device` joins this terminal as one of your devices instead, with a
-    /// code to approve from a signed-in device.
+    /// in.
     Login(cmd::login::Args),
-    /// Sign this CLI out of Arugula cloud (or forget its device key).
+    /// Sign this CLI out of Arugula cloud.
     Logout,
     /// The powers your machines' agents hold: what they may do in a project on
     /// Arugula cloud.

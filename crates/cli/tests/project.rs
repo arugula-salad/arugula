@@ -16,7 +16,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use arugula_e2e::{Cert, DeviceKeys, Kind, Trust};
 use serde_json::{Value, json};
 use tungstenite::{Message, protocol::Role};
 
@@ -223,24 +222,9 @@ impl Rig {
             }
         });
 
-        // This CLI as `arugula login` leaves it: a key, and what it pinned.
-        let keys = DeviceKeys::generate();
-        keys.save(&config.join("cli-key")).unwrap();
-        let cert = Cert {
-            v: 1,
-            account: "acc_me".into(),
-            device: keys.id(),
-            kind: Kind::Cli,
-            name: "test".into(),
-            noise: "00".repeat(32),
-            sign: "00".repeat(32),
-            created: 0,
-            approver: keys.id(),
-            sig: String::new(),
-        };
-        let trust = Trust { account: "acc_me".into(), root: keys.id() };
-        let saved = json!({ "url": url, "cert": cert, "trust": trust });
-        std::fs::write(config.join("cli-control.json"), saved.to_string()).unwrap();
+        // This CLI as `arugula login` leaves it: a session of the account.
+        let saved = json!({ "url": url, "cookie": "ilg_session=s3cret", "account": "acc_me", "login": "jake" });
+        std::fs::write(config.join("cli-session.json"), saved.to_string()).unwrap();
         Rig { dir, state }
     }
 

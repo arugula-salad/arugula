@@ -28,9 +28,8 @@ machine and join tokens, projects, issues, grants, runs) and refuses it what onl
 browser's page does: allowing a sign-in, passkeys, approving devices, joins
 and deploys, standing run grants, and changing a team's members. Allow
 screens say which one asks, the CLI or the desktop app. A control too old to
-tell the two apart answers without saying it's a CLI's session; then plain
-`arugula login` joins this terminal as one of your devices instead (below),
-and `arugula login --browser` stops (#1151).
+tell the two apart answers without saying it's a CLI's session; then
+`arugula login` stops and says control needs updating (#1151).
 
 Anything that runs as you on a computer where the CLI is signed in, agents
 you run included, can read the session's file or run `arugula --host NAME`.
@@ -43,15 +42,14 @@ already, it signs in afresh and ends the old session. A CLI on a computer
 with no joined daemon, or one signed in before this, has no machine of its
 own. The browser's part above is kept from it throughout.
 
-`arugula login --device [URL]` makes this CLI one of the account's devices:
-it shows a code to approve from a device you already have (`--account
-FINGERPRINT` checks the account too, for an older control). Since #1004
-browsers sign in with no device key, so only one that was a device before
-can approve it. `--host NAME` then asks control for a machine token first
+`--host NAME` asks control for a machine token
 (`POST /api/machines/{id}/token`) and opens a channel with it and a key made
-for that channel alone; it uses the device key only when control gives none
-(a control without an issuer key) or the machine's daemon is older than
-tokens.
+for that channel alone: every way the CLI reaches a machine goes through a
+token. `arugula login --device`, which made this CLI one of the account's
+devices with a key of its own, is gone with device keys (#1007). A CLI still
+signed in that way (`cli-key` and `cli-control.json`, with no session) isn't
+signed in: anything that needs control says to run `arugula login` again,
+and that login, or `arugula logout`, removes the old files.
 
 ## Join tokens
 

@@ -1934,7 +1934,9 @@ async fn fake_forge(f: FakeForge) -> String {
         routing::{get, post},
     };
     async fn ops(State(f): State<FakeForge>, h: HeaderMap, Json(b): Json<Value>) -> Response {
-        let auth = h.get("x-arugula-auth").and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
+        // A machine signs; a CLI comes with its session's cookie.
+        let auth = h.get("x-arugula-auth").or(h.get("cookie"));
+        let auth = auth.and_then(|v| v.to_str().ok()).unwrap_or_default().to_owned();
         f.calls.lock().unwrap().push((auth, b.clone()));
         let ok = |result: Value| Json(json!({ "op": b["op"], "v": b["v"], "result": result })).into_response();
         let no = |status: StatusCode, said: &str| (status, Json(json!({ "error": said }))).into_response();
@@ -2078,10 +2080,8 @@ async fn an_agent_drafts_on_a_linked_pr_with_no_block_and_a_person_sees_it() {
     let home = d.state.join("cli-home");
     let config = home.join("arugula");
     std::fs::create_dir_all(&config).unwrap();
-    let cli_keys = arugula_e2e::DeviceKeys::load_or_create(&config.join("cli-key")).unwrap();
-    let cli_cert = arugula_e2e::Cert::new(&cli_keys, "a1", arugula_e2e::Kind::Cli, "laptop");
-    let saved = json!({ "url": url, "cert": cli_cert, "trust": { "account": "a1", "root": cli_keys.id() } });
-    std::fs::write(config.join("cli-control.json"), saved.to_string()).unwrap();
+    let saved = json!({ "url": url, "cookie": "ilg_session=cli", "account": "a1", "login": "me" });
+    std::fs::write(config.join("cli-session.json"), saved.to_string()).unwrap();
     let bin = cli_bin();
     let cli = move |args: &[&str], agent: bool| {
         let mut c = arugula_testkit::command(&bin);
@@ -2123,10 +2123,10 @@ async fn an_agent_drafts_on_a_linked_pr_with_no_block_and_a_person_sees_it() {
     let (ok, c) = run(&["pr", "comment", "acme/app#1", "lgtm"], false).await.unwrap();
     assert!(!ok && c.contains("--draft"), "{c}");
 
-    // Every CLI call was signed with its own key, at version 1.
+    // Every CLI call came with its session, at version 1.
     let calls = fake.calls.lock().unwrap();
     assert!(calls.iter().all(|(_, b)| b["v"] == 1), "{calls:?}");
-    let by_cli = calls.iter().filter(|(a, _)| a.contains(&cli_keys.id())).count();
+    let by_cli = calls.iter().filter(|(a, _)| a == "ilg_session=cli").count();
     assert!(by_cli >= 6, "{calls:?}");
     let comment = calls.iter().rev().find(|(_, b)| b["op"] == "draft.create").unwrap();
     assert_eq!((comment.1["kind"].as_str(), comment.1["agent"].as_str()), (Some("comment"), Some("cli")));

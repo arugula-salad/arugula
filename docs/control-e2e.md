@@ -110,8 +110,9 @@ terminal traffic is TLS to the relay.
   `localStorage["arugula.machine-tokens"] = "off"`, still makes the
   account's first browser its first device, self-signed, with no screen.
   A page that is one of the account's devices keeps its key, and is still
-  what approves `arugula login --device` (a `cli` device) and the phone
-  app; a page without one points the CLI at `arugula login --browser`.
+  what approves the phone app; a page without one points the CLI at
+  `arugula login --browser`. The CLI has no `--device` any more (#1007):
+  it signs in only from a browser.
   Plain `arugula login` signs in from a browser (#1151), with a CLI's own
   kind of session (#1018): control lets it reach what a CLI device's
   signature reaches and refuses it every route that only the page calls
@@ -167,7 +168,7 @@ only an account's first passkey may be vouched for by one of its browsers
 | Kind | What it is | Reaches your machines | First device | May approve a new |
 |---|---|---|---|---|
 | `browser` | control's page in a browser or on a phone, including keys a passkey re-derives ([aru-061](decisions/aru-061-a-passkey-with-prf-is-a-device-one-wherever-it-syncs.md)) | yes | yes | anything |
-| `cli` | `arugula login --device` in a terminal (plain `arugula login` signs in with a session since #998, and isn't a device) | yes | older accounts only | CLI, machine |
+| `cli` | `arugula login --device` in a terminal, before the CLI dropped it (#1007); plain `arugula login` signs in with a session since #998, and isn't a device | yes | older accounts only | CLI, machine |
 | `app` | the desktop app's window | yes | no | app, CLI, machine |
 | `recovery` | a code on paper from your first sign-in | no | no | one browser, CLI or app, then it's spent; never a machine |
 | `daemon` | a machine | it's what's reached | no | nothing |
@@ -274,7 +275,7 @@ Of the device-key design; for what holds for every machine now, see
 | Holder | Keys | Where | Lost when |
 |---|---|---|---|
 | Browser / PWA | X25519 `noise`, Ed25519 `sign` | IndexedDB, non-extractable `CryptoKey`s (wrapped where those don't survive: below) | site data is cleared; Safari's 7-day eviction for sites not added to the home screen |
-| CLI | X25519 + Ed25519 | `~/.config/arugula/cli-key`, 0600 | the file is deleted |
+| CLI, before #1007 (none makes one now) | X25519 + Ed25519 | `~/.config/arugula/cli-key`, 0600 | the file is deleted (`arugula login` and `arugula logout` remove it) |
 | Daemon | X25519 `noise`, Ed25519 `sign` | `<state>/daemon.key`, 0600 | the state directory is deleted (re-enroll) |
 | Recovery code | Ed25519 seed | printed once at first sign-in, never stored | the user loses the paper |
 
