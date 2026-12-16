@@ -51,7 +51,7 @@ phrase it makes of a click ("thank you", #2093) when it's unsure of it or
 the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
-`talker.start`, `talker.stop`, `talker.read.done`, `talker.act.done`,
+`talker.start`, `talker.pack`, `talker.stop`, `talker.read.done`, `talker.act.done`,
 `talker.say`, `talker.voice`, `talker.leave`, `talker.guided` and
 `talker.guided.done` (below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
@@ -75,10 +75,13 @@ goes to stderr with the logs.
 
 A character's talker (#2002) is a mode of this worker (`talker.py`): one
 more consumer of each line, and a connection of its own to speak.
-`talker.start` {url, token (the character's), name, names, character,
-owner, voice, prefix (its pack, #2004), tools (its reads, #2005), vocab
-(the call's names, #2149), llm, speaker} turns it on, at join or later, and `talker.stop` off; the
-transcript goes on either way. `talker.voice` {voice} (#2057) is its
+`talker.start` {talk, url, token (the character's), name, names,
+character, owner, voice, llm, speaker, pack_later} turns it on, at join or
+later, and `talker.stop` off; the transcript goes on either way. Its pack
+is read while it joins (#2284) and comes after as `talker.pack` {talk,
+prefix (#2004), tools (its reads, #2005), vocab (the call's names,
+#2149)}, for the talker of the same `talk`, joining or on: it answers
+nothing until it's in (`Talker.pack_in`). `talker.voice` {voice} (#2057) is its
 owner's new pick: its next line is in it. `talker.leave` {end} (#2230) is
 its session asking it to hang up (`leave_call`): it says its goodbye and
 leaves, as when asked on the call, and says `quiet` {left, end}. Its own track isn't transcribed: it writes
@@ -520,6 +523,9 @@ class Stt:
 
 class Transcriber:
     ended = False  # its talker ended the call for its owner (#2230)
+    joining = None  # the talker joining, until it's on
+    pack_in = None  # the last `talker.pack`, for a talker not yet made (#2284)
+    n_talks = 0  # talkers begun or stopped: one stopped while it joined leaves
 
     def __init__(self, room: rtc.Room, stt: Stt, vad_model, hint, paused):
         self.room, self.stt, self.vad = room, stt, vad_model
@@ -795,9 +801,12 @@ class Transcriber:
             log(f"the live line didn't go: {e!r}")
 
     async def talk(self, start):
-        """A character's talker joins the call (`talker.start`)."""
+        """A character's talker joins the call (`talker.start`), its pack
+        read meanwhile (`talker.pack`, #2284)."""
         self.next_voice = None
         await self.quiet()
+        self.n_talks += 1
+        n = self.n_talks
         speaker, mute = talking.speaker_why(start.get("speaker") or "auto", start.get("voice"))
         t = talking.Talker(
             start,
@@ -805,6 +814,9 @@ class Transcriber:
             speaker,
             say,
         )
+        self.joining = t
+        if self.pack_in is not None:  # it came while the last one left
+            self.packed(self.pack_in)
         if mute:
             # Never silent (#2102): the bar and the thread say why.
             t.text_only = talking.text_only(t.name, t.machine, mute)
@@ -820,18 +832,38 @@ class Transcriber:
             self.eou.loading = asyncio.ensure_future(self.eou.load())
         t.eou = self.eou
         t.on_leave = lambda end: self.quiet(left=True, end=end)
-        await t.join(start["url"], start["token"])
-        for n in [start.get("name"), *start.get("names", [])]:
-            if n and n not in self.hint:
-                self.hint.append(n)
-        # The call's own names, from its pack: kept when it leaves (#2149).
-        self.vocab = [str(v) for v in start.get("vocab") or [] if v] or self.vocab
+        try:
+            await t.join(start["url"], start["token"])
+        finally:
+            if self.joining is t:
+                self.joining = None
+        if n != self.n_talks:
+            # Stopped while it joined (its pack failed, or another came).
+            log(f"{t.name} was stopped as it joined: it leaves")
+            await t.hang_up()
+            return
+        for name in [start.get("name"), *start.get("names", [])]:
+            if name and name not in self.hint:
+                self.hint.append(name)
         self.talker = t
         self.people()
         say({"type": "talking", "llm": t.llm.name, "speaker": t.speaker.name if t.speaker else "none", "text_only": t.text_only})
         log(f"{t.name} is on the call: llm={t.llm.name} speaker={t.speaker.name if t.speaker else 'none'} ({mute or 'speaks'})")
         if self.next_voice is not None:
             await self.revoice(self.next_voice)
+
+    def packed(self, msg):
+        """A talker's pack (`talker.pack`, #2284), read while it joined: to
+        the talker of its `talk`, joining or on, else kept for the one about
+        to be made."""
+        self.pack_in = msg
+        t = self.talker or self.joining
+        if t is None or t.talk_n != msg.get("talk"):
+            return
+        self.pack_in = None
+        # The call's own names, from its pack: kept when it leaves (#2149).
+        self.vocab = [str(v) for v in msg.get("vocab") or [] if v] or self.vocab
+        t.packed(msg)
 
     async def revoice(self, voice):
         """The talker's new voice (`talker.voice`, #2057): one that comes
@@ -850,6 +882,7 @@ class Transcriber:
         it left by itself, asked to hang up (#2230), and the daemon takes it
         off the call; `end`: it ended the call for its owner, so once no
         one's left the worker goes after `ENDED_S`, not `EMPTY_S`."""
+        self.n_talks += 1  # a talker still joining leaves once it's on
         t, self.talker = self.talker, None
         if t is not None:
             self.ended = self.ended or end
@@ -906,6 +939,8 @@ async def main():
                 break
             if kind == "talker.start":
                 asyncio.ensure_future(start_talking(msg))
+            elif kind == "talker.pack":
+                t.packed(msg)
             elif kind == "talker.stop":
                 asyncio.ensure_future(stop_talking())
             elif kind == "talker.read.done" and t.talker:

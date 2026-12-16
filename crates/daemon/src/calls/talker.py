@@ -43,6 +43,12 @@ name), and:
   no line (`echoes`, #2221): for `ECHO_HOLD_S` after one of theirs was,
   only a line of theirs stops it.
 
+It joins before its pack is read (#2284): the daemon sends it as
+`talker.pack` once it's in (`Talker.packed`). A turn heard before then
+waits for it, `PACK_WAIT_S` at most (`Talker.pack_in`), and is left to the
+session ("One sec.") if it's still not in: it never answers without its
+pack.
+
 Its own lines go into the transcript as the character's. It reads nothing
 itself: the pack's tools (`talker.start`'s `tools`) are the daemon's reads
 and `act`. A read on demand (#2005) goes up the pipe as `talker.read` and
@@ -180,6 +186,10 @@ SINCE_JOIN = "digest_since_join"
 FILLER_S = 0.7
 # How long a read may take: the daemon's own limit is 3 s.
 READ_WAIT_S = 4.0
+# How long a turn heard before its pack (#2284) waits for it: the talker
+# joins while the pack is read, and never answers without it. Past this the
+# turn is left to the session (`LATER`).
+PACK_WAIT_S = 4.0
 
 # What the talker says by itself, never the LLM: its only fixed lines.
 # A read that's slow to answer.
@@ -1250,6 +1260,10 @@ class ApiLlm:
         self.system = [{"type": "text", "text": prefix, "cache_control": {"type": "ephemeral"}}]
         self.model = model
 
+    def repack(self, prefix):
+        """Its pack, come after it joined (#2284)."""
+        self.system[0]["text"] = prefix
+
     async def stream(self, prompt, tools=None):
         import anthropic
 
@@ -1527,6 +1541,10 @@ class CliLlm:
         ]
         self.next = None
 
+    def repack(self, prefix):
+        """Its pack, come after it joined (#2284): before it's warmed."""
+        self.cmd[self.cmd.index("--system-prompt") + 1] = prefix
+
     def warm(self):
         self.next = asyncio.ensure_future(
             asyncio.create_subprocess_exec(
@@ -1603,6 +1621,9 @@ class FakeLlm:
         self.reply = os.environ.get("ARUGULA_TALKER_FAKE_REPLY", "I'm here. What do you need?")
         self.word = os.environ.get("ARUGULA_TALKER_FAKE_WORD", "")
         self.act = os.environ.get("ARUGULA_TALKER_FAKE_ACT", "")
+
+    def repack(self, prefix):
+        self.prefix = prefix
 
     async def stream(self, prompt, tools=None):
         self.prompts.append(prompt)
@@ -2250,6 +2271,14 @@ class Talker:
         self.owner = start.get("owner", "")
         self.tools = start.get("tools") or None
         self.pack = start.get("prefix") or ""  # what a fact may rest on (#2125)
+        # Its pack, when it comes after it joins (`talker.pack`, #2284):
+        # which talk it is, and whether the pack is in.
+        self.talk_n = start.get("talk")
+        self.pack_ready = asyncio.Event()
+        if not start.get("pack_later"):
+            self.pack_ready.set()
+        self.pack_wait = PACK_WAIT_S
+        self.llm_warmed = False
         self.llm, self.speaker, self.out = llm, speaker, out
         self.names = [self.name, *start.get("names", [])]
         self.speaker_kind = start.get("speaker") or "auto"  # for a new voice (#2057)
@@ -2327,10 +2356,48 @@ class Talker:
             self.chiming = asyncio.ensure_future(self.chime("join", TONE_DELAY_S))
         elif self.text_only:
             await self.show_text_only()
-        for part in (self.speaker, self.llm):
-            warm = getattr(part, "warm", None)
-            if warm:
-                warm()
+        warm = getattr(self.speaker, "warm", None)
+        if warm:
+            warm()
+        self.warm_llm()
+
+    def warm_llm(self):
+        """Start its LLM ahead, once, and only on its pack (#2284): a
+        warmed `claude` holds the system prompt it was started with."""
+        if self.llm_warmed or not self.pack_ready.is_set():
+            return
+        self.llm_warmed = True
+        warm = getattr(self.llm, "warm", None)
+        if warm:
+            warm()
+
+    def packed(self, msg):
+        """Its pack, read while it joined (`talker.pack`, #2284): what it
+        answers from and may call. A turn waiting for it goes on."""
+        if self.pack_ready.is_set():
+            return
+        self.pack = msg.get("prefix") or ""
+        self.tools = msg.get("tools") or None
+        repack = getattr(self.llm, "repack", None)
+        if repack:
+            repack(self.pack)
+        self.pack_ready.set()
+        log(f"its pack is in: {msg.get('tokens') or 0} tokens")
+        self.warm_llm()
+
+    async def pack_in(self):
+        """Whether its pack is in, waiting up to `pack_wait` for it (#2284):
+        a turn heard before it is held that long, never answered without it."""
+        if self.pack_ready.is_set():
+            return True
+        log(f"a turn before its pack: held up to {self.pack_wait:.0f} s")
+        t0 = time.monotonic()
+        try:
+            await asyncio.wait_for(self.pack_ready.wait(), self.pack_wait)
+        except asyncio.TimeoutError:
+            return False
+        log(f"its pack came {time.monotonic() - t0:.2f} s into the turn")
+        return True
 
     async def chime(self, kind, after=0.0):
         """Play its join or leave chime (`tone`) on its track, after `after`
@@ -2885,6 +2952,13 @@ class Talker:
             await self.reply(who, name, text, why, late=self.now() - since if moved else None)
 
     async def reply(self, who, name, text, why, late=None):
+        if not await self.pack_in():
+            # Never an answer without its pack (#2284): the session has it.
+            log("its pack isn't in: the turn is left to the session")
+            self.window.add(self.label(who, name), text)
+            said, _ = await self.leave(text, "Asked before its talker's pack was read.")
+            await self.line(said)
+            return
         t0 = self.turn_at = time.monotonic()
         prompt = self.prompt(who, name, text, why, late)
         turn = Turn(self, name, t0)
@@ -3779,6 +3853,7 @@ def _tests():
     _echo_tests()
     _barge_tests()
     _late_tests()
+    _pack_tests()
 
     async def said_of(*cs):
         async def chunks():
@@ -6610,9 +6685,10 @@ def _one_on_one_tests():
 
 def _talk(ask):
     """`talker.py talk`: the talker a `talker.start` (`ask["start"]`) begins,
-    with the LLM it names and no speaker, hears `ask["lines"]`, each said by
-    its owner: what it says up the pipe. The daemon's tests run it with its
-    real names, under a bare `PATH` (#2054)."""
+    with the LLM it names and no speaker and its `talker.pack`
+    (`ask["pack"]`, #2284), hears `ask["lines"]`, each said by its owner:
+    what it says up the pipe. The daemon's tests run it with its real
+    names, under a bare `PATH` (#2054)."""
     said = []
     start = ask["start"]
 
@@ -6625,6 +6701,8 @@ def _talk(ask):
                 asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER})
 
         t = Talker(start, llm, None, out)
+        if ask.get("pack"):
+            t.packed(ask["pack"])
         me = {"kind": "account", "id": start.get("owner", "")}
         for line in ask["lines"]:
             await t.heard(me, "Aaron", line)
@@ -6914,6 +6992,64 @@ def _barge_tests():
                 sys.modules[n] = mod
 
 
+def _pack_tests():
+    """A talker joins before its pack is read (#2284): a turn heard before
+    the pack waits for it, then is answered from it; one whose pack doesn't
+    come in time is left to the session ("One sec."), never answered
+    without it."""
+    me = {"kind": "account", "id": "acc_a"}
+    start = {"name": "Chief", "character": "chr_1", "owner": "acc_a", "talk": 3, "pack_later": True}
+    pack = {"type": "talker.pack", "talk": 3, "prefix": "You're Chief.", "tokens": 4, "tools": [{"name": ACT}]}
+
+    def talker(said):
+        llm = FakeLlm()
+        llm.word, llm.act = "", ""
+
+        def out(m):
+            said.append(m)
+            if m.get("type") == "talker.act":  # posted, as the daemon answers one that went in
+                asyncio.get_running_loop().call_soon(t.act_done, {"type": "talker.act.done", "id": m["id"], "ok": True, "say": LATER})
+
+        t = Talker(start, llm, None, out)
+        return t
+
+    def lines(said):
+        return [m["item"]["text"] for m in said if m.get("type") == "item"]
+
+    async def run():
+        # Its pack comes while the turn is held: answered from it.
+        said = []
+        t = talker(said)
+        assert not t.pack_ready.is_set() and t.pack == "" and t.tools is None
+        turn = asyncio.ensure_future(t.heard(me, "Aaron", "Chief, are you there?", pushed=True))
+        await asyncio.sleep(0.05)
+        assert not t.llm.prompts and not said, "held for its pack"
+        t.packed(pack)
+        await turn
+        assert (t.llm.prefix, t.pack, t.tools) == ("You're Chief.", "You're Chief.", [{"name": ACT}])
+        assert len(t.llm.prompts) == 1, "answered once, with its pack"
+        assert lines(said) == ["I'm here. What do you need?"], said
+        t.packed({**pack, "prefix": "another"})
+        assert t.pack == "You're Chief.", "its pack comes once"
+
+        # No pack in time: handed on, and the call hears "One sec.".
+        said = []
+        t = talker(said)
+        t.pack_wait = 0.05
+        await t.heard(me, "Aaron", "Chief, what's left on the board?", pushed=True)
+        assert not t.llm.prompts, "never answered without its pack"
+        acts = [m for m in said if m.get("type") == "talker.act"]
+        assert len(acts) == 1 and acts[0]["request"] == "Chief, what's left on the board?", said
+        assert lines(said) == [LATER], said
+
+        # A talker started with its pack (a test's, or an older daemon's)
+        # never waits.
+        t = Talker({"name": "Chief", "prefix": "You're Chief."}, FakeLlm(), None, [].append)
+        assert t.pack_ready.is_set() and await t.pack_in()
+
+    asyncio.run(run())
+
+
 def _late_tests():
     """A session's answer that comes late (#2218), replayed as on Aaron and
     Jake's call of 2026-12-11: asked, handed on, then the two of them talk
@@ -7168,6 +7304,25 @@ def _worker_tests():
         assert tr.talker is None and said == [{"type": "quiet"}], said
         await tr.quiet()
         assert said == [{"type": "quiet"}], "quiet twice says it once"
+        # Its pack (#2284) goes to the talker of its talk, joining or on,
+        # with the call's names; one for a talker not yet made waits for it.
+        start = {"name": "Chief", "talk": 3, "pack_later": True}
+        pack = {"type": "talker.pack", "talk": 3, "prefix": "You're Chief.", "vocab": ["Freight gantries"]}
+        tr.vocab = []
+        tr.joining = t = worker.talking.Talker(start, worker.talking.FakeLlm(), None, said.append)
+        tr.packed({**pack, "talk": 2})
+        assert not t.pack_ready.is_set() and tr.pack_in["talk"] == 2, "an earlier talk's"
+        tr.packed(pack)
+        assert t.pack_ready.is_set() and t.pack == "You're Chief." and tr.pack_in is None
+        assert tr.vocab == ["Freight gantries"]
+        tr.joining, tr.talker = None, None
+        tr.packed({**pack, "talk": 4})
+        assert tr.pack_in["talk"] == 4, "kept for talk 4's talker, about to be made"
+        tr.pack_in = None
+        n = tr.n_talks
+        await tr.quiet()
+        assert tr.n_talks > n, "a talker still joining sees it was stopped"
+
         # Asked to hang up (#2230): it left by itself, and ended the call.
         t = worker.talking.Talker({"name": "Chief"}, worker.talking.FakeLlm(), None, said.append)
         t.room = Room()
