@@ -7,7 +7,6 @@
 
 import { sha256 } from "./noise.ts";
 import { evaluate, hex, unhex, verify, deviceId, type Cert, type Revocation } from "./cert.ts";
-import { signText, type DeviceKeys } from "./keys.ts";
 import type { AccountCerts, Roster, TeamRole } from "./team.ts";
 
 export { HOSTED_LABEL } from "../../shared/hosted.ts";
@@ -110,18 +109,6 @@ export function parseOwner(s: string): { team: string } | { account: string } | 
   const [kind, id] = [s.slice(0, i), s.slice(i + 1)];
   if (i < 0 || !token(id)) return null;
   return kind === "team" ? { team: id } : kind === "account" ? { account: id } : null;
-}
-
-/** An owner's device delegates `project` to control's `key`. */
-export async function signDelegation(project: string, owner: string, key: string, keys: DeviceKeys): Promise<Delegation> {
-  const d: Delegation = { project, owner, key, at: Date.now(), by: keys.id, sig: "" };
-  return { ...d, sig: await signText(keys, delegationBody(d)) };
-}
-
-/** An owner's device takes a delegation back. */
-export async function signRevoke(d: Delegation, keys: DeviceKeys): Promise<DelegationRevoke> {
-  const r: DelegationRevoke = { project: d.project, delegation: await delegationId(d), at: Date.now(), by: keys.id, sig: "" };
-  return { ...r, sig: await signText(keys, revokeBody(r)) };
 }
 
 /** Who may sign for a project, as this browser holds them: a team's

@@ -26,7 +26,7 @@ import {
 } from "./e2e/keys.ts";
 import { newKeyPair } from "./e2e/noise.ts";
 import { controlBlockGrants, controlIssues, controlTokens, gatedTokens, tokenEntry, tokenMode, type BlockGrants, type MachineTokens } from "./e2e/machine-token.ts";
-import { acceptHostedHolding, signDelegation, signRevoke, type Delegation, type DelegationRevoke, type HostedProof } from "./e2e/hosted.ts";
+import { acceptHostedHolding, type Delegation, type DelegationRevoke, type HostedProof } from "./e2e/hosted.ts";
 import { directUrls } from "../shared/hosted.ts";
 import { expiresIn, grantBody, grantRevokeBody, newGrant, newGrantRevoke, passkeyChallenge, type GrantRevoke, type PasskeyAssertion, type ProjectGrant } from "./e2e/run-grant.ts";
 import type { E2ETarget } from "./client";
@@ -1430,20 +1430,6 @@ export class ControlSession {
   /** Control's hosted key and the delegations of this account's projects. */
   async delegations(): Promise<{ key: string; delegations: { id: string; delegation: Delegation; revoke: DelegationRevoke | null; ended?: boolean; by_account: string }[] }> {
     return api("/api/hosted/delegations");
-  }
-
-  /** As an owner, let control enroll hosted machines into `project`
-   * (owned by `team:<id>` or `account:<id>`), signed by this device. */
-  async delegate(project: string, owner: string): Promise<string> {
-    const { key } = await this.delegations();
-    const d = await signDelegation(project, owner, key, this.keys);
-    const r = await api<{ id: string }>("/api/hosted/delegations", { delegation: d });
-    return r.id;
-  }
-
-  /** As an owner, take a delegation back: nothing more enrolls under it. */
-  async undelegate(d: Delegation): Promise<void> {
-    await api("/api/hosted/delegations/revoke", { revoke: await signRevoke(d, this.keys) });
   }
 
   // ---- the standing project grant for runs (M211), kept by the platform
