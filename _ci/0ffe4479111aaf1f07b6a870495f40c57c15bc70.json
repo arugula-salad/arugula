@@ -3,7 +3,7 @@
   "commit": "0ffe4479111aaf1f07b6a870495f40c57c15bc70",
   "branch": "main",
   "state": "green",
-  "at": "2026-12-16T17:58:55Z",
+  "at": "2026-12-16T18:05:48Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -23,9 +23,9 @@
         },
         {
           "name": "suite-changed",
-          "id": 153649344259,
+          "id": 153667240755,
           "conclusion": "success",
-          "url": "https://github.com/arugula-salad/arugula/actions/runs/49862089729/job/153649344259"
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/49865170240/job/153667240755"
         }
       ]
     },
