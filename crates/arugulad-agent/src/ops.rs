@@ -740,7 +740,8 @@ async fn move_here(id: &str, l: &crate::conversations::Live) -> Result<(), ApiEr
 /// A new tab in `dir` whose pane's shell runs `command` (a resume, checked
 /// by [`resume_here`]), named after the conversation's `title`. The shell
 /// is interactive, so the agent is found where the person's own terminal
-/// finds it (Arugula #2075).
+/// finds it (Arugula #2075), and stays in the pane after it, with the agent
+/// in front of it as one typed there would be (Arugula #2330).
 async fn resume_in_pane(
     app: &App,
     title: &str,

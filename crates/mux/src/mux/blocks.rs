@@ -22,7 +22,8 @@ enum Session {
 
 impl Daemon {
     /// `arugula run`: a new tab (or a split) running a command. An `agent`'s
-    /// runs in an interactive shell ([`super::Api::RunAgent`]).
+    /// runs in an interactive shell that carries on after it
+    /// ([`super::Api::RunAgent`]).
     pub(super) fn run_command(&mut self, req: RunRequest, agent: bool) -> Result<PaneId, String> {
         let from = req.from_pane.filter(|p| self.panes.contains_key(p));
         let work = self.typed_work(&req.project, &req.issue, req.split, req.session.as_deref(), from)?;
@@ -60,9 +61,10 @@ impl Daemon {
             let spawn = match host {
                 // Not this host's directory: the guest's, if one was asked for.
                 Some(_) => self.config.guest_run(0, req.cwd.clone().map(PathBuf::from), command),
-                None => self.config.run_only(0, cwd, command, agent),
+                None if agent => self.config.agent_then_shell(0, cwd, command),
+                None => self.config.run_only(0, cwd, command),
             };
-            (spawn, Some(command.clone()))
+            (spawn, Some(command.clone()), agent && host.is_none())
         });
         self.next_host = host;
         self.next_owner_tab = req.vm_tab;

@@ -668,8 +668,9 @@ struct Daemon {
     next_block: Option<(BlockType, serde_json::Value)>,
     /// Why the last block failed to start, for `open_block` to report.
     last_block_error: Option<String>,
-    /// The next pane an intent spawns runs this instead of a shell.
-    next_spawn: Option<(Spawn, Option<String>)>,
+    /// The next pane an intent spawns runs this instead of a shell, and
+    /// whether it ends in one (an agent's, Arugula #2330).
+    next_spawn: Option<(Spawn, Option<String>, bool)>,
     /// ...and runs it on this machine.
     next_host: Option<MachineId>,
     /// ...which belongs to the new pane's tab, not the pane.

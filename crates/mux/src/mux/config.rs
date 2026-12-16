@@ -249,14 +249,23 @@ impl Config {
         Spawn { args, ..shell }
     }
 
+    /// Arugula #2330: an agent's resume (Continue here's `claude --resume
+    /// <id>`, its words checked by its caller), run as a restart resumes
+    /// one ([`Self::argv_then_shell`]): its own foreground job of an
+    /// [`interactive`] shell, which carries on in the pane once it ends.
+    /// Run by itself, the shell `exec`s it and it reads as no agent in
+    /// front (#376), so its permission prompts never offered the hooks;
+    /// and Restart Claude, once they're in, needs a shell to start it
+    /// again in.
+    pub(super) fn agent_then_shell(&self, pane: PaneId, cwd: PathBuf, command: &str) -> Spawn {
+        let argv = command.split_whitespace().map(str::to_owned).collect();
+        self.argv_then_shell(pane, cwd, Run::Argv(argv), true)
+    }
+
     /// Run `command` by itself (`arugula run`): the pane holds when it
-    /// ends, so its output and exit code can still be read. An `agent`'s
-    /// (Continue here) in an [`interactive`] shell.
-    pub(super) fn run_only(&self, pane: PaneId, cwd: PathBuf, command: &str, agent: bool) -> Spawn {
+    /// ends, so its output and exit code can still be read.
+    pub(super) fn run_only(&self, pane: PaneId, cwd: PathBuf, command: &str) -> Spawn {
         let mut args = self.shell_args.clone();
-        if agent {
-            interactive(&mut args, &self.shell);
-        }
         match Dialect::of(&self.shell) {
             // Its exit code is the program's (`$LASTEXITCODE`), or 1 when a
             // cmdlet failed, as `sh -c` gives the last command's.
