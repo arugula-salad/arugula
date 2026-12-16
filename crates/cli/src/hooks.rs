@@ -83,7 +83,9 @@ const PLUGIN_TOOLS: &str = "mcp__plugin_arugula_arugula__";
 /// the prefix, so each is one subcommand and never `Bash(arugula:*)`. `hosts`
 /// `shares` and `links` are exact, with no `:*`: `hosts add|rm|token|revoke`,
 /// `shares revoke` and `links revoke` change things. `attention` sets attention, so it is in
-/// neither tier.
+/// neither tier. `arugula fs` and `read_file` read files with no prompt, but
+/// never logins, keys or Arugula's own state (`fs::CREDENTIALS` in the mux
+/// crate; arugulad's `tests/integration/reads_refused.rs` pins them).
 const READ_RULES: &[&str] = &[
     "Bash(arugula ls:*)",
     "Bash(arugula describe:*)",

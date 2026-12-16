@@ -98,6 +98,16 @@ deploys, passkeys, and changing a team's members
 ([docs/cli.md](docs/cli.md#signing-in-to-arugula-cloud)). `arugula logout`
 ends it.
 
+**Agents read files without asking, but not your logins.** `arugula hooks
+install` lets Claude Code use `arugula fs` and MCP's `read_file` with no
+permission prompt. Neither reads your usual logins and keys (`~/.ssh`,
+cloud and gh logins, Claude Code's login file and the like), Arugula's
+config directory with the CLI's session in it, or the daemon's state
+directory, by any path, link or `..`
+([docs/cli.md](docs/cli.md#what-agents-read-without-asking) lists them).
+An agent that runs commands in a terminal, which asks unless you allowed
+it, reads them as you can.
+
 **Known and accepted:** the update to 0.66.0 doesn't rotate the local
 sign-in token, so a token that could have reached another local port
 through the old cookie keeps working. To make a new one, delete
