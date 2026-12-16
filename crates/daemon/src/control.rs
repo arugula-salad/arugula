@@ -5546,7 +5546,7 @@ pub(crate) mod tests {
                     let mut v = serde_json::json!({ "approved": true, "joined": joined });
                     let lock: JoinLockInfo =
                         serde_json::from_slice(&std::fs::read(f.state_dir.join(JOIN_LOCK)).unwrap()).unwrap();
-                    let secret = lock.code.as_deref().and_then(|w| cert::split_join_code(w).unwrap().1);
+                    let secret = lock.code.as_deref().and_then(|w| w.split_once('.')).map(|(_, s)| s.to_owned());
                     match (f.add, secret) {
                         (Add::CodeOnly, _) => {}
                         (Add::Wrong, _) => {

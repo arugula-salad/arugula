@@ -143,79 +143,45 @@ These limit a stolen token or session; they don't stop control. That's the
 trade aru-141 made: signing in is enough to reach your machines, with no
 device to approve, in exchange for trusting control with them.
 
-## Device keys
+## Device keys, retired
 
-**Device keys decide who reaches a machine; passkeys decide what a person
-meant.** Since #1004 nothing makes a new browser, phone, app window or
-recovery code a device: what follows is how devices made before, and the
-machines that check them, still work until the key code goes (#1007).
+**Machine tokens decide who reaches a machine; passkeys decide what a
+person meant.** Device keys did the first job until #1007: each browser,
+phone, terminal, desktop app window and machine had a key pair, and a
+machine let in only keys whose certificates chained back to the account's
+first device (the *root*)
+([aru-056](decisions/aru-056-trust-is-a-chain-of-device-approvals.md)).
+Since aru-141 control decides who reaches a machine, and the device code
+is going in steps:
 
-Each browser, phone, terminal, desktop app window and machine you use has
-a key pair of its own. When a machine joins your account it pins the
-account's first device (the *root*), and from then on it lets in only keys
-whose certificates chain back to that root, each signed by a device the
-account already had. The machine checks the chain itself; control stores
-and hands out the certificates but holds no key, so it can't add a reader
-([aru-055](decisions/aru-055-control-can-refuse-service-but-can-t-read.md),
-[aru-056](decisions/aru-056-trust-is-a-chain-of-device-approvals.md)).
-That's their whole job: who may open a channel to a machine, and who may
-add or remove a device.
+- **Machines** (#2308): a device's key alone gets in nowhere, a browser's,
+  a CLI's or another machine's, and no block grant a device signed counts.
+  A machine that pinned an account's root loads as joined on control's
+  word. A hosted box takes its delegation on control's word.
+- **The CLI** (#2308) signs in with a session only; `--device` is gone.
+- **The web client and desktop app** (#2309) make and keep no device key,
+  and delete the ones a browser from before kept.
+- **Standing run grants** (#2309): a v1 grant, signed with a browser's
+  device key, and a device's revoke count on no box. Both still parse, for
+  the history the platform keeps ([Runs on hosted
+  machines](#runs-on-hosted-machines-the-standing-project-grant)).
+- **Still there:** control stops issuing and approving devices and drops
+  their tables in #2310. `crates/e2e` keeps the certificate chain, roster
+  signing and the other device code that control and the daemon's join and
+  team refresh still call, until #2334 takes them out.
 
-They don't say you meant anything. Approving a deploy, granting a project
-standing runs and changing a team's owners each take a passkey: one
+Passkeys do the second job, unchanged: approving a deploy, granting a
+project standing runs and changing a team's owners each take one
 user-verified assertion over the action's bytes, whatever device you're on
 ([aru-126](decisions/aru-126-device-keys-are-the-machine-plane-s-passkeys-approve.md)).
 An agent has no passkey, so it never approves those. Adding or removing a
-passkey takes another of yours, and no device signs for it either (DK11);
-only an account's first passkey may be vouched for by one of its browsers
+passkey takes another of yours
 ([Page-only actions](#page-only-actions-need-a-browser-and-a-passkey)).
 
-| Kind | What it is | Reaches your machines | First device | May approve a new |
-|---|---|---|---|---|
-| `browser` | control's page in a browser or on a phone, including keys a passkey re-derives ([aru-061](decisions/aru-061-a-passkey-with-prf-is-a-device-one-wherever-it-syncs.md)) | yes | yes | anything |
-| `cli` | `arugula login --device` in a terminal, before the CLI dropped it (#1007); plain `arugula login` signs in with a session since #998, and isn't a device | yes | older accounts only | CLI, machine |
-| `app` | the desktop app's window | yes | no | app, CLI, machine |
-| `recovery` | a code on paper from your first sign-in | no | no | one browser, CLI or app, then it's spent; never a machine |
-| `daemon` | a machine | it's what's reached | no | nothing |
-
-Removing a device follows the same line: only a browser whose every link
-back to the root is a browser (or a recovery code) removes a browser, a
-phone or a recovery code; a CLI or the app removes CLIs, apps and machines.
-On a team's machines, only such a browser or the app makes an editor or an
-owner, never a CLI (the app keeps this, as DK7 decided).
-
-**Why your CLI can't approve a browser.** The CLI's key is a file
-(`~/.config/arugula/cli-key`) that any program you run can read, agents
-included, and the app's keys reach its window through a loopback port that
-any program on the computer can listen on. If either could approve a
-browser, an agent on one machine could make itself one. Then it could
-approve more browsers, mint recovery codes, remove your real browsers and,
-on team machines, make owners, and nothing you still hold could take it
-back out, since only a browser removes a browser. Held to CLIs and
-machines, a stolen CLI key can do what it already could (reach your
-machines), and everything it adds is something your browser can see and
-remove. A browser's keys aren't out of a program's reach either (they sit
-in the browser's profile), but they take more than reading a file. Your
-machines enforce this themselves (`Kind::certifies`, `Trust::evaluate` in
-`crates/e2e/src/cert.rs`), and control refuses such an approval first
-(`needs_browser`).
-
-**Getting back in** (before #1004; the page no longer offers either).
-Recovery codes let in one device each and keep your
-machines joined ([Recovery](#keys)). With no device and no code left, a
-fresh GitHub sign-in starts a device reset: 48 hours any device can cancel,
-then a new root, so each machine has to be joined again on the machine
-([aru-119](decisions/aru-119-an-account-can-reset-its-devices-from-a-fresh-github-sign-in.md)).
-It removes your passkeys too when its warning reached a verified address
-([below](#page-only-actions-need-a-browser-and-a-passkey)), so after a total
-loss one reset brings both back. Passkeys alone have their own way back, a passkey reset, which leaves
-devices and machines alone ([Page-only actions](#page-only-actions-need-a-browser-and-a-passkey)).
-
-Joining a machine and approving a new browser carry a secret control never
-sees, so control can't swap in a key of its own
-([aru-058](decisions/aru-058-a-machine-s-join-link-carries-a-secret-the-account-isn-t.md),
-[aru-059](decisions/aru-059-a-new-browser-shows-a-code-without-its-answer-it-asks-to.md)).
-The rest of this page has the details.
+The sections below that describe device certificates, rosters signed by
+devices, recovery codes and approving a device are the design as it was:
+what older records in control's tables and the code #2334 removes still
+mean.
 
 ## Summary
 
@@ -1169,17 +1135,16 @@ It's S37's standing grant with a project as its resource.
   `revoke` send you to the page. The platform's project settings show it,
   and offer it once the project has a hosted workspace.
 - **Before DK6: v1.** An owner's browser or phone, one that's a browser
-  all the way back to its account's root (`Owners::browser_signed`), signed
-  `arugula project grant v1` (the same lines, `by <device>` in place of the
-  account) with its device key, and revoked with `arugula project grant
-  revoke v2`. The platform takes neither now (a page loaded before gets
-  `old_grant`: reload). The v1 grants it holds still go to the machines,
-  which check them as before, until they expire; DK8 (#389) drops those
-  checks once the last has. A device key could still sign a v1 the
-  platform won't take, so a machine bounds every grant itself: none made
-  ahead of its clock (10 minutes' slack), none that never expires or lasts
-  over 366 days, and no v1 at all from 2027-11-02T00:00:00Z
-  (`project_grant::V1_LAST_MS`). A passkey revoke is checked at its own
+  all the way back to its account's root, signed `arugula project grant
+  v1` (the same lines, `by <device>` in place of the account) with its
+  device key, and revoked with `arugula project grant revoke v2`. The
+  platform takes neither now (a page loaded before gets `old_grant`:
+  reload), and since device keys went (#1007, #2309) no machine counts
+  either: a v1 is refused as unsigned, and a device's revoke takes nothing
+  back. None was live by then. Both still parse, for the history the
+  platform keeps. A machine bounds every grant itself: none made ahead of
+  its clock (10 minutes' slack), and none that lasts over 366 days. A
+  passkey revoke is checked at its own
   time (not ahead of the machine's clock), against the passkey log of any
   of the project's people the machine pinned: a paused machine that hears
   it after its signer removed that passkey, or left, still takes it.

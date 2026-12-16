@@ -1117,17 +1117,12 @@ fn join() -> Example {
 #[serde(tag = "check", rename_all = "snake_case", deny_unknown_fields)]
 enum MoveIn {
     SignedFor { r#move: String, daemon: String, by: String },
-    OwnerTakesOut { r#move: String, daemon: String, roster: String, certs: BTreeMap<String, Account> },
 }
 
 fn run_move(ctx: &Ctx, v: &Value) -> anyhow::Result<Value> {
     Ok(match input::<MoveIn>(v)? {
         MoveIn::SignedFor { r#move, daemon, by } => {
             json!({ "ok": ctx.get::<Move>(&r#move)?.signed_for(&daemon, &ctx.get(&by)?) })
-        }
-        MoveIn::OwnerTakesOut { r#move, daemon, roster, certs } => {
-            let certs = account_certs(ctx, &certs)?;
-            json!({ "ok": ctx.get::<Move>(&r#move)?.owner_takes_out(&daemon, &ctx.get(&roster)?, &certs) })
         }
     })
 }
@@ -1140,20 +1135,12 @@ fn moves() -> Example {
         "A joined machine moved into a team, between teams, or back to its account: signed for that daemon and \
          that time by a device that approves, so control can neither make one up nor replay an old one (the \
          daemon takes only a move newer than its last). signed_for: by the certificate named (trusted is the \
-         daemon's other check). owner_takes_out (#332): one of the team's owners, by a device trusted now from \
-         the root the roster lists, taking a machine out of the team back to its own account; never into a team.",
-        &["arugula_e2e::team::Move::signed_for", "arugula_e2e::team::Move::owner_takes_out"],
+         daemon's other check).",
+        &["arugula_e2e::team::Move::signed_for"],
     )
-    .shapes(
-        &format!(
-            "check: signed_for (move, daemon, by: a certificate's label) or owner_takes_out (move, daemon, roster: \
-             a label, {CERTS_SHAPE})"
-        ),
-        "ok",
-    );
+    .shapes("check: signed_for (move, daemon, by: a certificate's label)", "ok");
     let alice = person(&mut ex, "alice", 1);
-    let bob = person(&mut ex, "bob", 2);
-    let mallory = person(&mut ex, "mallory", 3);
+    person(&mut ex, "mallory", 3);
     let pin: TeamPin = serde_json::from_value(pin_of(&alice)).unwrap();
     let daemon = "d30b9802b6365451";
     let sign = |who: &Person, team: Option<&TeamPin>, at| Move {
@@ -1167,12 +1154,6 @@ fn moves() -> Example {
     ex.object("into-team-dropped", &Move { team: None, ..into.clone() });
     ex.object("into-time-changed", &Move { at: 5_001, ..into.clone() });
     ex.object("out-by-alice", &sign(&alice, None, 7_000));
-    ex.object("out-by-bob", &sign(&bob, None, 7_000));
-    ex.object("out-by-mallory", &sign(&mallory, None, 7_000));
-    ex.object(
-        "roster",
-        &roster(1, 1_000, vec![member(&alice, TeamRole::Owner), member(&bob, TeamRole::Editor)], &alice.keys),
-    );
     let s = |ex: &mut Example, about: &str, m: &str, d: &str, by: &str, ok: bool| {
         ex.case(about, json!({ "check": "signed_for", "move": m, "daemon": d, "by": by }), json!({ "ok": ok }));
     };
@@ -1182,25 +1163,6 @@ fn moves() -> Example {
     s(&mut ex, "control drops the team from it", "into-team-dropped", daemon, "alice", false);
     s(&mut ex, "control changes its time", "into-time-changed", daemon, "alice", false);
     s(&mut ex, "alice moves it back to her account", "out-by-alice", daemon, "alice", true);
-    let certs =
-        json!({ "alice": { "certs": ["alice"] }, "bob": { "certs": ["bob"] }, "mallory": { "certs": ["mallory"] } });
-    let o = |ex: &mut Example, about: &str, m: &str, ok: bool| {
-        ex.case(
-            about,
-            json!({ "check": "owner_takes_out", "move": m, "daemon": daemon, "roster": "roster", "certs": certs }),
-            json!({ "ok": ok }),
-        );
-    };
-    o(&mut ex, "the team's owner takes bob's machine out", "out-by-alice", true);
-    o(&mut ex, "an editor can't", "out-by-bob", false);
-    o(&mut ex, "nor an outsider", "out-by-mallory", false);
-    o(&mut ex, "nor may the owner move it into a team this way", "into-by-alice", false);
-    ex.case(
-        "the owner's move, with control handing out another root's certificates for her",
-        json!({ "check": "owner_takes_out", "move": "out-by-alice", "daemon": daemon, "roster": "roster",
-                "certs": { "alice": { "certs": ["mallory"] } } }),
-        json!({ "ok": false }),
-    );
     ex
 }
 
