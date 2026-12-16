@@ -8,20 +8,17 @@ import type { Client } from "../client";
 import type { InviteRequest, Invited, PaneId, Presence, Role, SessionId } from "../../shared/proto";
 import { roleLabel } from "./roles";
 import type { MenuItem } from "../../shared/ui/menu";
-import { keyChanged, keyChangeSeen, personPin, pinPerson, verifyPerson, type ControlSession } from "../control";
-import { readVerifyCode, verifyWords } from "../e2e/words.ts";
+import type { ControlSession } from "../control";
 import { setSignedIn } from "../signed-in";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { useBackdropClose } from "../../shared/ui/modal";
-import { Time } from "../../shared/ui/time";
 import { CopyText } from "../../shared/ui/copy";
 import { countView } from "../../shared/telemetry";
-import { canScan, Scanner } from "./scan";
 import { useEscape } from "../../shared/keys";
 import { colorOf } from "../../shared/chat/avatar";
 import { ShareLinks } from "./share-links";
 import { secretsWarned, shareOpen } from "../hints/private";
-import { CheckIcon, EditIcon } from "../../shared/ui/icons";
+import { EditIcon } from "../../shared/ui/icons";
 import { openSessionProject } from "./project-dialog";
 
 /** Control mode (M19): people are accounts there, and links go through it.
@@ -242,72 +239,15 @@ interface Grant {
   root?: string;
 }
 
-/** Someone on control, as `control.person` finds them. */
-interface Person {
-  account: string;
-  name: string;
-  root: string;
-}
-
 /** Someone control found by their login or name: with no root when they
- * have no device key (aru-141, #1004), shared with on control's word. */
+ * have no device key (aru-141, #1004). Shared with on control's word
+ * either way (#2309). */
 interface Found {
   account: string;
   name: string;
   root: string | null;
 }
 
-
-/** #763: verify someone you share with, if you want to: scan the code in
- * their Machines, or compare its words. Off the main path:
- * sharing pins their key on first use either way. */
-function VerifyPerson({ who, done, close }: { who: Person; done: () => void; close: () => void }) {
-  const [words, setWords] = useState<string[]>([]);
-  const [scanning, setScanning] = useState(false);
-  const [err, setErr] = useState("");
-  useEffect(() => {
-    void verifyWords(who.account, who.root).then(setWords);
-  }, [who.account, who.root]);
-  const ok = () => {
-    verifyPerson(who.account, who.root);
-    done();
-  };
-  return (
-    <div class="share-verify" data-verify={who.account}>
-      <p>
-        Scan the code in {who.name}'s <i>Machines</i>, or check it shows these words:
-      </p>
-      <p class="share-verify-words" data-verify-words>
-        {words.join(" ")}
-      </p>
-      {scanning ? (
-        <Scanner
-          accept={(t) => {
-            const c = readVerifyCode(t);
-            if (!c) return false;
-            if (c.account === who.account && c.root === who.root) ok();
-            else setErr(`That code isn't the key Arugula cloud gave for ${who.name}. Don't share with them here.`);
-            return true;
-          }}
-          close={() => setScanning(false)}
-        />
-      ) : null}
-      {err ? <p class="share-warning">{err}</p> : null}
-      <div class="prompt-buttons">
-        <button class="secondary" onClick={close}>Cancel</button>
-        {canScan() && !scanning ? (
-          <button class="secondary" data-verify-scan onClick={() => setScanning(true)}>
-            Scan their code
-          </button>
-        ) : null}
-        <button class="primary" data-verify-match onClick={ok}>
-          The words match
-        </button>
-      </div>
-      <p class="dim">Inviting them to a team by link doesn't trust Arugula cloud at all.</p>
-    </div>
-  );
-}
 
 /** #663: granted logins seen on several devices, and tagged devices refused (none from an older daemon). */
 interface Callers {
@@ -345,11 +285,6 @@ export function ShareDialog({ client }: { client: Client }) {
   const [history, setHistory] = useState(false);
   const [err, setErr] = useState("");
   const [secrets, setSecrets] = useState<{ pane: PaneId; kinds: string[] }[]>([]);
-  // Control mode (#763): someone whose key isn't the one first shared
-  // with, stopped; and someone being verified, with what to do after.
-  // `who` as the warning names them; `then`, what goes ahead once verified.
-  const [changed, setChanged] = useState<{ p: Person; who: string; first?: number; seen: number; then?: () => void } | null>(null);
-  const [verifying, setVerifying] = useState<{ p: Person; then?: () => void } | null>(null);
   // An invite (#233): what the notification says, and how it went.
   const [note, setNote] = useState("");
   // Where it opens, and whether their window follows ours (#1473).
@@ -416,36 +351,6 @@ export function ShareDialog({ client }: { client: Client }) {
   // A read-only link is ended under Links and guests (ShareLinks), not here:
   // it has no role to change.
   const mine = shared.filter((g) => !g.principal.startsWith("link:"));
-  // The root a grant to an account holds, or this browser's pin for them.
-  const rootOf = (g: Grant) => g.root ?? personPin(g.principal.slice("account:".length))?.root;
-  // #763: a person whose key changed: control named another root than
-  // the one pinned here (seen on a share), or this machine's grant holds
-  // another. Then the key they'd be verified with, and the dates.
-  const keyState = (g: Grant): { root: string; first?: number; seen: number } | null => {
-    if (!g.principal.startsWith("account:")) return null;
-    const account = g.principal.slice("account:".length);
-    const pin = personPin(account);
-    if (!pin) return null;
-    const seen = keyChanged(account);
-    if (seen) return { root: seen.root, first: pin.at, seen: seen.at };
-    if (g.root && g.root !== pin.root) return { root: g.root, first: pin.at, seen: keyChangeSeen(account, g.root) };
-    return null;
-  };
-  const verified = (g: Grant) => {
-    if (!g.principal.startsWith("account:") || keyState(g)) return false;
-    const p = personPin(g.principal.slice("account:".length));
-    return !!p?.verified && p.root === rootOf(g);
-  };
-  // The warning for someone in the list, and what goes ahead once they're
-  // verified: the grant, at `role`, with the key verified.
-  const warnFor = (g: Grant, k: { root: string; first?: number; seen: number }, role: Role = g.role) =>
-    setChanged({
-      p: { account: g.principal.slice("account:".length), name: g.name, root: k.root },
-      who: g.name,
-      first: k.first,
-      seen: k.seen,
-      then: () => void set(g.principal, role, true, { root: k.root, name: g.name }),
-    });
   const set = async (principal: string, r: Role | null, withHistory = true, extra: Record<string, string> = {}) => {
     const res = await client.request(OPS["acl.set"].method, opPath("acl.set"), { session, principal, role: r, history: withHistory, ...extra });
     if (!res.ok) setErr((await res.json<{ error?: string }>().catch(() => null))?.error ?? `HTTP ${res.status}`);
@@ -463,7 +368,7 @@ export function ShareDialog({ client }: { client: Client }) {
     const res = await client.request(OPS["invite.send"].method, opPath("invite.send"), { session, who: whom, role, history, note, pane, follow: watch, ...extra } satisfies InviteRequest);
     const body = await res.json<Partial<Invited> & { error?: string }>().catch(() => null);
     if (res.status === 404 && control && client.e2e && !extra.root && !found) {
-      control.person(whom).then((p) => offer(p, whom, true), (x: Error) => setErr(x.message));
+      control.person(whom).then((p) => share(p, true), (x: Error) => setErr(x.message));
       return;
     }
     if (!res.ok || !body?.delivery) {
@@ -489,28 +394,6 @@ export function ShareDialog({ client }: { client: Client }) {
     setAsked(`If ${p.name} isn't in one of your teams, they're asked first. Then it's under ${machine ?? "this machine"} in their host menu.`);
     setWho("");
   };
-  // #763: trust on first use. The first share pins their root in this
-  // browser; after that, a root control names that isn't the one pinned
-  // here, or the one a grant on this machine holds (shared from another
-  // device of yours), stops the share.
-  const offer = async (found: Found, login: string, notify: boolean, go: () => Promise<void> = () => share(found, notify)) => {
-    setChanged(null);
-    setVerifying(null);
-    // No root to pin or check: someone with no device key (aru-141).
-    if (!found.root) return go();
-    const p: Person = { ...found, root: found.root };
-    const held = grants.find((g) => g.principal === `account:${p.account}` && g.root);
-    // A grant on this machine counts as a pin, from when it was made.
-    if (held?.root) pinPerson(p.account, held.root, held.at);
-    const pinned = personPin(p.account);
-    if (pinned && pinned.root !== p.root) {
-      const who = /\s/.test(login) ? p.name : `@${login.replace(/^@/, "")}`;
-      setChanged({ p, who, first: pinned.at, seen: keyChangeSeen(p.account, p.root), then: () => void go() });
-      return;
-    }
-    pinPerson(p.account, p.root);
-    await go();
-  };
   return (
     <div class="prompt-backdrop" {...backdrop}>
       <div class="prompt share-dialog" data-share={session}>
@@ -518,50 +401,19 @@ export function ShareDialog({ client }: { client: Client }) {
         {mine.length ? (
           <ul class="share-list">
             {mine.map((g) => {
-              const k = keyState(g);
-              const account = g.principal.startsWith("account:") ? g.principal.slice("account:".length) : null;
               return (
                 <li key={g.principal} data-grant={g.principal}>
                   <PresenceAvatar p={{ who: g.principal, name: g.name }} />
                   <span class="share-name" title={g.name}>
                     {g.name}
-                    {verified(g) ? (
-                      <span class="share-verified" title="You verified their key" aria-label="verified" data-verified>
-                        {" "}
-                        <CheckIcon size="xs" />
-                      </span>
-                    ) : null}
                   </span>
-                  <select
-                    value={g.role}
-                    onChange={(e) => {
-                      const el = e.target as HTMLSelectElement;
-                      const r = el.value as Role;
-                      // A changed key stops a role change as it stops a share.
-                      if (k) {
-                        el.value = g.role;
-                        warnFor(g, k, r);
-                      } else void set(g.principal, r);
-                    }}
-                  >
+                  <select value={g.role} onChange={(e) => void set(g.principal, (e.target as HTMLSelectElement).value as Role)}>
                     <option value="viewer">{roleLabel("viewer")}</option>
                     <option value="editor">{roleLabel("editor")}</option>
                     <option value="owner">{roleLabel("owner")}</option>
                   </select>
                   <span class="dim" title={g.from ? "Shared from now on: no history" : "Shared with its history"}>
                     {g.from ? "from now" : "history"}
-                  </span>
-                  {/* Always a cell, so Remove lines up whatever is here. */}
-                  <span class="share-key">
-                    {control && account && k ? (
-                      <button class="link share-warning" data-key-changed-row={g.principal} title="Their account key changed" onClick={() => warnFor(g, k)}>
-                        ⚠ new key
-                      </button>
-                    ) : control && account && !verified(g) && rootOf(g) ? (
-                      <button class="link" data-verify-person={g.principal} onClick={() => setVerifying({ p: { account, name: g.name, root: rootOf(g)! } })}>
-                        Verify
-                      </button>
-                    ) : null}
                   </span>
                   <button class="secondary danger small" data-remove-grant={g.principal} onClick={() => setRemoving(g)}>
                     Remove
@@ -617,48 +469,6 @@ export function ShareDialog({ client }: { client: Client }) {
           Unless this machine is in their team, even people who drive ask you before typing in its panes. An owner here owns the
           session, not the machine.
         </p>
-        {changed ? (
-          <div class="share-changed" data-key-changed={changed.p.account}>
-            <p class="share-warning">
-              <b>⚠ {changed.who}'s account key changed since you first shared with them.</b>
-            </p>
-            <p class="dim">
-              {changed.first ? (
-                <>
-                  You first shared <Time at={changed.first} on />.{" "}
-                </>
-              ) : (
-                ""
-              )}
-              Arugula cloud has given a different key since <Time at={changed.seen} on />. Nothing was shared.
-            </p>
-            <div class="prompt-buttons">
-              <button class="secondary" onClick={() => setChanged(null)}>Cancel</button>
-              <button
-                class="primary"
-                data-key-verify
-                onClick={() => {
-                  const c = changed;
-                  setChanged(null);
-                  setVerifying({ p: c.p, then: c.then });
-                }}
-              >
-                Verify {changed.p.name}
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {verifying ? (
-          <VerifyPerson
-            who={verifying.p}
-            close={() => setVerifying(null)}
-            done={() => {
-              const then = verifying.then;
-              setVerifying(null);
-              then?.();
-            }}
-          />
-        ) : null}
         {control && client.e2e
           ? control.teams
               .filter((t) => t.verified && t.role !== null && !mine.some((g) => g.principal === `team:${t.team}`))
@@ -717,7 +527,7 @@ export function ShareDialog({ client }: { client: Client }) {
             const p = who.trim();
             if (!p) return;
             if (control && client.e2e) {
-              control.person(p).then((x) => offer(x, p, false), (x: Error) => setErr(x.message));
+              control.person(p).then((x) => share(x, false), (x: Error) => setErr(x.message));
               return;
             }
             void set(p.includes(":") ? p : `tailnet:${p}`, role, history).then(() => setWho(""));
@@ -759,11 +569,11 @@ export function ShareDialog({ client }: { client: Client }) {
               if (!p) return;
               // A login is a tailnet one here; a name, someone the machine knows.
               if (!(control && client.e2e)) return void invite(p.includes("@") && !p.includes(":") ? `tailnet:${p}` : p);
-              // Control mode: their key checked first, as for Share (#763),
-              // then by name, so a teammate the machine knows is named as
-              // it knows them.
+              // Control mode: by name, so a teammate the machine knows is
+              // named as it knows them; someone with no root (aru-141) is
+              // shared with on control's word.
               control.person(p).then(
-                (x) => offer(x, p, true, x.root ? () => invite(p) : undefined),
+                (x) => void (x.root ? invite(p) : share(x, true)),
                 () => void invite(p),
               );
             }}

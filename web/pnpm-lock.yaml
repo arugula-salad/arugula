@@ -50,9 +50,6 @@ importers:
       fzstd:
         specifier: ^0.1.1
         version: 0.1.1
-      jsqr:
-        specifier: 1.4.0
-        version: 1.4.0
       livekit-client:
         specifier: ^2.26.2
         version: 2.26.2(@types/dom-mediacapture-record@1.0.22)
@@ -492,9 +489,6 @@ packages:
 
   jose@6.3.0:
     resolution: {integrity: sha512-LlJZRLi7aBKfJWPFaikQ28HrxWWDU6a0j6zW0L/N+4rpZ5zdTWuf6QlBwGlsJufZuh/rajqt1Hx4JIZ6LaSqFg==}
-
-  jsqr@1.4.0:
-    resolution: {integrity: sha512-dxLob7q65Xg2DvstYkRpkYtmKm2sPJ9oFhrhmudT1dZvNFFTlroai3AWSpLey/w5vMcLBXRgOJsbXpdN9HzU/A==}
 
   jszip@3.10.2:
     resolution: {integrity: sha512-3l+rb15IOWtUhU0H5MFqES/T6Kh7abYwjosBey/vD6hDt8zoEffkSC5Ws5SGtgVw3gBx2NEbhTeSW1+kWkpyTQ==}
@@ -1080,8 +1074,6 @@ snapshots:
   isarray@1.0.0: {}
 
   jose@6.3.0: {}
-
-  jsqr@1.4.0: {}
 
   jszip@3.10.2:
     dependencies:

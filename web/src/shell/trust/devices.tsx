@@ -1,42 +1,20 @@
 // Machines (M17; the device list went with aru-141, #1004): the account's
 // machines, each with when it was added and who approved it (#759) where
 // this browser holds a device key, its team (*Move to…*, #100), and
-// removing one; hosted machines and runs on cloud workspaces; and the
-// words someone verifying you reads.
+// removing one; hosted machines and runs on cloud workspaces.
 
 import { PasskeyResetWarning } from "./reset";
-import { useEffect, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { Modal } from "../../shared/ui/modal";
 import { shownName, type ControlSession, type DirDaemon } from "../control";
 import { fingerprint, type Cert } from "../e2e/cert.ts";
-import { verifyCode, verifyWords } from "../e2e/words.ts";
 import { directory } from "../hosts";
 import { machinePlace, machineState, placeMeans } from "../ui/hosts";
-import { AddedAt, openPanel, QrCode, since } from "./common";
+import { AddedAt, openPanel, since } from "./common";
 import { HostedMachines } from "./hosted";
 import { RunGrants } from "./run-grants";
 import { WhosePicker } from "./whose";
-
-/** #763: for someone sharing with you who wants to verify it's you: a QR
- * code for their camera, and the same as words for over the phone. From
- * the root this device pinned, not control's word for it. */
-export function VerifyMe({ account, root }: { account: string; root: string }) {
-  const [words, setWords] = useState<string[]>([]);
-  useEffect(() => {
-    void verifyWords(account, root).then(setWords);
-  }, [account, root]);
-  return (
-    <details class="control-older" data-verify-me>
-      <summary>Someone verifying you?</summary>
-      <QrCode text={verifyCode(account, root)} label="QR code to verify your account" />
-      <p class="dim">Or read them these words:</p>
-      <p class="share-verify-words" data-verify-me-words>
-        {words.join(" ")}
-      </p>
-    </details>
-  );
-}
 
 /** Whose a machine in a team is (Arugula #1182), where control asks: the
  * team's, or its owner's also used for the team. It counts at the
@@ -233,7 +211,6 @@ export function Devices({ s, close }: { s: ControlSession; close: () => void }) 
       </button>
       <HostedMachines s={s} />
       <RunGrants s={s} />
-      {s.enrollment && !s.rootMismatch ? <VerifyMe account={s.account} root={s.enrollment.root} /> : null}
       <p class="dim">
         Your name, passkeys and where you're signed in are in{" "}
         <button class="link" data-to-account onClick={openPanel("account")}>

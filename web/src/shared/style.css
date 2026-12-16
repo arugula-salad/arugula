@@ -3613,9 +3613,9 @@ button.agent-image {
 
 .share-list li {
   display: grid;
-  /* Avatar, name, role, history, Verify (or the key's mark), Remove: one
-   * line at the dialog's width, the name giving way. */
-  grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+  /* Avatar, name, role, history, Remove: one line at the dialog's width,
+   * the name giving way. */
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   align-items: center;
   gap: 6px;
 }
@@ -3623,10 +3623,6 @@ button.agent-image {
 .share-name {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.share-key {
   white-space: nowrap;
 }
 
@@ -3670,22 +3666,6 @@ button.agent-image {
 
 .share-warning {
   color: var(--fail);
-}
-
-/* #763: someone's key changed since the first share; verifying someone. */
-.share-changed,
-.share-verify {
-  margin: 8px 0;
-}
-
-.share-verify-words {
-  font: 600 var(--text-title) var(--font-mono);
-  letter-spacing: 0;
-  color: var(--accent);
-}
-
-.share-verified {
-  color: var(--ink-dim);
 }
 
 /* A team's name: a group heading, as h3.control-group (UI audit #174). */
@@ -8243,20 +8223,6 @@ button.thread-quote:hover {
   color: var(--ink-dim);
 }
 
-.control-scan {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-  margin: 8px 0;
-}
-
-.control-scan-video {
-  width: min(320px, 100%);
-  aspect-ratio: 1;
-  object-fit: cover;
-  border-radius: var(--radius-control);
-  background: #000; /* lint: literal — a camera frame is letterboxed in black in every scheme */
-}
 
 .prompt-backdrop:has(.agent-dialog) { padding-top: 16px; }
 .prompt.agent-dialog { box-sizing: border-box; max-height: calc(var(--app-height, 100dvh) - 32px); overflow-y: auto; }
