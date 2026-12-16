@@ -749,6 +749,26 @@ async fn boards_call(c: &Call<'_>, method: Method, path: &str, body: Option<Valu
     c.app().control.cloud(method, path, body.as_ref()).await.map_err(said)
 }
 
+/// The ask just put on row `row`, for a call its asker's character is on
+/// (Arugula #2331): it says the question to its person, when they're on it.
+async fn raised_ask(c: &Call<'_>, view: &BoardView, row: &str) {
+    let Some(me) = c.own_pane() else { return };
+    let Some(session) = arugulad_base::agent_mentions::session_name(c.app(), me).await else { return };
+    let Some(ask) = rows(view).find(|r| r.id == row).and_then(|r| r.ask.as_ref()) else { return };
+    if ask.raised || ask.id.is_empty() || ask.who.is_empty() {
+        return;
+    }
+    arugulad_base::calls::cards::raised(arugulad_base::calls::cards::Card {
+        id: ask.id.clone(),
+        kind: "ask",
+        session,
+        person: Some(ask.who.clone()),
+        text: ask.question.clone(),
+        starts: None,
+        at: std::time::Instant::now(),
+    });
+}
+
 /// Post `ask`, and whether it went in as an approval. A control from
 /// before Arugula #1465 knows no `conversation`, and one from before #2096
 /// no `approval`, and refuses the body ([`unknown_field`]): it's asked
@@ -1971,6 +1991,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
             let wanted = ask.approval;
             let (v, approval) = ask_call(c, &agent_board_row_ask(&a.board, &row.id), ask).await?;
             let view = view_of(v)?;
+            raised_ask(c, &view, &row.id).await;
             let mut line = asked_line(&view, &row.id, &row.item_label());
             if wanted && !approval {
                 line += " Arugula cloud doesn't take approval asks yet, so it went in as a plain ask: don't close its issue before they answer.";
@@ -1996,6 +2017,7 @@ pub(crate) async fn board_write(c: &Call<'_>, kind: &str, a: Value) -> Out {
                 }
                 Err(e) => return Err(said(e)),
             };
+            arugulad_base::calls::cards::gone(&open.id);
             let what = format!("Withdrew the ask on {label}: it left {who}'s Needs you.");
             one_row(&view_of(v)?, &what, &row.id, a.verbose)
         }

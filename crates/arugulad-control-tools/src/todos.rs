@@ -197,6 +197,16 @@ async fn add(c: &Call<'_>, a: AddArgs) -> Out {
     let body = serde_json::to_value(&body).map_err(|e| e.to_string())?;
     let v = c.app().control.cloud(Method::POST, &agent_proposals(&project), Some(&body)).await.map_err(refused)?;
     let p: MachineProposed = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
+    // A call its character is on says it (Arugula #2331).
+    arugulad_base::calls::cards::raised(arugulad_base::calls::cards::Card {
+        id: p.ask.clone(),
+        kind: "todo",
+        session: me.session.clone(),
+        person: None,
+        text: what.clone(),
+        starts: None,
+        at: std::time::Instant::now(),
+    });
     let kept = Kept {
         id: p.ask.clone(),
         project: project.clone(),

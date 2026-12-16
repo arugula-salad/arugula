@@ -44,6 +44,10 @@
 //! `quiet` {left}, and control is told to take it off, as for one that
 //! couldn't join.
 //!
+//! A card the character's session raises for someone on the call, and its
+//! answer, reach the talker too (`talker.card`, [`cards`], Arugula #2331),
+//! which says it.
+//!
 //! While a character asked on waits for the call's worker, the daemon
 //! tells control why (Arugula #2303): the warm-up is still going, or none
 //! finished and the worker builds its own environment, or it's only
@@ -87,6 +91,7 @@ use crate::{
     server::App,
 };
 
+pub mod cards;
 mod later;
 mod summary;
 
@@ -128,6 +133,9 @@ enum Down {
     /// Arugula #2230): the session's name (none: the owner's own call),
     /// whether to end the call for its owner, and the answer.
     Leave(Box<LeaveAsk>),
+    /// A card its character's session raised, or its answer (Arugula
+    /// #2331).
+    Card(Arc<cards::News>),
 }
 
 /// A [`Down::Talk`]: the ask and its character, when it was asked, and
@@ -1524,6 +1532,10 @@ async fn run(
                         if let (Some(line), Some(c)) = (text_only, &speaking_as) {
                             tell_text_only(app, room, c.clone(), line);
                         }
+                        // The cards already waiting on people on the call
+                        // (Arugula #2331).
+                        let owner = app.control.account().unwrap_or_default();
+                        tell_worker = speaking_as.as_ref().and_then(|c| cards::open_for(&c.session, &people, &owner));
                     }
                     Ok(Said::TalkerTextOnly { text }) => {
                         if let Some(c) = &speaking_as {
@@ -1579,6 +1591,11 @@ async fn run(
                         tell_worker = Some(json!({ "type": "talker.leave", "end": end }));
                     }
                     let _ = done.send(answer);
+                }
+                Some(Down::Card(news)) => {
+                    let owner = app.control.account().unwrap_or_default();
+                    let on = speaking_as.as_ref().filter(|_| talker.is_some());
+                    tell_worker = on.and_then(|c| cards::told(&news, &c.session, &people, &owner));
                 }
                 Some(Down::Voice(ask)) => {
                     // Another character's, or none on: its next join reads
