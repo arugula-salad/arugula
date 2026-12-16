@@ -93,6 +93,8 @@ for (const theme of ["dark", "light"] as const) {
     await expect(menu.locator('[data-switch-team="tm_1"]')).toHaveAttribute("aria-current", "true");
     await expect(menu.locator("[data-switch-project]")).toHaveText([/Arugula/, /Site/]);
     await expect(menu.locator("[data-switch-all]")).toBeVisible();
+    // New team…, where you'd look for one (Arugula #2335), with what a team gives as its tooltip.
+    await expect(menu.locator("[data-switch-new-team]")).toHaveText("New team…");
     await page.screenshot({ path: info.outputPath(`team-menu-${theme}.png`) });
 
     // To the Garden team: its project, its avatar, only its project's mark, another color.
@@ -123,3 +125,19 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.locator("[data-goto=projects]")).toBeVisible();
   });
 }
+
+test("Personal alone: the team menu offers New team…, which asks for a name (Arugula #2335)", async ({ page }) => {
+  await reset(page);
+  await page.addInitScript((list) => void ((window as unknown as { __projectList: unknown[] }).__projectList = list), [PROJECTS[0]]);
+  const body = await fixturePage("./app-frame-page.tsx");
+  await page.route(/\/p\/prj_/, (r) => r.fulfill({ contentType: "text/html", body }));
+  await page.goto(`/p/${DEFAULT}/boards`);
+  await brand(page).click();
+  const menu = page.locator("[data-team-menu]");
+  await expect(menu.locator("[data-switch-team]")).toHaveText([/Personal/]);
+  await menu.locator("[data-switch-new-team]").click();
+  const dialog = page.locator("[data-new-team]");
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText("A team shares projects, boards, chat and machines with people you invite.");
+  await expect(dialog.locator("[data-new-team-name]")).toBeFocused();
+});

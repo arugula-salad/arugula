@@ -118,18 +118,19 @@ export function OwnerSettings({ owner }: { owner: string }) {
   return (
     <>
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
+      {/* First where there's no roster (Just you), where a person looks for New team… (Arugula #2335). */}
+      <YourTeams personal={owner === "personal"} />
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
       <OwnerCalls owner={owner} name={name} role={role} />
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
-      <YourTeams personal={owner === "personal"} />
     </>
   );
 }
 
-/** Teams, last on every owner's (Arugula #1709): Make a team…, for a
+/** Teams, on every owner's (Arugula #1709), under Members (#2335): New team…, for a
  * first team or another. For an account in none (#1825), on Just you:
  * `arugulad join` on a machine someone added to their team says it's in
  * already, but that puts the machine in the team, never the account
@@ -151,7 +152,7 @@ function YourTeams({ personal }: { personal: boolean }) {
       ))}
       <p>
         <Button onClick={() => openNewTeam()} data-teams-new>
-          Make a team…
+          New team…
         </Button>
       </p>
       {none && personal && (

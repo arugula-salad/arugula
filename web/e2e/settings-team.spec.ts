@@ -85,8 +85,8 @@ test.use({ viewport: { width: 1280, height: 900 } });
 
 test("a team's owner: a flat list; the roster, saying so when the hub's teams fail, the team's machines, and its Labs flags", async ({ page }) => {
   await open(page, "/settings/team/tm_1");
-  // Its sections in their order, in one list: Project defaults before Labs. None open until one's asked for.
-  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/, /^Teams/]);
+  // Its sections in their order, in one list: Teams under Members (Arugula #2335), Project defaults before Labs. None open until one's asked for.
+  await expect(titles(page)).toHaveText([/^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/]);
   await expect(page.locator('[data-settings-row] > button[aria-expanded="true"]')).toHaveCount(0);
   await expect(section(page, "members")).toBeHidden();
   // Members: the roster, and why it can't be changed here: no ↗ to control's Teams.
@@ -140,7 +140,7 @@ test("Labs: yours to set on Just you, a team's to read for its viewers, and none
   await expect(theirs.locator('[data-labs-flag="studio"]')).toContainText("Not set");
   // Strangers never see Labs.
   await open(page, "/settings/team/tm_1", { flags: kept(false) });
-  await expect(titles(page)).toHaveText([/^Members/, /^Machines/, /^Chat/, /^Project defaults/, /^Teams/]);
+  await expect(titles(page)).toHaveText([/^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/]);
 });
 
 test("Labs whose flags don't load says so, with no ↗ to control's page", async ({ page }) => {
@@ -285,6 +285,8 @@ test("Calls: a team's owner turns calls and transcription on and off and keeps t
 test("Just you: your machines in no team, and no roster", async ({ page }) => {
   await open(page, "/settings/team/personal");
   await expect(row(page, "members")).toHaveCount(0);
+  // Teams leads, where you'd look for New team… (Arugula #2335).
+  await expect(page.locator("[data-settings-row]").first()).toHaveAttribute("data-settings-row", "teams");
   await expect(row(page, "machines")).toHaveAttribute("data-settings-summary", "1 machine · online");
   // No team is the normal case for Personal: every row it has loads (#1707).
   await expect(row(page, "defaults")).toHaveAttribute("data-settings-summary", /^Default project/);
@@ -382,7 +384,7 @@ test("a team's owner invites a person by login or email, sees who's invited, and
   await expect(members.locator('[data-person-invite="inv_dee"]')).toHaveCount(0);
 });
 
-test("Teams is on every team's page, with Make a team…: a second team opens its settings (Arugula #1709)", async ({ page }) => {
+test("Teams is on every team's page, with New team…: a second team opens its settings (Arugula #1709)", async ({ page }) => {
   const made: unknown[] = [];
   await open(page, "/settings/team/tm_1", {
     hub: (p) =>
@@ -416,7 +418,7 @@ test("Teams is on every team's page, with Make a team…: a second team opens it
   await expect(row(page, "members")).toBeVisible();
 });
 
-test("Make a team… on a hub that doesn't take it from the app opens control's Teams", async ({ page }) => {
+test("New team… on a hub that doesn't take it from the app opens control's Teams", async ({ page }) => {
   await page.addInitScript(() => {
     (window as unknown as { opened: string[] }).opened = [];
     window.open = (url?: string | URL) => ((window as unknown as { opened: string[] }).opened.push(String(url)), null);

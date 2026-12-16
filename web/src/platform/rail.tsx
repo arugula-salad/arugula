@@ -35,6 +35,7 @@ import { AccountButton, chatPath, sectionOf } from "./bar";
 import { chatTeam } from "./chat-scope";
 import { currentProject, entryPath, onCurrentProject } from "./current-project";
 import { useInboxCounts } from "./inbox";
+import { openNewTeam, TEAM_GIVES } from "./new-team";
 import { leftAt } from "./goto-source";
 import { ownerKey, owners, type Owner } from "./owners";
 import type { PlatformProject } from "../shared/proto.gen";
@@ -187,8 +188,9 @@ function whose(owner: Owner, project: PlatformProject) {
 
 /** The rail's top (Arugula #2188): the active team's or project's avatar, in
  * Arugula's mark's place. Its menu switches team (to the team's first
- * project, where you left it), or project in this team, or opens every
- * project's list or Arugula's home. */
+ * project, where you left it), or project in this team, makes a new team
+ * (Arugula #2335: where you'd look for one), or opens every project's list
+ * or Arugula's home. */
 function TeamSwitch({ all, owner, project }: { all: Owner[]; owner: Owner; project: PlatformProject }) {
   const who = whose(owner, project);
   const open = (from: HTMLElement) => {
@@ -202,6 +204,7 @@ function TeamSwitch({ all, owner, project }: { all: Owner[]; owner: Owner; proje
         attrs: { "data-switch-team": o.key },
         run: () => o.key !== owner.key && openProject(o.projects[0]!),
       })),
+      { label: "New team…", hint: TEAM_GIVES, attrs: { "data-switch-new-team": "" }, run: () => openNewTeam() },
       { header: owner.kind === "personal" ? "Personal" : owner.name, name: true },
       ...owner.projects.map((p) => ({ label: p.name, current: p.id === project.id, attrs: { "data-switch-project": p.id }, run: () => p.id !== project.id && openProject(p) })),
       "separator",
