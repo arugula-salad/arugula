@@ -2137,28 +2137,26 @@ anyone. Never from the desktop app's window (`sessions.via = app`), and:
   signs, so it doesn't matter which device the page is or which devices
   approved it. The cost, accepted: a stolen session and a stolen synced
   passkey together can add another passkey;
-- an account with none: a browser or a phone of its, one all the way back
-  to the root, signs the account, the new passkey's id and the
-  registration's challenge (`arugula add passkey device v1`), or the
-  session is a GitHub sign-in from the last ten minutes. Either is
+- an account with none: the session is a GitHub sign-in from the last
+  ten minutes. Its browsers and phones no longer sign for it (#2306,
+  ahead of device keys going, #1007); a device's signature a page from
+  before sends (`arugula add passkey device v1`) is ignored, and passkeys
+  added that way earlier stay in the log `by device <id>`. That's
   enough only for an account that never had a passkey (its passkey log is
   empty; for an account made before the log began, also no passkey
   sign-in on record), or once a reset (the passkey reset below, or
   aru-119's device reset) was done since it last had one: GitHub's is
   then logged `by reset` (DK10, #393; aru-119, aru-126). Otherwise control
-  refuses with `reason: "reset"` ("start a passkey reset"). The page says
-  which device it is as it starts; when that one can't sign (no browser,
-  or browsers an app window approved before #1343, which don't count), the
-  page sends the person through GitHub
-  again first, with `prompt=select_account` so GitHub asks rather than
+  refuses with `reason: "reset"` ("start a passkey reset"). When the
+  sign-in is older (`reason: "reauth"`), the page sends the person through
+  GitHub again first, with `prompt=select_account` so GitHub asks rather than
   redirecting by itself. A code that comes back to a browser that didn't
   start that sign-in is still exchanged, and its token revoked, so it
   signs nobody in anywhere;
 - every device of the account gets a push ("A passkey was added to your
-  account") naming the device that signed for a first one, or else how the session
-  signed in and its User-Agent (what a session says its device is is a
-  claim), and the passkey keeps that device, the request's User-Agent and
-  which session it was.
+  account") naming how the session signed in and its User-Agent (what a
+  session says its device is is a claim), and the passkey keeps the
+  request's User-Agent and which session it was.
 
 **Removing a passkey takes another** (DK10, #393, aru-126). A session
 alone can't, or someone holding the GitHub account (or a stolen session)
