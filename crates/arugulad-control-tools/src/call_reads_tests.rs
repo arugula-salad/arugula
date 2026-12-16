@@ -256,6 +256,16 @@ async fn the_calls_thread_or_another_in_the_zone() {
         f.asked()
     );
 
+    // A room in words is this call's (#2319: on Aaron's call of Dec 16 the
+    // LLM sent "this call's", and control refused the path).
+    for (room, thread) in [("this call's", json!("")), ("the call", json!(null)), ("this call", json!("29"))] {
+        let f = control();
+        let t = text(&f, "read_thread", json!({ "room": room, "thread": thread })).await;
+        assert!(t.contains("(issue #2104)"), "{room}: {t}");
+        assert!(f.asked().iter().all(|p| !p.contains(' ') && !p.contains("call'")), "{room}: {:?}", f.asked());
+        assert!(f.asked().iter().any(|p| p.starts_with(&agent_messages(ROOM))), "{room}: {:?}", f.asked());
+    }
+
     let far = messages(room("ob_far", Some(ELSEWHERE), None), vec![post(1, NOW, "Eve", "secret")], vec![]);
     let f = control().on(&agent_messages("ob_far"), far);
     let e = refused(&f, "read_thread", json!({ "room": "ob_far" })).await;
