@@ -312,6 +312,14 @@ struct ChatMessage: Decodable, Identifiable {
     /// as the call, not as a message.
     var isCallItem: Bool { via == "call" }
 
+    /// How many replies its "N replies ›" opens (Arugula #2270), any message's,
+    /// not only a call's item: none with no replies, or at the head of its
+    /// own thread (`thread`, the one shown).
+    func replies(shownIn thread: Int?) -> Int? {
+        guard let n = self.thread?.replies, n > 0, thread != seq else { return nil }
+        return n
+    }
+
     /// An agent's approval card: the platform's message `ask:prp_…`, no author.
     var isProposal: Bool { author == nil && (via ?? "").hasPrefix("ask:prp_") }
 

@@ -275,7 +275,8 @@ private struct FixtureRooms: View {
 }
 
 /// A DM with an ended call (its summary on it, its replies under it), a
-/// message, and a live call Dana is on (Arugula #2251).
+/// message, one with replies under it that open its thread (Arugula #2270),
+/// and a live call Dana is on (Arugula #2251).
 private struct FixtureCallRows: View {
     static let room = #"{"id":"room_dm","kind":"dm","name":"Dana","last":3,"unread":0,"mentions":0,"archived":false,"writable":true,"call":{"people":["acc_dana"],"names":["Dana"]}}"#
     static let messages = #"""
@@ -286,6 +287,8 @@ private struct FixtureCallRows: View {
                  "decisions":[{"text":"Ship the call row in the next TestFlight"}],"questions":[{"text":"Who reviews the iPad layout?"}],"proposals":[]},
       "thread":{"replies":6,"last":1797080900000}},
      {"seq":2,"at":1797081000000,"author":"acc_sam","name":"Sam","text":"Thanks, I'll take the iPad one."},
+     {"seq":4,"at":1797082000000,"author":"acc_dana","name":"Dana","text":"Which simulator do we screenshot on?",
+      "thread":{"replies":3,"last":1797082600000}},
      {"seq":3,"at":1797084000000,"name":"","text":"📞 Call","via":"call",
       "call":{"started_at":1797084000000,"people":["Dana"]},"thread":{"replies":2,"last":1797084100000}}
     ]}
@@ -304,7 +307,11 @@ private struct FixtureCallRows: View {
                             if m.isCallItem {
                                 CallItemView(control: control, room: room, live: LiveChat(control: control), call: .shared, message: m)
                             } else {
-                                MessageView(message: m, continues: false)
+                                MessageView(message: m, continues: false, replies: m.replies(shownIn: nil).map { n in
+                                    AnyView(RepliesLink(count: n, id: "message-replies-\(m.seq)") {
+                                        ChatRoomView(control: control, room: room, live: LiveChat(control: control), title: "Thread", thread: m.seq)
+                                    })
+                                })
                             }
                         }
                     }

@@ -71,23 +71,16 @@ struct CallItemView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("call-item-open")
                 }
-                if !inThread, let t = message.thread, t.replies > 0 {
-                    NavigationLink { thread } label: {
-                        HStack(spacing: 4) {
-                            Text(CallItemSaid.replies(t.replies))
-                            Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
-                        }
-                        .font(Face.mono(12, "Bold"))
-                        .foregroundStyle(Palette.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("call-item-replies")
+                if let n = message.replies(shownIn: inThread ? message.seq : nil) {
+                    RepliesLink(count: n, id: "call-item-replies") { thread }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 16)
         .padding(.top, 10)
+        // A container, so its Join, card and replies keep their own ids.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-item-\(message.seq)")
     }
 
