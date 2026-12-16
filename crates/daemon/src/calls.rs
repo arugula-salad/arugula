@@ -19,11 +19,13 @@
 //!
 //! A character on the call (Arugula #2002) is a mode of the same worker
 //! (`talker.py`): `calls.talk` moves the call's lease to the machine
-//! running the character's session. Here, the daemon builds its talker's
-//! pack and gets the character's token, both as the talker with the call's
+//! running the character's session. Here, the daemon gets the character's
+//! token and builds its talker's pack, both as the talker with the call's
 //! read-only credential ([`Talkers`], registered by
-//! `arugulad-control-tools`), and hands the worker the pack and the token
-//! (`talker.start`). It makes the talker's reads (`talker.read`) the same
+//! `arugulad-control-tools`). The worker gets the token first
+//! (`talker.start`) and joins, while the pack is read; the pack follows
+//! (`talker.pack`, Arugula #2284), and the talker answers nothing without
+//! it. It makes the talker's reads (`talker.read`) the same
 //! way, and its hand-offs to the character's session (`talker.act`,
 //! Arugula #2006): a request heard on the call, posted in the call's room
 //! as the talker. It then watches that post's thread for the session's
@@ -111,7 +113,7 @@ enum Down {
     Lease(String),
     /// Bring this character, found running here, on (`calls.talk`): it
     /// joins when it's ready, however long that takes.
-    Talk(Box<(CallTalkAsk, Character)>),
+    Talk(Box<TalkAsk>),
     /// Take it off (`calls.quiet`).
     Quiet,
     /// Its voice changed (`calls.voice`, Arugula #2057).
@@ -120,6 +122,16 @@ enum Down {
     /// Arugula #2230): the session's name (none: the owner's own call),
     /// whether to end the call for its owner, and the answer.
     Leave(Box<LeaveAsk>),
+}
+
+/// A [`Down::Talk`]: the ask and its character, when it was asked, and
+/// whether the quick check confirmed its zone ([`checked`]).
+#[derive(Debug)]
+struct TalkAsk {
+    ask: CallTalkAsk,
+    c: Character,
+    asked: Instant,
+    zoned: bool,
 }
 
 /// A [`Down::Leave`]: the asking session (none: the owner's own call),
@@ -172,7 +184,9 @@ pub fn can_talk(state_dir: &Path) -> bool {
 /// talker.
 pub trait Talkers: Send + Sync + 'static {
     /// Begin `c`'s talker on `room`'s call, for its owner `owner`, with
-    /// `people` on the call as the worker last saw them: its pack, read.
+    /// `people` on the call as the worker last saw them. Nothing is read
+    /// yet: its pack is read once it's begun ([`TalkerSession::pack`]),
+    /// while it joins (Arugula #2284).
     fn start<'a>(
         &'a self,
         app: &'a App,
@@ -217,8 +231,10 @@ pub trait TalkerSession: Send + Sync + 'static {
     /// Whom its calls to control are made as: the talker, with the call's
     /// read-only credential.
     fn acting(&self) -> Acting;
-    /// Its pack, for `talker.start`: `prefix`, `tokens`, `tools`.
-    fn pack(&self) -> Value;
+    /// Read its pack, for `talker.pack`: `prefix`, `tokens`, `tools`,
+    /// `vocab`. Read as the talker, so what its zone refuses is refused
+    /// here as before (Arugula #2284).
+    fn pack<'a>(&'a self, app: &'a App) -> BoxFuture<'a, Result<Value, String>>;
     /// Answer a `talker.read` (`{id, tool, args}`) with its
     /// `talker.read.done`.
     fn read<'a>(&'a self, app: &'a App, ask: Value) -> BoxFuture<'a, Value>;
@@ -288,7 +304,7 @@ fn spawn(app: &Arc<App>, uv: PathBuf, state: PathBuf, ask: CallTranscribeAsk, mu
             // A talker asked for that it never got to: said in the call.
             while let Ok(d) = rx.try_recv() {
                 if let Down::Talk(talk) = d {
-                    let (ask, c) = *talk;
+                    let TalkAsk { ask, c, .. } = *talk;
                     let off = CallCharacterOff { lease: ask.lease, character: ask.character };
                     tell_failed(&app, &room, off, c, format!("its call worker didn't start: {e}"));
                 }
@@ -317,10 +333,12 @@ pub fn stop(ask: &CallStopAsk) -> OpAnswer {
 /// `calls.talk` (Arugula #2002): bring the character on the call, with the
 /// call's worker here: the running one, under the new lease, or a new one.
 /// What can refuse it fast (its block, its zone) is the answer's `Cant`;
-/// past that it's Done, and the talker joins once its pack is read and the
-/// worker is up, with no limit on a cold start (Arugula #2088). A failure
-/// then is posted in the call's thread ([`Talkers::failed`]).
+/// past that it's Done, and the talker joins once the worker is up, with
+/// no limit on a cold start (Arugula #2088), its pack read meanwhile
+/// (Arugula #2284). A failure then, its pack's too, is posted in the
+/// call's thread ([`Talkers::failed`]).
 pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
+    let asked = Instant::now();
     let state = app.control.state_dir().to_owned();
     if !can_talk(&state) {
         return OpAnswer::Cant { why: "this machine doesn't put characters on calls".into() };
@@ -333,10 +351,13 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
         return OpAnswer::Cant { why: "this machine isn't joined to control".into() };
     };
     let Some(talkers) = TALKERS.get() else { return OpAnswer::Cant { why: "this build has no talkers".into() } };
-    if let Err(why) = checked(talkers.check(app, &c, &owner, &ask.room), TALK_CHECK).await {
-        tracing::info!("call talker for {}: {why}", ask.room);
-        return OpAnswer::Cant { why };
-    }
+    let zoned = match checked(talkers.check(app, &c, &owner, &ask.room), TALK_CHECK).await {
+        Ok(zoned) => zoned,
+        Err(why) => {
+            tracing::info!("call talker for {}: {why}", ask.room);
+            return OpAnswer::Cant { why };
+        }
+    };
     let Some(uv) = uv() else { return OpAnswer::Cant { why: "no uv here".into() } };
     let (tx, rx) = mpsc::unbounded_channel();
     let fresh = {
@@ -347,11 +368,11 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
                     return OpAnswer::Cant { why: "its transcriber here is leaving".into() };
                 }
                 *lease = ask.lease.clone();
-                let _ = worker.send(Down::Talk(Box::new((ask.clone(), c))));
+                let _ = worker.send(Down::Talk(Box::new(TalkAsk { ask: ask.clone(), c, asked, zoned })));
                 false
             }
             None => {
-                let _ = tx.send(Down::Talk(Box::new((ask.clone(), c))));
+                let _ = tx.send(Down::Talk(Box::new(TalkAsk { ask: ask.clone(), c, asked, zoned })));
                 running.insert(ask.room.clone(), (ask.lease.clone(), tx));
                 true
             }
@@ -369,10 +390,32 @@ pub async fn talk(app: &Arc<App>, ask: CallTalkAsk) -> OpAnswer {
     OpAnswer::Done { url: None, routed: None }
 }
 
-/// What a talker's quick `check` says within `wait`: one still going then
-/// is passed, never a refusal (Arugula #2088).
-async fn checked(check: impl Future<Output = Result<(), String>>, wait: Duration) -> Result<(), String> {
-    tokio::time::timeout(wait, check).await.unwrap_or(Ok(()))
+/// What a talker's quick `check` says within `wait`: whether it confirmed
+/// the zone. One still going then is passed, never a refusal (Arugula
+/// #2088), and checked again before the talker joins ([`zoned_token`]).
+async fn checked(check: impl Future<Output = Result<(), String>>, wait: Duration) -> Result<bool, String> {
+    match tokio::time::timeout(wait, check).await {
+        Ok(done) => done.map(|()| true),
+        Err(_) => Ok(false),
+    }
+}
+
+/// The talker's token, once its zone is known to be the call's (Arugula
+/// #2284): it joins before its pack is read, so a zone the quick check
+/// didn't confirm (`zoned`) is checked alongside the token, and a refusal
+/// is the talker's failure. It never joins a call its pack read would
+/// refuse.
+async fn zoned_token<T>(
+    zoned: bool,
+    check: impl Future<Output = Result<(), String>>,
+    token: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    if zoned {
+        return token.await;
+    }
+    let (check, token) = futures_util::join!(check, token);
+    check?;
+    token
 }
 
 /// Tell the person, in `room`'s call, that `c`'s talker couldn't join, and
@@ -916,30 +959,48 @@ async fn post(
     app.control.cloud(reqwest::Method::POST, &agent_room_call_transcript(room), Some(&body)).await
 }
 
-/// What comes back to the worker's loop: a talker begun (`n` of
-/// [`Down::Talk`]) or a failure to, or a read's or hand-off's answer (`0`).
-type Back = mpsc::UnboundedSender<(u64, Result<Ready, Value>)>;
+/// What comes back to the worker's loop.
+enum Back {
+    /// Talk `n` (of [`Down::Talk`]) begun, or why not.
+    Begun(u64, Result<(On, Value), String>),
+    /// Talk `n`'s pack, read while it joined (Arugula #2284), or why not.
+    Packed(u64, Result<Value, String>),
+    /// Tell the worker this: a read's, hand-off's or guided move's answer.
+    Tell(Value),
+}
 
-/// Begin talk `n` in the background, however long it takes (a cold worker,
-/// a slow pack): what it comes to goes back to the loop ([`ready`]).
-fn bring_on(n: u64, back: &Back, begin: impl Future<Output = Ready> + Send + 'static) {
+type Backs = mpsc::UnboundedSender<Back>;
+
+/// Begin talk `n` in the background, however long it takes (a cold
+/// worker): what it comes to goes back to the loop ([`ready`]), and then
+/// its pack ([`packed`]), in that order.
+fn bring_on(n: u64, back: &Backs, begin: impl Future<Output = Ready> + Send + 'static) {
     let back = back.clone();
     crate::task::spawn(async move {
-        let _ = back.send((n, Ok(begin.await)));
+        match begin.await {
+            Ok((on, start, pack)) => {
+                let _ = back.send(Back::Begun(n, Ok((on, start))));
+                let _ = back.send(Back::Packed(n, pack.await));
+            }
+            Err(why) => {
+                let _ = back.send(Back::Begun(n, Err(why)));
+            }
+        }
     });
 }
 
 /// [`begin`], owning what it needs, for [`bring_on`].
-async fn begin_owned(app: Arc<App>, ask: CallTalkAsk, c: Character, people: Vec<Value>) -> Ready {
-    begin(&app, &ask, &c, people).await
+async fn begin_owned(app: Arc<App>, n: u64, talk: TalkAsk, people: Vec<Value>) -> Ready {
+    begin(&app, n, &talk, people).await
 }
 
 /// What the loop does with what came back.
 #[derive(Debug)]
 enum Came {
-    /// Tell the worker this: a `talker.start`, or a read's answer.
+    /// Tell the worker this: a `talker.start`, or its `talker.pack`.
     Tell(Value),
-    /// The latest talker couldn't begin: say why in the call.
+    /// The latest talker couldn't begin, or got no pack: say why in the
+    /// call.
     Failed(String),
     /// A talker asked before a later `calls.talk` or `calls.quiet`.
     Stale,
@@ -947,15 +1008,25 @@ enum Came {
 
 /// What talk `n`'s result `c` means, with `talk_n` the latest asked: the
 /// latest one begun is `talker`, and its `talker.start` goes down.
-fn ready(n: u64, talk_n: u64, c: Result<Ready, Value>, talker: &mut Option<On>) -> Came {
+fn ready(n: u64, talk_n: u64, c: Result<(On, Value), String>, talker: &mut Option<On>) -> Came {
     match c {
-        Err(read_done) => Came::Tell(read_done),
-        Ok(_) if n != talk_n => Came::Stale,
-        Ok(Ok((on, start))) => {
+        _ if n != talk_n => Came::Stale,
+        Ok((on, start)) => {
             *talker = Some(on);
             Came::Tell(start)
         }
-        Ok(Err(why)) => Came::Failed(why),
+        Err(why) => Came::Failed(why),
+    }
+}
+
+/// What talk `n`'s pack `p` means, with `on` the talker that's on: its
+/// `talker.pack` goes down to it, or it failed. A pack for a talker that
+/// isn't on any more is dropped.
+fn packed(n: u64, on: Option<&On>, p: Result<Value, String>) -> Came {
+    match p {
+        _ if on.is_none_or(|on| on.n != n) => Came::Stale,
+        Ok(pack) => Came::Tell(talker_pack(n, &pack)),
+        Err(why) => Came::Failed(why),
     }
 }
 
@@ -1054,6 +1125,8 @@ pub fn voice(ask: &CallVoiceAsk) -> OpAnswer {
 /// The talker on the call: its session, and which character it is, with
 /// its template, for a voice change (Arugula #2057).
 struct On {
+    /// Which talk it is ([`Down::Talk`]'s count): its pack is its own.
+    n: u64,
     session: Arc<dyn TalkerSession>,
     character: String,
     template: &'static arugula_proto::characters::Template,
@@ -1067,58 +1140,85 @@ fn talker_voice(on: Option<&On>, ask: &CallVoiceAsk) -> Option<Value> {
 }
 
 /// What a talker coming on the call brings back to the worker's loop.
-type Ready = Result<(On, Value), String>;
+type Ready = Result<(On, Value, PackRead), String>;
 
-/// Begin `ask`'s talker, `c`, as it: its pack, then the character's token
-/// for the call. The worker gets `talker.start` with both.
-async fn begin(app: &App, ask: &CallTalkAsk, c: &Character, people: Vec<Value>) -> Ready {
+/// A talker's pack being read while it joins (Arugula #2284).
+type PackRead = futures_util::future::BoxFuture<'static, Result<Value, String>>;
+
+/// Begin `talk`'s talker as it, talk `n` of its call: the character's
+/// token for the call, with its pack read alongside (Arugula #2284). The
+/// worker gets `talker.start` as soon as the token is in and the zone is
+/// checked ([`zoned_token`]), and joins; the pack follows as `talker.pack`,
+/// its read checking the zone again.
+async fn begin(app: &Arc<App>, n: u64, talk: &TalkAsk, people: Vec<Value>) -> Ready {
+    let TalkAsk { ask, c, asked, zoned } = talk;
+    let asked = *asked;
     let talkers = TALKERS.get().ok_or("this build has no talkers")?;
     let owner = app.control.account().ok_or("this machine isn't joined to control")?;
-    let t0 = Instant::now();
     let session = talkers.start(app, c, &owner, &ask.room, people).await?;
-    let packed = t0.elapsed();
-    let ticket = as_character(
-        Some(session.acting()),
-        app.control.cloud(reqwest::Method::POST, &agent_room_call(&ask.room), None),
-    )
-    .await
-    .map_err(|e| format!("its token: {}", said(&e)))?;
-    let ticket: ChatCallTicket = serde_json::from_value(ticket).map_err(|e| format!("its token: {e}"))?;
-    let pack = session.pack();
+    let pack = {
+        let (session, app, room, word) = (session.clone(), app.clone(), ask.room.clone(), c.template.word.clone());
+        crate::task::spawn(async move {
+            let t0 = Instant::now();
+            let pack = session.pack(&app).await;
+            // How long the pack takes, by template: a board's lead's is one
+            // round trip, a chief of staff's three (Arugula #2141).
+            match &pack {
+                Ok(p) => tracing::info!(
+                    "call talker for {room}: its pack ({word}, {} tokens) read in {} ms, {} ms after it was asked",
+                    p["tokens"],
+                    t0.elapsed().as_millis(),
+                    asked.elapsed().as_millis()
+                ),
+                Err(why) => {
+                    tracing::info!("call talker for {room}: its pack failed in {} ms: {why}", t0.elapsed().as_millis())
+                }
+            }
+            pack
+        })
+    };
+    let ticket = async {
+        let ticket = as_character(
+            Some(session.acting()),
+            app.control.cloud(reqwest::Method::POST, &agent_room_call(&ask.room), None),
+        )
+        .await
+        .map_err(|e| format!("its token: {}", said(&e)))?;
+        serde_json::from_value::<ChatCallTicket>(ticket).map_err(|e| format!("its token: {e}"))
+    };
+    let ticket = match zoned_token(*zoned, talkers.check(app, c, &owner, &ask.room), ticket).await {
+        Ok(ticket) => ticket,
+        Err(why) => {
+            pack.abort();
+            return Err(why);
+        }
+    };
     let machine = app.control.enrolled().map(|e| e.saved.cert.name.clone()).unwrap_or_default();
-    let start = talker_start(&ticket, c.template, c.names(), ask, &owner, &machine, &pack);
-    // How long Add waits on the pack before the talker can join, by
-    // template: a board's lead's pack is one round trip, a chief of
-    // staff's three (Arugula #2141).
-    tracing::info!(
-        "call talker for {}: joining, its pack ({}, {} tokens) read in {} ms, ready in {} ms",
-        ask.room,
-        c.template.word,
-        pack["tokens"],
-        packed.as_millis(),
-        t0.elapsed().as_millis()
-    );
-    Ok((On { session, character: ask.character.clone(), template: c.template }, start))
+    let start = talker_start(n, &ticket, c.template, c.names(), ask, &owner, &machine);
+    tracing::info!("call talker for {}: joining, {} ms after it was asked", ask.room, asked.elapsed().as_millis());
+    let pack: PackRead = Box::pin(async move { pack.await.unwrap_or_else(|e| Err(format!("its pack: {e}"))) });
+    Ok((On { n, session, character: ask.character.clone(), template: c.template }, start, pack))
 }
 
-/// The worker's `talker.start`: the character's token (never a control
-/// credential), its names, its voice, its pack, and which LLM and speaker,
+/// The worker's `talker.start`, for talk `n`: the character's token (never
+/// a control credential), its names, its voice, and which LLM and speaker,
 /// with Claude Code's `claude` as the daemon finds it: under launchd the
 /// worker's `PATH` has no `~/.local/bin` (Arugula #2054). `machine` is
 /// this machine's name in control, for "can't speak on geek" (Arugula
-/// #2102).
+/// #2102). Its pack comes after (`pack_later`, [`talker_pack`]).
 fn talker_start(
+    n: u64,
     ticket: &ChatCallTicket,
     template: &arugula_proto::characters::Template,
     names: [&str; 2],
     ask: &CallTalkAsk,
     owner: &str,
     machine: &str,
-    pack: &Value,
 ) -> Value {
     let env = |k: &str| std::env::var(k).unwrap_or_else(|_| "auto".into());
     json!({
         "type": "talker.start",
+        "talk": n,
         "url": ticket.url,
         "token": ticket.token,
         "name": ticket.name,
@@ -1127,13 +1227,23 @@ fn talker_start(
         "owner": owner,
         "machine": machine,
         "voice": template.voice_of(ask.voice.as_deref()),
+        "pack_later": true,
+        "llm": env("ARUGULA_TALKER_LLM"),
+        "speaker": env("ARUGULA_TALKER_SPEAKER"),
+        "claude": summary::claude().to_string_lossy(),
+    })
+}
+
+/// The worker's `talker.pack` for talk `n` (Arugula #2284): what it
+/// answers from, read while it joined.
+fn talker_pack(n: u64, pack: &Value) -> Value {
+    json!({
+        "type": "talker.pack",
+        "talk": n,
         "prefix": pack["prefix"],
         "tokens": pack["tokens"],
         "tools": pack["tools"],
         "vocab": pack["vocab"],
-        "llm": env("ARUGULA_TALKER_LLM"),
-        "speaker": env("ARUGULA_TALKER_SPEAKER"),
-        "claude": summary::claude().to_string_lossy(),
     })
 }
 
@@ -1201,6 +1311,9 @@ async fn run(
     // The character whose talker is on, once it is: to say as it that it
     // can't speak, should its voice fail later (Arugula #2102).
     let mut speaking_as: Option<Character> = None;
+    // When the talker last asked on was asked for, to log how long its
+    // join took (Arugula #2284).
+    let mut asked_at: Option<Instant> = None;
     let (back, mut came) = mpsc::unbounded_channel();
     // Its hand-offs being watched for a reply, in the call's thread: let go
     // when the talker leaves, so a reply is never said by the next one.
@@ -1260,7 +1373,7 @@ async fn run(
                                     },
                                     t0.elapsed().as_millis()
                                 );
-                                let _ = back.send((0, Err(done)));
+                                let _ = back.send(Back::Tell(done));
                             });
                         }
                         None => {
@@ -1277,7 +1390,7 @@ async fn run(
                             let task = crate::task::spawn(async move {
                                 let done = t.act(&app, ask).await;
                                 let seq = done["seq"].as_i64().filter(|_| done["ok"] == json!(true));
-                                let _ = back.send((0, Err(done)));
+                                let _ = back.send(Back::Tell(done));
                                 let Some(seq) = seq else { return };
                                 // What was added to a hand-off is answered
                                 // with it (#2187); every hand-off is in the
@@ -1298,7 +1411,7 @@ async fn run(
                                     let (to, more) = Watch::answered(&waiting);
                                     // The talker says whether it said it (`talker.said`).
                                     if unsaid.relayed(to.unwrap_or(handoff), at) {
-                                        let _ = back.send((0, Err(json!({ "type": "talker.say", "text": text, "seq": at }))));
+                                        let _ = back.send(Back::Tell(json!({ "type": "talker.say", "text": text, "seq": at })));
                                     }
                                     if !more {
                                         break;
@@ -1320,7 +1433,7 @@ async fn run(
                                 if let Some(why) = done["error"].as_str() {
                                     tracing::info!("call talker's guided session move failed: {why}");
                                 }
-                                let _ = back.send((0, Err(done)));
+                                let _ = back.send(Back::Tell(done));
                             });
                         }
                         None => {
@@ -1330,6 +1443,10 @@ async fn run(
                     },
                     // It's on: nothing left to say if it fails.
                     Ok(Said::Talking { text_only }) => {
+                        if let Some(at) = asked_at.take() {
+                            // Ask to join, warm (Arugula #2284).
+                            tracing::info!("call talker for {room}: on the call {} ms after it was asked", at.elapsed().as_millis());
+                        }
                         speaking_as = asked.take().map(|(c, _)| c);
                         if let (Some(line), Some(c)) = (text_only, &speaking_as) {
                             tell_text_only(app, room, c.clone(), line);
@@ -1365,10 +1482,10 @@ async fn run(
                 }
                 Some(Down::Talk(talk)) => {
                     talk_n += 1;
-                    let (ask, c) = *talk;
-                    asked = Some((c.clone(), ask.character.clone()));
+                    asked = Some((talk.c.clone(), talk.ask.character.clone()));
+                    asked_at = Some(talk.asked);
                     speaking_as = None;
-                    bring_on(talk_n, &back, begin_owned(app.clone(), ask, c, people.clone()));
+                    bring_on(talk_n, &back, begin_owned(app.clone(), talk_n, *talk, people.clone()));
                 }
                 Some(Down::Quiet) => {
                     // A talker still beginning is dropped when it's ready.
@@ -1400,22 +1517,44 @@ async fn run(
                     tell_worker = Some(json!({ "type": "stop" }));
                 }
             },
-            Some((n, c)) = came.recv() => match ready(n, talk_n, c, &mut talker) {
-                Came::Tell(msg) => {
-                    if msg["type"] == "talker.start" {
+            Some(b) = came.recv() => match b {
+                Back::Tell(msg) => tell_worker = Some(msg),
+                Back::Begun(n, c) => match ready(n, talk_n, c, &mut talker) {
+                    Came::Tell(msg) => {
                         watching.drain(..).for_each(|w| w.abort());
                         // Another talker's: the last one's are only let go.
                         unsaid.tell(app, room, None);
+                        tell_worker = Some(msg);
                     }
-                    tell_worker = Some(msg);
-                }
-                Came::Failed(why) => {
-                    if let Some((c, key)) = asked.take() {
-                        let off = CallCharacterOff { lease: lease.clone(), character: key };
-                        tell_failed(app, room, off, c, why);
+                    Came::Failed(why) => {
+                        asked_at = None;
+                        if let Some((c, key)) = asked.take() {
+                            let off = CallCharacterOff { lease: lease.clone(), character: key };
+                            tell_failed(app, room, off, c, why);
+                        }
                     }
-                }
-                Came::Stale => {}
+                    Came::Stale => {}
+                },
+                Back::Packed(n, p) => match packed(n, talker.as_ref(), p) {
+                    Came::Tell(msg) => tell_worker = Some(msg),
+                    // On the call with no pack, it never answers: it
+                    // leaves, and says why, as a failed join does (Arugula
+                    // #2284, #2088).
+                    Came::Failed(why) => {
+                        let key = talker.take().map(|t| t.character);
+                        let c = speaking_as.take().or_else(|| asked.take().map(|(c, _)| c));
+                        asked = None;
+                        asked_at = None;
+                        watching.drain(..).for_each(|w| w.abort());
+                        unsaid.tell(app, room, None);
+                        if let (Some(c), Some(key)) = (c, key) {
+                            let off = CallCharacterOff { lease: lease.clone(), character: key };
+                            tell_failed(app, room, off, c, why);
+                        }
+                        tell_worker = Some(json!({ "type": "talker.stop" }));
+                    }
+                    Came::Stale => {}
+                },
             },
             _ = tick.tick() => {
                 post_now = batch.due(Instant::now());
@@ -1424,7 +1563,7 @@ async fn run(
                     let (t, app, back) = (t.session.clone(), app.clone(), back.clone());
                     let look = crate::task::spawn(async move {
                         if let Some(told) = t.guided_now(&app).await {
-                            let _ = back.send((0, Err(told)));
+                            let _ = back.send(Back::Tell(told));
                         }
                     });
                     guided_look = Some((Instant::now(), look.abort_handle()));
@@ -1675,10 +1814,11 @@ mod tests {
         assert!(matches!(people, Said::People { people } if people.len() == 1));
     }
 
-    /// `talker.start` hands the worker the character's call token and its
-    /// pack, and no credential of control's.
+    /// `talker.start` hands the worker the character's call token, and no
+    /// credential of control's; its pack follows as `talker.pack`, for the
+    /// same talk (Arugula #2284).
     #[test]
-    fn talker_start_carries_the_token_and_the_pack() {
+    fn talker_start_carries_the_token_and_the_pack_follows() {
         let ticket = ChatCallTicket {
             url: "wss://lk.test".into(),
             room: "arugula-x".into(),
@@ -1702,7 +1842,7 @@ mod tests {
             paused: None,
         };
         let pack = json!({ "prefix": "You're Chief.", "tokens": 4, "tools": [{ "name": "notes" }] });
-        let start = talker_start(&ticket, template, [&template.title, &template.spoken], &ask, "acc_a", "geek", &pack);
+        let start = talker_start(3, &ticket, template, [&template.title, &template.spoken], &ask, "acc_a", "geek");
         assert_eq!(start["type"], "talker.start");
         assert_eq!(
             (&start["url"], &start["token"], &start["name"]),
@@ -1713,7 +1853,11 @@ mod tests {
         assert_eq!((&start["character"], &start["owner"]), (&json!("chr_1"), &json!("acc_a")));
         assert_eq!(start["machine"], "geek", "for \"can't speak on geek\" (Arugula #2102)");
         assert_eq!(start["voice"], template.voice_of(Some("kokoro:bm_george")));
-        assert_eq!((&start["prefix"], &start["tools"]), (&pack["prefix"], &pack["tools"]));
+        assert_eq!((&start["talk"], &start["pack_later"]), (&json!(3), &json!(true)));
+        assert!(start.get("prefix").is_none(), "its pack comes after it joins");
+        let pack = talker_pack(3, &pack);
+        assert_eq!((&pack["type"], &pack["talk"]), (&json!("talker.pack"), &json!(3)));
+        assert_eq!((&pack["prefix"], &pack["tools"]), (&json!("You're Chief."), &json!([{ "name": "notes" }])));
         let keys: Vec<&String> = start.as_object().unwrap().keys().collect();
         assert!(keys.iter().all(|k| !k.contains("credential") && !k.contains("key")), "{keys:?}");
 
@@ -1722,7 +1866,7 @@ mod tests {
         let lead = lead_config();
         let c = on_calls(&Characters::default(), &lead).unwrap();
         let ask = CallTalkAsk { voice: None, session: "Voice calls".into(), ..ask };
-        let start = talker_start(&ticket, c.template, c.names(), &ask, "acc_a", "geek", &pack);
+        let start = talker_start(1, &ticket, c.template, c.names(), &ask, "acc_a", "geek");
         assert_eq!(start["names"], json!(["Voice calls lead", "Lead"]));
         assert_eq!(start["voice"], "kokoro:am_michael");
     }
@@ -1781,8 +1925,8 @@ mod tests {
         fn acting(&self) -> Acting {
             unreachable!()
         }
-        fn pack(&self) -> Value {
-            Value::Null
+        fn pack<'a>(&'a self, _: &'a App) -> BoxFuture<'a, Result<Value, String>> {
+            unreachable!()
         }
         fn read<'a>(&'a self, _: &'a App, _: Value) -> BoxFuture<'a, Value> {
             unreachable!()
@@ -1809,7 +1953,7 @@ mod tests {
     #[test]
     fn a_voice_change_goes_down_to_its_talker() {
         let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
-        let on = On { session: Arc::new(Idle), character: "chr_1".into(), template };
+        let on = On { n: 1, session: Arc::new(Idle), character: "chr_1".into(), template };
         let ask = |character: &str, voice: Option<&str>| CallVoiceAsk {
             room: "ch_general".into(),
             lease: "cwk_2".into(),
@@ -1834,7 +1978,7 @@ mod tests {
         assert_eq!(talker_voice(None, &ask("chr_1", Some("kokoro:af_heart"))), None, "no talker on");
         // A board's lead goes back to its own voice, not Chief's (#2140).
         let lead = arugula_proto::characters::lead();
-        let on = On { session: Arc::new(Idle), character: "chr_lead".into(), template: lead };
+        let on = On { n: 1, session: Arc::new(Idle), character: "chr_lead".into(), template: lead };
         assert_eq!(
             talker_voice(Some(&on), &ask("chr_lead", None)),
             Some(json!({ "type": "talker.voice", "voice": "kokoro:am_michael" }))
@@ -1953,9 +2097,9 @@ mod tests {
             paused: None,
         };
         let names = [template.title.as_str(), template.spoken.as_str()];
-        let mut start =
-            talker_start(&ticket, template, names, &ask, "acc_a", "geek", &json!({ "prefix": "You're Chief." }));
+        let mut start = talker_start(1, &ticket, template, names, &ask, "acc_a", "geek");
         start["claude"] = json!(claude);
+        let pack = talker_pack(1, &json!({ "prefix": "You're Chief." }));
         let path = home.join("talker.py");
         std::fs::write(&path, TALKER).unwrap();
         let mut child = std::process::Command::new(python)
@@ -1969,7 +2113,7 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let ask = json!({ "start": start, "lines": lines }).to_string();
+        let ask = json!({ "start": start, "pack": pack, "lines": lines }).to_string();
         child.stdin.take().unwrap().write_all(ask.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -2158,38 +2302,97 @@ mod tests {
         let t0 = tokio::time::Instant::now();
         assert_eq!(checked(async { Err(why.to_owned()) }, TALK_CHECK).await.unwrap_err(), why);
         assert_eq!(t0.elapsed(), Duration::ZERO, "no wait");
-        assert!(checked(async { Ok(()) }, TALK_CHECK).await.is_ok());
+        assert_eq!(checked(async { Ok(()) }, TALK_CHECK).await, Ok(true), "its zone confirmed");
+    }
+
+    /// A talker joins before its pack is read (Arugula #2284), so it gets
+    /// its token only once its zone is the call's: a zone the quick check
+    /// didn't confirm is checked again, and refused, it never joins.
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_zone_never_joins() {
+        let why = "the call's room dm_home isn't in this character's zone";
+        let token = || async { Ok::<_, String>("lk-character") };
+        assert_eq!(zoned_token(false, async { Err(why.to_owned()) }, token()).await, Err(why.to_owned()));
+        assert_eq!(zoned_token(false, async { Ok(()) }, token()).await, Ok("lk-character"));
+        // Confirmed already: not checked again.
+        assert_eq!(zoned_token(true, std::future::pending(), token()).await, Ok("lk-character"));
+        // A check that timed out is no confirmation.
+        assert_eq!(checked(std::future::pending(), TALK_CHECK).await, Ok(false));
     }
 
     /// A talker whose worker takes 10 seconds to start: `calls.talk` is
     /// Done within control's wait, and the talker joins once it's up, with
-    /// no limit (Arugula #2088).
+    /// no limit (Arugula #2088). Its pack, read alongside, comes after
+    /// it's on, as its own `talker.pack` (Arugula #2284).
     #[tokio::test(start_paused = true)]
     async fn a_slow_start_is_done_at_once_and_joins_later() {
         let t0 = tokio::time::Instant::now();
         // A check that can't finish (control slow to answer) is passed.
-        assert!(checked(std::future::pending(), TALK_CHECK).await.is_ok());
+        assert_eq!(checked(std::future::pending(), TALK_CHECK).await, Ok(false));
         assert!(t0.elapsed() < Duration::from_secs(5), "under control's wait: {:?}", t0.elapsed());
 
         let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
         let (back, mut came) = mpsc::unbounded_channel();
         let start = json!({ "type": "talker.start", "character": "chr_1" });
-        let on = On { session: Arc::new(Idle), character: "chr_1".into(), template };
+        let on = On { n: 1, session: Arc::new(Idle), character: "chr_1".into(), template };
         let begun = start.clone();
         bring_on(1, &back, async move {
             tokio::time::sleep(Duration::from_secs(10)).await;
-            Ok((on, begun))
+            let pack: PackRead = Box::pin(async {
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                Ok(json!({ "prefix": "You're Chief.", "tokens": 4 }))
+            });
+            Ok((on, begun, pack))
         });
         tokio::time::sleep(Duration::from_secs(9)).await;
         assert!(came.try_recv().is_err(), "still starting");
-        let (n, c) = came.recv().await.unwrap();
+        let Some(Back::Begun(n, c)) = came.recv().await else { panic!("not begun") };
         assert!(t0.elapsed() >= Duration::from_secs(10));
         let mut talker = None;
         match ready(n, 1, c, &mut talker) {
             Came::Tell(msg) => assert_eq!(msg, start),
             other => panic!("{other:?}"),
         }
-        assert_eq!(talker.map(|t| t.character), Some("chr_1".to_owned()), "it's on");
+        assert_eq!(talker.as_ref().map(|t| t.character.as_str()), Some("chr_1"), "it's on");
+        assert!(came.try_recv().is_err(), "on before its pack");
+        let Some(Back::Packed(n, p)) = came.recv().await else { panic!("no pack") };
+        assert!(t0.elapsed() >= Duration::from_secs(16));
+        match packed(n, talker.as_ref(), p) {
+            Came::Tell(msg) => {
+                assert_eq!((&msg["type"], &msg["talk"]), (&json!("talker.pack"), &json!(1)));
+                assert_eq!(msg["prefix"], "You're Chief.");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A talker whose token fails never joins, and its pack read is let go
+    /// unsent (Arugula #2284).
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_begin_sends_no_pack() {
+        let (back, mut came) = mpsc::unbounded_channel();
+        bring_on(1, &back, async { Err("its token: 403".to_owned()) });
+        let Some(Back::Begun(1, Err(why))) = came.recv().await else { panic!("not failed") };
+        assert_eq!(why, "its token: 403");
+        drop(back);
+        assert!(came.recv().await.is_none(), "nothing after it");
+    }
+
+    /// A pack is the talker's that's on: one for an earlier talk is
+    /// dropped, and one that failed takes it off the call and says why
+    /// (Arugula #2284).
+    #[test]
+    fn a_pack_is_its_own_talkers() {
+        let template = arugula_proto::characters::template("cos").expect("the chief of staff's template");
+        let on = On { n: 2, session: Arc::new(Idle), character: "chr_1".into(), template };
+        let pack = || Ok(json!({ "prefix": "You're Chief." }));
+        assert!(matches!(packed(2, None, pack()), Came::Stale), "no talker on");
+        assert!(matches!(packed(1, Some(&on), pack()), Came::Stale), "an earlier talk's");
+        assert!(matches!(packed(2, Some(&on), pack()), Came::Tell(m) if m["talk"] == 2));
+        let refused = Err("the call's room ch_x isn't in this character's zone".to_owned());
+        assert!(matches!(packed(2, Some(&on), refused), Came::Failed(why) if why.contains("zone")));
+        assert!(TALKER.contains("def packed(self, msg)"), "the talker takes talker.pack");
+        assert!(SCRIPT.contains(r#"kind == "talker.pack""#), "the worker hands it on");
     }
 
     /// A talker that fails after `calls.talk` answered is said in the call,
@@ -2197,9 +2400,9 @@ mod tests {
     #[test]
     fn a_late_failure_is_surfaced() {
         let mut talker = None;
-        let failed = || Ok(Err("can't read the zone's digest: timed out".to_owned()));
+        let failed = || Err("its token: timed out".to_owned());
         match ready(2, 2, failed(), &mut talker) {
-            Came::Failed(why) => assert!(why.contains("digest"), "{why}"),
+            Came::Failed(why) => assert!(why.contains("token"), "{why}"),
             other => panic!("{other:?}"),
         }
         assert!(matches!(ready(1, 2, failed(), &mut talker), Came::Stale));

@@ -38,12 +38,11 @@ impl Talkers for Hooks {
     ) -> BoxFuture<'a, Result<Arc<dyn TalkerSession>, String>> {
         Box::pin(async move {
             let ask = PackAsk::of(c, owner, room, people_of(people))?;
-            let pack = call_pack::build(app, &ask).await?;
             let (machine, id) =
                 app.control.enrolled().map(|e| (e.saved.cert.name.clone(), e.keys.id())).unwrap_or_default();
             let talker = Talker::new(ask, arugula_e2e::now_ms());
             let acts = Acts::new(&machine, &id);
-            Ok(Arc::new(Session { pack, talker, acts, guided: Guided::default() }) as Arc<dyn TalkerSession>)
+            Ok(Arc::new(Session { talker, acts, guided: Guided::default() }) as Arc<dyn TalkerSession>)
         })
     }
 
@@ -114,13 +113,18 @@ pub fn people_of(people: Vec<Value>) -> Vec<CallPerson> {
         .collect()
 }
 
-/// One talker: its pack, its reads, its hand-offs and its guided session
-/// (#2242).
+/// One talker: its reads, its hand-offs and its guided session (#2242).
+/// Its pack is read once it's begun ([`TalkerSession::pack`], #2284).
 struct Session {
-    pack: TalkerPack,
     talker: Talker,
     acts: Acts,
     guided: Guided,
+}
+
+/// The worker's pack (`talker.pack`, #2284): what it answers from, what it
+/// may call, and the call's names.
+fn pack_of(pack: &TalkerPack, lead: bool) -> Value {
+    json!({ "prefix": pack.prefix, "tokens": pack.tokens, "tools": tools(lead), "vocab": pack.vocab })
 }
 
 /// What the talker may call: its reads (a board's lead's, when `lead`),
@@ -138,12 +142,10 @@ impl TalkerSession for Session {
         self.talker.ask.acting()
     }
 
-    fn pack(&self) -> Value {
-        json!({
-            "prefix": self.pack.prefix,
-            "tokens": self.pack.tokens,
-            "tools": tools(self.talker.ask.is_lead()),
-            "vocab": self.pack.vocab,
+    fn pack<'a>(&'a self, app: &'a App) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async move {
+            let pack = call_pack::build(app, &self.talker.ask).await?;
+            Ok(pack_of(&pack, self.talker.ask.is_lead()))
         })
     }
 
