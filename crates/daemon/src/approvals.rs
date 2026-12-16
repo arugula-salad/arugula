@@ -68,6 +68,7 @@ use std::sync::Arc;
 use arugula_control_wire::{
     boards::{BoardLead, LeadBoard, agent_board_lead},
     forge::{AskApproved, CheckoutsAsk, OpAnswer},
+    quote::quoted,
     sessions::{ProposalIssue, RUN_BOARD_NEW},
 };
 use arugula_proto::{BlockType, PaneId, api::OpenRequest};
@@ -156,7 +157,7 @@ pub fn prompt_of(item: &str, title: &str, prompt: Option<&str>) -> String {
         Some(p) => p.to_owned(),
         None => format!(
             "Work on {item}, {}. Read it with forge_read {{kind: issue, item: \"{item}\"}}, and say what you did in its thread when you're done.",
-            crate::agent_mentions::quoted(title)
+            quoted(title)
         ),
     }
 }
@@ -499,8 +500,7 @@ fn arm_watch(board: &str) -> String {
 /// What a running session is told when a card makes it a board's lead
 /// (Arugula #1829), the board's title quoted on one line.
 pub fn led_prompt_of(board: &str, title: Option<&str>) -> String {
-    let named =
-        title.map(|t| format!("{} ({board})", crate::agent_mentions::quoted(t))).unwrap_or_else(|| board.to_owned());
+    let named = title.map(|t| format!("{} ({board})", quoted(t))).unwrap_or_else(|| board.to_owned());
     format!(
         "You lead the board {named} now, with its grant: your person approved a \"Lead this board\" card. start_agent with board \"{board}\" starts its issue agents, within the grant (board_read shows it). {}",
         arm_watch(board)

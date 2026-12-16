@@ -466,7 +466,7 @@ fn your_prs_checks_changes_mentions_and_merge() {
     d.wait_for("merged", || info(&d, block)["reason"]["headline"].as_str().is_some_and(|h| h.contains("merged")));
     assert_eq!(info(&d, block)["attention"], "done");
     let text = d.raw("GET", &format!("/api/panes/{block}/capture?format=text"), None).1;
-    assert!(text.contains("jhgaylor/illogical#84 CI: delete the kept build"), "{text}");
+    assert!(text.contains("jhgaylor/illogical#84 \"CI: delete the kept build once it passes 30 GB\""), "{text}");
     assert!(text.contains("reviewer changes requested: please split it"), "{text}");
     assert!(text.contains("jhgaylor pushed 1 commit"), "{text}");
 }

@@ -886,7 +886,7 @@ mod tests {
         assert!(matches!(&w[..], [Want::Done { key, .. }] if key == "merged"), "{w:?}");
         assert!(attention(&p, &me("jhebden"), 0).is_empty());
         let text = p.text("gitlab-org/cli");
-        assert!(text.starts_with("gitlab-org/cli#3941 fix(issue): reject invalid list output flags"), "{text}");
+        assert!(text.starts_with("gitlab-org/cli#3941 \"fix(issue): reject invalid list output flags"), "{text}");
         assert!(text.contains("Kxrma47 wants to merge project 45049979:kxrma47/8547-validate-list-output"), "{text}");
         assert!(text.contains("manual    review-docs-cleanup — review"), "{text}");
     }

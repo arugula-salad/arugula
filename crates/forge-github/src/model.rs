@@ -301,7 +301,16 @@ pub fn issue_attention(issue: &Issue, me: &Me, seen: i64) -> Vec<Want> {
     out
 }
 
+/// Someone's title in our text: on one line, in quotes its own quotes and
+/// backslashes can't close (Arugula #2328). As
+/// `arugula_control_wire::quote::quoted`, which this crate doesn't build on.
+fn quoted(s: &str) -> String {
+    let breaks = |c: char| matches!(c, '\n' | '\r' | '\u{0b}' | '\u{0c}' | '\u{85}' | '\u{2028}' | '\u{2029}');
+    format!("{:?}", s.chars().map(|c| if breaks(c) { ' ' } else { c }).collect::<String>())
+}
+
 /// A pull request or an issue as text, for `capture --text` and agents.
+/// Titles are quoted on one line ([`quoted`]).
 pub trait ItemText {
     fn text(&self, repo: &str) -> String;
 }
@@ -311,7 +320,7 @@ impl ItemText for Issue {
     /// it, the timeline.
     fn text(&self, repo: &str) -> String {
         let it = &self.item;
-        let mut out = vec![format!("{repo}#{} {}", it.number, it.title)];
+        let mut out = vec![format!("{repo}#{} {}", it.number, quoted(&it.title))];
         out.push(format!("issue · {} · opened by {} · {}", state_word(&it.state), it.author, it.url));
         if !it.labels.is_empty() {
             out.push(format!("labels: {}", it.labels.join(", ")));
@@ -329,7 +338,7 @@ impl ItemText for Issue {
         out.push(format!("pull requests: {}", self.linked.len()));
         for l in &self.linked {
             let head = l.head.as_deref().map(|h| format!(" ({h})")).unwrap_or_default();
-            out.push(format!("  #{} {} {}{head}", l.number, state_word(&l.state), l.title));
+            out.push(format!("  #{} {} {}{head}", l.number, state_word(&l.state), quoted(&l.title)));
         }
         out.push("timeline:".into());
         for e in &self.events {
@@ -361,7 +370,7 @@ impl ItemText for Pr {
     /// The PR as text: header, body, reviews, checks, the timeline.
     fn text(&self, repo: &str) -> String {
         let it = &self.item;
-        let mut out = vec![format!("{repo}#{} {}", it.number, it.title)];
+        let mut out = vec![format!("{repo}#{} {}", it.number, quoted(&it.title))];
         let state = if it.draft && it.state == ItemState::Open { "draft".into() } else { state_word(&it.state) };
         out.push(format!(
             "{state} · {} wants to merge {} into {} · {}",
