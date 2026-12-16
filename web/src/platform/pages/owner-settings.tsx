@@ -35,7 +35,7 @@ import { CopyText } from "../../shared/ui/copy";
 import { changesOwners, expiresIn, makeInvite, nextRoster, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
 import { Button } from "../../shared/kit/button";
 import { names as pageNames } from "../links";
-import { openNewTeam } from "../new-team";
+import { openNewTeam, TEAM_GIVES } from "../new-team";
 import { go, pathOf, useHoldLeaving } from "../router";
 import { runs, type HostedWorkspace } from "../runs";
 import { controlOrigin, session, type PlatformProject } from "../session";
@@ -143,7 +143,7 @@ function YourTeams({ personal }: { personal: boolean }) {
   const none = !!known && known.teams.length === 0;
   const summary = known?.invited.length ? plural(known.invited.length, "invite") : known?.asked.length ? `${known.asked.length} waiting` : known ? (none ? "None" : plural(known.teams.length, "team")) : undefined;
   return (
-    <Section id="teams" title="Teams" summary={summary} lede={none ? "You aren't in a team." : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
+    <Section id="teams" title="Teams" summary={summary} lede={none ? TEAM_GIVES : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
       {known && known.invited.length > 0 && <TeamInvites invited={known.invited} />}
       {known?.asked.map((a) => (
         <p key={a.team} data-teams-asked={a.team}>
