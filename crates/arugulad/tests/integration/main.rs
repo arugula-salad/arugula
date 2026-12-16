@@ -38,6 +38,7 @@ mod control_refusal_words;
 mod control_state;
 mod conversations;
 mod crash;
+mod device_keys_gone;
 mod doc;
 mod doc_library;
 mod doc_share_ask;

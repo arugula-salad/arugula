@@ -1,19 +1,19 @@
-//! End-to-end channels from client devices (M17, M18): the responder side
-//! of `arugula_e2e::channel`, over a WebSocket at `/e2e` (the direct
-//! path) or a stream from control's relay.
+//! End-to-end channels (M17, M18): the responder side of
+//! `arugula_e2e::channel`, over a WebSocket at `/e2e` (the direct path) or
+//! a stream from control's relay.
 //!
-//! The client's Noise key must belong to a device this daemon trusts (its
-//! certificate chains back to the account root pinned at join; see
-//! `control.rs`). Then the channel is what `/ws` and the API are for a
-//! tailnet client: the protocol's messages go to the mux as a client of
-//! their own, and requests are answered by the daemon's own API router.
-//! If the device stops being trusted (revoked), its channels close.
+//! A channel gets in with control's machine token (aru-141: a person, or
+//! another machine, as control says), a read-only link's key, a block's
+//! grant or a public preview's. A device's key alone gets in nowhere since
+//! device keys went (Arugula #2308). Then the channel is what `/ws` and the
+//! API are for a tailnet client: the protocol's messages go to the mux as a
+//! client of their own, and requests are answered by the daemon's own API
+//! router. When what let it in goes, its channel closes.
 
 use std::sync::Arc;
 
-use arugula_e2e::{
-    Kind,
-    channel::{Channel, MAX_MSG, MAX_WIRE, Msg, Refusal, RequestHead, Responder, ResponseHead, Welcome, prologue},
+use arugula_e2e::channel::{
+    Channel, MAX_MSG, MAX_WIRE, Msg, Refusal, RequestHead, Responder, ResponseHead, Welcome, prologue,
 };
 use arugula_proto::{Frame, FrameKind};
 use axum::{
@@ -206,66 +206,20 @@ async fn serve(
     }
     // A block's frame (M50): a one-off key and its grant, not a device.
     if !payload.is_empty() {
-        return crate::block_channel::serve(app, &enrolled.keys.id(), responder, who, &payload, inbound, out, relayed)
-            .await;
+        return crate::block_channel::serve(app, responder, who, &payload, inbound, out, relayed).await;
     }
     // A read-only link (M19): its own key, made for the link, not a device.
     if let Some(principal) = app.control.link(&who) {
         return serve_link(app, responder, who, principal, inbound, out, relayed, changed).await;
     }
-    let Some((device, principal)) = app.control.device(&who) else {
-        warn!(key = hex::encode(&who[..8]), "refused a channel from a device this daemon doesn't trust");
-        // Said, not just hung up (#913): a browser approved a moment ago
-        // gets here before this daemon has fetched its certificate, and a
-        // hang-up looks like a broken route, so it would try a worse one and
-        // stay on it. Queued before the socket closes, as a block's is.
-        let (m2, _) = responder.finish(&Refusal::unknown_device().encode())?;
-        out.send(m2).await?;
-        anyhow::bail!("unknown device");
-    };
-    // The daemon's clock, for the block grants this device mints (M50).
-    let (m2, ch) = responder.finish(&Welcome { now: arugula_e2e::now_ms() }.encode())?;
+    // Nobody else: since device keys went (Arugula #2308) a device's key
+    // lets nobody in. Said, not just hung up (#913), so a client from before
+    // stops trying it rather than taking a hang-up for a broken route; queued
+    // before the socket closes, as a block's is.
+    warn!(key = hex::encode(&who[..8]), "refused a channel with no machine token or link");
+    let (m2, _) = responder.finish(&Refusal::unknown_device().encode())?;
     out.send(m2).await?;
-    let out = Arc::new(Out::new(ch, out));
-    let caller = Caller { account: device.account.clone(), device: device.device.clone(), name: device.name.clone() };
-    // #399: another machine, for this one's agents: requests to `/api/a2a/`
-    // and nothing else (no mux, no panes, no hands). M184: on a hosted
-    // machine, a project person's own machine drives it: any request.
-    if device.kind == Kind::Daemon {
-        let full = app.control.drives(&who);
-        let was = principal.clone();
-        let still = move |app: &App| {
-            no_longer(app.control.device(&who).map(|(_, p)| p), &was)
-                .or_else(|| (full && !app.control.drives(&who)).then_some("no longer drives this machine"))
-        };
-        return serve_machine(app, inbound, out, principal, caller, full, changed, still).await;
-    }
-    let recheck_who = who;
-    let recheck_was = principal.clone();
-    // Anyone's device but this account's own, whose root this machine
-    // pinned when it joined, goes by remote input as a token does: a team's
-    // roster, and so its members' roots, is control's word now (#1005).
-    let input_off_holds = !app.control.own_device(&who);
-    let viewer_only = input_off_holds && !arugula_proto::sharing::remote_input(app.control.state_dir());
-    let (principal, held) = device_hold(principal, &device, viewer_only);
-    if let Some((id, hold)) = &held {
-        app.acl.hold(id, *hold);
-    }
-    let still = move |app: &App| {
-        no_longer(app.control.device(&recheck_who).map(|(_, p)| p), &recheck_was).or_else(|| {
-            (input_off_holds && !viewer_only && !arugula_proto::sharing::remote_input(app.control.state_dir()))
-                .then_some("remote input turned off")
-        })
-    };
-    let log = Opened {
-        account: device.account.clone(),
-        name: device.name.clone(),
-        role: if viewer_only { "viewer" } else { "device" }.into(),
-        by: "device",
-        held,
-    };
-    let hands = (device.device.clone(), device.name.clone());
-    run_client(app, inbound, out, principal, caller, hands, log, relayed, changed, input_off_holds, still).await
+    anyhow::bail!("unknown device")
 }
 
 /// A read-only link's channel (M19, #2307): a viewer of the one session its
@@ -296,33 +250,6 @@ async fn serve_link(
     let was = principal.clone();
     let still = move |app: &App| no_longer(app.control.link(&who), &was);
     run_client(app, inbound, out, principal, caller, (id, name), log, relayed, changed, false, still).await
-}
-
-/// Who another person's device channel is with remote input off here
-/// (aru-141), and what it holds while it's open: a viewer at most, on
-/// every session. A team's owner (the machine's owner by the roster) is
-/// their account, a viewer on every session, as an owner's token is.
-fn device_hold(
-    principal: crate::acl::Principal,
-    device: &arugula_e2e::Cert,
-    viewer_only: bool,
-) -> (crate::acl::Principal, Option<(String, crate::acl::Hold)>) {
-    use crate::acl::{Hold, Principal};
-    if !viewer_only {
-        return (principal, None);
-    }
-    match principal {
-        Principal::Owner => {
-            let id = format!("account:{}", device.account);
-            let hold = Hold::token(Some(arugula_core::Role::Viewer), true);
-            (Principal::User { id: id.clone(), name: device.name.clone(), pic: None }, Some((id, hold)))
-        }
-        p => {
-            let hold = Hold { viewer_only: true, ..Hold::default() };
-            let id = p.id().to_owned();
-            (p, Some((id, hold)))
-        }
-    }
 }
 
 /// How often a token channel checks the machine's remote-input switch,

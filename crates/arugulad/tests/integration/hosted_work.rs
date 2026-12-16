@@ -16,11 +16,11 @@
 //! - a run the box's crash interrupts fails, and never runs again (M223);
 //! - an agent run needs `runs.instruct` as well as `runs.start`;
 //! - DK6: a run starts under a passkey-signed grant (v2), checked against
-//!   the passkey log the box pinned from control, as does one under a
-//!   device-signed v1 until it expires; a passkey revoke stops new runs
-//!   under both; a v2 from a non-owner, with a removed or unknown passkey,
-//!   or from an origin the box didn't pin is refused; and a log the
-//!   platform carries can't add a key.
+//!   the passkey log the box pinned from control; one under a device-signed
+//!   v1 doesn't (Arugula #2308: a box checks no device's signature); a
+//!   passkey revoke stops new runs; a v2 from a non-owner, with a removed or
+//!   unknown passkey, or from an origin the box didn't pin is refused; and a
+//!   log the platform carries can't add a key.
 
 use std::{
     collections::BTreeMap,
@@ -160,12 +160,18 @@ impl Fake {
         e.as_ref().map(|(e, _)| e.cert.device.clone()).unwrap_or_default()
     }
 
-    /// The project's standing grant, signed by its owner's device, or by
-    /// someone else's.
+    /// The project's standing grant by `acct1`, confirmed by `by`'s key as
+    /// its passkey `pk` (the owner's, or someone else's).
     fn grant(&self, by: &DeviceKeys) -> ProjectGrant {
-        let mut g =
-            ProjectGrant::new(&self.delegation, arugula_e2e::now_ms(), Some(arugula_e2e::now_ms() + 86_400_000));
-        g.sign_with(by);
+        self.narrow_grant(by, |_| {})
+    }
+
+    /// [`Fake::grant`], as `change` leaves it before it's confirmed.
+    fn narrow_grant(&self, by: &DeviceKeys, change: impl FnOnce(&mut ProjectGrant)) -> ProjectGrant {
+        let now = arugula_e2e::now_ms();
+        let mut g = ProjectGrant::v2(&self.delegation, "acct1", now, now + 86_400_000);
+        change(&mut g);
+        g.passkey = Some(passkey_over(by, "pk", &g.passkey_challenge(), "https://c.test"));
         g
     }
 
@@ -590,7 +596,7 @@ fn a_hosted_machine_runs_each_run_once() {
     changed.op = changed.op.replace("argv c2g=", "argv YmFzaA==");
     f.items.lock().unwrap().push(changed);
     wait(&marks, &f, "runs c and e refused", || f.reports_of(&c).len() == 1 && f.reports_of(&e).len() == 1);
-    for (run, code) in [(&c, "grant_unsigned"), (&e, "op_hash")] {
+    for (run, code) in [(&c, "grant_passkey"), (&e, "op_hash")] {
         let r = &f.reports_of(run)[0];
         assert_eq!((r.from.as_str(), r.to.as_str()), ("pending", "failed"));
         assert!(r.detail.contains(code), "{}", r.detail);
@@ -605,7 +611,8 @@ fn a_hosted_machine_runs_each_run_once() {
     f.items.lock().unwrap().push(f.item(&s, &format!("sleep 30; echo ran >> {}", four.display()), g.clone()));
     wait(&marks, &f, "run f running", || f.reports_of(&s).len() == 1);
     // C4: the revoke comes with every pull, not only with a run to start.
-    let r = GrantRevoke::new(PROJECT, &f.delegation.id(), Running::Stop, arugula_e2e::now_ms(), &f.root);
+    let mut r = GrantRevoke::v3(PROJECT, &f.delegation.id(), Running::Stop, arugula_e2e::now_ms(), "acct1");
+    r.passkey = Some(passkey_over(&f.root, "pk", &r.passkey_challenge(), "https://c.test"));
     f.items.lock().unwrap().retain(|i| i.run != s);
     f.revokes.lock().unwrap().push(r);
     wait(&marks, &f, "run f stopped", || f.reports_of(&s).len() == 2);
@@ -618,12 +625,7 @@ fn a_hosted_machine_runs_each_run_once() {
     // An agent run is an instruction: a grant with `runs.start` alone starts
     // a command but not an agent, and one with `runs.instruct` alone starts
     // neither.
-    let narrow = |cap: &str| {
-        let mut g = ProjectGrant::new(&f.delegation, arugula_e2e::now_ms(), Some(arugula_e2e::now_ms() + 1_000_000));
-        g.caps = vec![cap.into()];
-        g.sign_with(&f.root);
-        g
-    };
+    let narrow = |cap: &str| f.narrow_grant(&f.root, |g| g.caps = vec![cap.into()]);
     let instructed = Op { instruction: Some("fix the build".into()), ..Op::default() };
     let (i, j, k) = (run_id('6'), run_id('9'), run_id('0'));
     let cmd_ran = marks.join("narrow-command");
@@ -994,12 +996,12 @@ fn passkey_over(by: &DeviceKeys, id: &str, challenge: &str, origin: &str) -> aru
 
 /// DK6 (#387): the project's standing grant signed with a passkey. A run
 /// starts under a v2 grant on a hosted box, checked against the passkey
-/// log the box pinned from control; a run under a device-signed v1 grant
-/// still starts until it expires; refused: a v2 by an account that isn't
-/// an owner, one with a passkey that isn't in the pinned log, one from an
-/// origin the box didn't pin, one whose passkey the platform's carried log
-/// removes, and one by a key that log adds (it can't add one); and a
-/// passkey revoke (v3) stops new runs under both.
+/// log the box pinned from control; refused: a v1 its owner's device
+/// signed (Arugula #2308), a v2 by an account that isn't an owner, one
+/// with a passkey that isn't in the pinned log, one from an origin the box
+/// didn't pin, one whose passkey the platform's carried log removes, and
+/// one by a key that log adds (it can't add one); and a passkey revoke
+/// (v3) stops new runs under it.
 #[test]
 fn a_hosted_machine_runs_under_a_passkey_grant() {
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
@@ -1025,12 +1027,15 @@ fn a_hosted_machine_runs_under_a_passkey_grant() {
     let here = "https://c.test";
     let ran_to = |n: &str| marks.join(n);
 
-    // A v2 grant, the account's passkey over its bytes: the run runs. So
-    // does one under a device-signed v1 (made before DK6), until it expires.
+    // A v2 grant, the account's passkey over its bytes: the run runs. One
+    // under a v1 its owner's device signed (made before DK6) doesn't.
     let b = run_id('b');
-    let v1 = f.grant(&f.root);
-    f.items.lock().unwrap().push(f.item(&b, &format!("echo ran >> {}", ran_to("b").display()), v1.clone()));
-    wait(&marks, &f, "run b ran", || f.reports_of(&b).len() == 2);
+    let now = arugula_e2e::now_ms();
+    let mut v1 = ProjectGrant::new(&f.delegation, now, Some(now + 86_400_000));
+    v1.sign_with(&f.root);
+    f.items.lock().unwrap().push(f.item(&b, &format!("echo ran >> {}", ran_to("b").display()), v1));
+    wait(&marks, &f, "run b refused", || f.reports_of(&b).len() == 1);
+    assert!(f.reports_of(&b)[0].detail.contains("grant_unsigned"), "{}", f.reports_of(&b)[0].detail);
     std::thread::sleep(Duration::from_millis(5));
     let a = run_id('a');
     let v2 = f.passkey_grant("acct1", &f.root, here);
@@ -1038,8 +1043,8 @@ fn a_hosted_machine_runs_under_a_passkey_grant() {
     item.passkey_log = Some(f.passkey_log());
     f.items.lock().unwrap().push(item);
     wait(&marks, &f, "run a ran", || f.reports_of(&a).len() == 2);
-    assert_eq!((states(&f.reports_of(&a)), states(&f.reports_of(&b))), (ran(1), ran(1)));
-    assert_eq!((lines(&ran_to("a")), lines(&ran_to("b"))), (1, 1));
+    assert_eq!(states(&f.reports_of(&a)), ran(1));
+    assert_eq!((lines(&ran_to("a")), lines(&ran_to("b"))), (1, 0));
 
     // Refused, each before anything runs.
     let stranger = DeviceKeys::generate();
@@ -1087,25 +1092,20 @@ fn a_hosted_machine_runs_under_a_passkey_grant() {
     }
     assert_eq!(lines(&ran_to("refused")), 0);
 
-    // A passkey revoke (v3), with every pull: new runs under the v1 and the
-    // v2 alike are refused.
+    // A passkey revoke (v3), with every pull: a new run under the v2 is
+    // refused.
     let mut r = GrantRevoke::v3(PROJECT, &f.delegation.id(), Running::Finish, arugula_e2e::now_ms(), "acct1");
     r.passkey = Some(passkey_over(&f.root, "pk", &r.passkey_challenge(), here));
     f.revokes.lock().unwrap().push(r);
-    let (h, i) = (run_id('2'), run_id('3'));
+    let h = run_id('2');
     let mut item = f.item(&h, &format!("echo ran >> {}", ran_to("revoked").display()), v2);
     item.passkey_log = Some(f.passkey_log());
     item.revokes = f.revokes.lock().unwrap().clone();
     f.items.lock().unwrap().push(item);
-    let mut item = f.item(&i, &format!("echo ran >> {}", ran_to("revoked").display()), v1);
-    item.revokes = f.revokes.lock().unwrap().clone();
-    f.items.lock().unwrap().push(item);
-    wait(&marks, &f, "runs h and i refused", || f.reports_of(&h).len() == 1 && f.reports_of(&i).len() == 1);
-    for run in [&h, &i] {
-        let rep = &f.reports_of(run)[0];
-        assert_eq!((rep.from.as_str(), rep.to.as_str()), ("pending", "failed"));
-        assert!(rep.detail.contains("grant_revoked"), "{}", rep.detail);
-    }
+    wait(&marks, &f, "run h refused", || f.reports_of(&h).len() == 1);
+    let rep = &f.reports_of(&h)[0];
+    assert_eq!((rep.from.as_str(), rep.to.as_str()), ("pending", "failed"));
+    assert!(rep.detail.contains("grant_revoked"), "{}", rep.detail);
     assert_eq!(lines(&ran_to("revoked")), 0);
     let _ = std::fs::remove_dir_all(&marks);
 }

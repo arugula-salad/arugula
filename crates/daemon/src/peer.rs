@@ -5,11 +5,8 @@
 //! - **Which machines** come from control's directory.
 //! - **How it's let in** (Arugula #1002, aru-141): with a machine token
 //!   control makes for this daemon and that machine, `agents` or `drives`.
-//!   Where control makes none (one from before them) or the machine
-//!   refuses it (a daemon from before them), with this daemon's device
-//!   key, as before: only to a machine whose certificate chains to this
-//!   account's root, or to the root a checked roster names for its account
-//!   (a teammate's), never to one control alone vouches for.
+//!   Only that: since device keys went (Arugula #2308) there's no channel
+//!   opened with this daemon's own key.
 //! - **What it may do there** is the other machine's to decide: a daemon is
 //!   let in for `/api/a2a/` only, as its account (`e2e.rs`), or drives a
 //!   hosted machine of its project.
@@ -29,17 +26,14 @@ use std::{
 
 use arugula_control_wire::machine_token::{MachineTokenResponse, TokenHello, machine_token_path};
 use arugula_e2e::{
-    Cert, DeviceKeys, Kind, Revocation, Trust,
+    DeviceKeys,
     channel::{Channel, Initiator, Msg, Refusal, RequestHead, ResponseHead, prologue},
 };
 use futures_util::{SinkExt, StreamExt, stream::SplitSink};
-use serde::Deserialize;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
-use arugula_e2e::hosted::HeldClosures;
-
-use crate::control::{Control, Enrolled};
+use crate::control::Control;
 
 /// How long one request to another machine may take, the handshake
 /// included.
@@ -56,11 +50,7 @@ pub struct Machine {
     pub owner: String,
     pub team: Option<String>,
     pub online: bool,
-    /// Its certificate, where this daemon checked it itself: what a channel
-    /// opened with the device key needs. `None`: control's word alone, so
-    /// only a machine token opens one.
-    cert: Option<Cert>,
-    /// Its Noise key, from `cert` or else control's directory.
+    /// Its Noise key, as control's directory says.
     noise: [u8; 32],
 }
 
@@ -69,200 +59,45 @@ fn noise_of(hex_key: &str) -> Option<[u8; 32]> {
     hex::decode(hex_key).ok()?.try_into().ok()
 }
 
-#[derive(Deserialize)]
-struct Chain {
-    trust: Option<Trust>,
-    #[serde(default)]
-    certs: Vec<Cert>,
-    #[serde(default)]
-    revocations: Vec<Revocation>,
-}
-
-/// The machines control lists that this daemon trusts, itself left out.
+/// The machines control lists for this daemon, itself left out: control's
+/// word, as who gets in is (aru-141). A hosted machine is its project's
+/// (M184), by the certificate control lists for it.
 pub async fn machines(control: &Control) -> anyhow::Result<Vec<Machine>> {
     let (e, v) = control.directory().await?;
     let own = e.saved.cert.account.clone();
     let mut out = Vec::new();
-    with_held(control.held_closures(), control.state_dir(), |mut held| {
-        for d in v["daemons"].as_array().into_iter().flatten() {
-            let Some(id) = d["id"].as_str() else { continue };
-            if id == e.saved.cert.device {
-                continue;
-            }
-            if !d["hosted"].is_null() {
-                // What it's heard can't be read: none this time, rather than
-                // forgetting.
-                let Some(held) = held.as_deref_mut() else { continue };
-                let machine = |account: String, cert: Option<Cert>, noise| Machine {
-                    id: id.to_owned(),
-                    name: d["name"].as_str().unwrap_or(id).to_owned(),
-                    account,
-                    owner: String::new(),
-                    team: d["team"].as_str().map(str::to_owned),
-                    online: d["online"].as_bool().unwrap_or(false),
-                    cert,
-                    noise,
-                };
-                match accept_hosted(&e, id, &d["hosted"], held) {
-                    // M184: its project's machine, accepted for that project only.
-                    Ok((project, cert)) => match noise_of(&cert.noise) {
-                        Some(noise) => out.push(machine(project, Some(cert), noise)),
-                        None => tracing::debug!(machine = id, "a hosted machine's key isn't one"),
-                    },
-                    // Control's word (Arugula #1002): reached with a token,
-                    // which control makes only for the project's people.
-                    Err(why) => match arugula_e2e::hosted::read_cert(&d["hosted"]["cert"]) {
-                        Ok(c) if c.device == id => match noise_of(&c.noise) {
-                            Some(noise) => out.push(machine(c.project.clone(), None, noise)),
-                            None => tracing::debug!(machine = id, "a hosted machine's key isn't one"),
-                        },
-                        _ => tracing::debug!(machine = id, %why, "not trusting a hosted machine"),
-                    },
+    for d in v["daemons"].as_array().into_iter().flatten() {
+        let Some(id) = d["id"].as_str() else { continue };
+        if id == e.saved.cert.device {
+            continue;
+        }
+        let (account, noise) = if d["hosted"].is_null() {
+            (d["account"].as_str().unwrap_or(&own).to_owned(), d["noise"].as_str().and_then(noise_of))
+        } else {
+            match arugula_e2e::hosted::read_cert(&d["hosted"]["cert"]) {
+                Ok(c) if c.device == id => (c.project.clone(), noise_of(&c.noise)),
+                _ => {
+                    tracing::debug!(machine = id, "a hosted machine's certificate isn't its own");
+                    continue;
                 }
-                continue;
             }
-            let account = d["account"].as_str().unwrap_or(&own).to_owned();
-            let cert = if account == own {
-                e.trusted.get(id).cloned()
-            } else {
-                e.known_root(&account).and_then(|root| {
-                    let chain = serde_json::from_value::<Chain>(d["chain"].clone()).ok()?;
-                    // Control's word for the root counts only where a roster agrees.
-                    if chain.trust.as_ref().is_none_or(|t| t.account != account || t.root != root) {
-                        return None;
-                    }
-                    Trust { account: account.clone(), root }.evaluate(&chain.certs, &chain.revocations).get(id).cloned()
-                })
-            };
-            let cert = cert.filter(|c| c.kind == Kind::Daemon);
-            // A machine joined on control's word, or reached from one
-            // (aru-141): its key from the directory, for a token's channel.
-            let noise = match &cert {
-                Some(c) => noise_of(&c.noise),
-                None => d["noise"].as_str().and_then(noise_of),
-            };
-            let Some(noise) = noise else { continue };
-            out.push(Machine {
-                id: id.to_owned(),
-                name: d["name"].as_str().unwrap_or(id).to_owned(),
-                owner: d["owner_name"].as_str().unwrap_or_default().to_owned(),
-                team: d["team"].as_str().map(str::to_owned),
-                online: d["online"].as_bool().unwrap_or(false),
-                account,
-                cert,
-                noise,
-            });
-        }
-    });
+        };
+        let Some(noise) = noise else {
+            tracing::debug!(machine = id, "a machine's key isn't one");
+            continue;
+        };
+        let hosted = !d["hosted"].is_null();
+        out.push(Machine {
+            id: id.to_owned(),
+            name: d["name"].as_str().unwrap_or(id).to_owned(),
+            owner: if hosted { String::new() } else { d["owner_name"].as_str().unwrap_or_default().to_owned() },
+            team: d["team"].as_str().map(str::to_owned),
+            online: d["online"].as_bool().unwrap_or(false),
+            account,
+            noise,
+        });
+    }
     Ok(out)
-}
-
-/// Where this daemon keeps control's word of delegations that ended. Beside
-/// `control.json`, not in it: it says nothing of this machine, and holds
-/// across a leave and a join.
-pub(crate) const HELD_FILE: &str = "delegations-ended.json";
-
-/// Runs `f` with what this daemon holds of delegations that ended: `memory`
-/// and the file, the earlier of each, so neither can take from the other. What
-/// `f` adds is kept in `memory`, and in the file, tried again each time until
-/// it can be written. `None` when the file can't be read.
-pub(crate) fn with_held<T>(
-    memory: &Mutex<HeldClosures>,
-    dir: &std::path::Path,
-    f: impl FnOnce(Option<&mut HeldClosures>) -> T,
-) -> T {
-    let mut held = memory.lock().unwrap_or_else(|e| e.into_inner());
-    let file = read_held(dir).map_err(|why| tracing::warn!(%why, "can't read the delegations held ended"));
-    if let Ok(file) = &file {
-        held.merge(file);
-    }
-    let out = f(file.is_ok().then_some(&mut *held));
-    if let Ok(file) = &file
-        && *file != *held
-        && let Err(why) = write_held(dir, &held)
-    {
-        tracing::warn!(%why, "can't write the delegations held ended; kept in memory");
-    }
-    out
-}
-
-pub(crate) fn read_held(dir: &std::path::Path) -> anyhow::Result<HeldClosures> {
-    match std::fs::read(dir.join(HELD_FILE)) {
-        Ok(b) => Ok(serde_json::from_slice(&b)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(HeldClosures::default()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-pub(crate) fn write_held(dir: &std::path::Path, held: &HeldClosures) -> anyhow::Result<()> {
-    crate::store::write_atomic(&dir.join(HELD_FILE), &serde_json::to_vec_pretty(held)?)?;
-    Ok(())
-}
-
-/// A hosted machine (M178), if this daemon accepts it: its project and the
-/// certificate its channel is opened with. Checked as
-/// the page and the CLI check it (`arugula_e2e::hosted::accept`), against
-/// what this daemon holds itself, never control's word: this account's
-/// own chain for a personal project; for a team's, a roster checked from
-/// its pin (this machine's own team's, or one the owner's browser pinned
-/// here, #233).
-pub(crate) fn accept_hosted(
-    e: &Enrolled,
-    id: &str,
-    v: &serde_json::Value,
-    held: &mut HeldClosures,
-) -> anyhow::Result<(String, Cert)> {
-    use arugula_e2e::hosted::{Owner, Owners, accept_holding, ends_listed, read_cert, read_delegation};
-    let cert = read_cert(&v["cert"])?;
-    let d = read_delegation(&v["delegation"])?;
-    let (revokes, closed) = ends_listed(v);
-    anyhow::ensure!(cert.device == id, "its certificate is another machine's");
-    let me = &e.saved.cert.account;
-    let accepted = match d.owner().ok_or_else(|| anyhow::anyhow!("its delegation names no owner"))? {
-        Owner::Team(team) => {
-            let own = e.saved.team().and_then(|t| Some((t.roster.as_ref()?, &t.certs))).filter(|(r, _)| r.team == team);
-            let (roster, certs) = match (own, e.saved.shared_teams.get(&team)) {
-                (Some(own), _) => own,
-                (_, Some(t)) => (&t.roster, &t.certs),
-                _ => anyhow::bail!(
-                    "its team isn't one this machine knows: open Control in a browser of this account once, which pins your teams here"
-                ),
-            };
-            accept_holding(me, &cert, &d, &revokes, &closed, &Owners::Team { roster, certs }, held)
-        }
-        Owner::Account(_) => accept_holding(
-            me,
-            &cert,
-            &d,
-            &revokes,
-            &closed,
-            &Owners::Account {
-                // Joined on control's word (aru-141): no root to check a
-                // delegation against.
-                trust: e.saved.trust().ok_or_else(|| {
-                    anyhow::anyhow!("this machine joined on control's word and pins no account root to check it against")
-                })?,
-                certs: &e.saved.certs,
-                revocations: &e.saved.revocations,
-            },
-            held,
-        ),
-    }
-    .map_err(|r| anyhow::anyhow!("refused: {}", r.code()))?;
-    // Its keys, to open a channel with; never one of an account's.
-    let c = Cert {
-        v: 1,
-        account: accepted.project.clone(),
-        device: cert.device.clone(),
-        kind: Kind::Daemon,
-        name: cert.name.clone(),
-        noise: cert.noise.clone(),
-        sign: cert.sign.clone(),
-        created: cert.created,
-        approver: String::new(),
-        sig: String::new(),
-    };
-    Ok((accepted.project, c))
 }
 
 /// The machine named `which` (its name, or its id), as [`machines`] lists
@@ -440,26 +275,10 @@ async fn channel(control: &Control, m: &Machine) -> anyhow::Result<(Arc<Conn>, b
     Ok((c, true))
 }
 
-/// A channel to `m`: with a machine token from control (Arugula #1002), else
-/// with this daemon's device key where `m`'s certificate was checked here.
+/// A channel to `m`, with a machine token from control (Arugula #1002) in
+/// message 1 and a key made for this channel.
 async fn open(control: &Control, m: &Machine) -> anyhow::Result<Arc<Conn>> {
-    let by_token = async {
-        let t: MachineTokenResponse = control.post_signed(&machine_token_path(&m.id), &serde_json::json!({})).await?;
-        open_with(control, m, Some(t.token)).await
-    };
-    match by_token.await {
-        Ok(c) => Ok(c),
-        Err(why) if m.cert.is_some() => {
-            tracing::debug!(machine = m.name, %why, "no token's channel: opening one with the device key");
-            open_with(control, m, None).await
-        }
-        Err(why) => Err(why),
-    }
-}
-
-/// [`open`], with `token` in message 1 and a key made for this channel, or
-/// with none and this daemon's device key.
-async fn open_with(control: &Control, m: &Machine, token: Option<String>) -> anyhow::Result<Arc<Conn>> {
+    let t: MachineTokenResponse = control.post_signed(&machine_token_path(&m.id), &serde_json::json!({})).await?;
     let e = control.enrolled().ok_or_else(|| anyhow::anyhow!("this machine isn't in control"))?;
     let relay = format!("/api/relay/c/{}", m.id);
     let base = e.saved.url.trim_end_matches('/');
@@ -473,13 +292,8 @@ async fn open_with(control: &Control, m: &Machine, token: Option<String>) -> any
         .await
         .map_err(|_| anyhow::anyhow!("{} didn't answer in time", m.name))??;
     // Noise IK, this daemon the initiator.
-    let (init, m1) = match token {
-        Some(t) => {
-            let hello = TokenHello { machine_token: t }.encode();
-            Initiator::start_with(&DeviceKeys::generate(), &m.noise, &prologue(&m.id), &hello)?
-        }
-        None => Initiator::start(&e.keys, &m.noise, &prologue(&m.id))?,
-    };
+    let hello = TokenHello { machine_token: t.token }.encode();
+    let (init, m1) = Initiator::start_with(&DeviceKeys::generate(), &m.noise, &prologue(&m.id), &hello)?;
     ws.send(Message::Binary(m1.into())).await?;
     let m2 = tokio::time::timeout(TIMEOUT, async {
         loop {

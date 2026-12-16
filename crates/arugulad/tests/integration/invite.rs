@@ -18,6 +18,8 @@ use std::{
 
 use agentd::*;
 #[cfg(feature = "labs")]
+use arugula_control_wire::machine_token::{TokenHello, USE};
+#[cfg(feature = "labs")]
 use arugula_e2e::channel::{Channel, Initiator, Msg, Refusal, RequestHead, prologue};
 use arugula_e2e::{
     Cert, DeviceKeys, Kind,
@@ -221,7 +223,12 @@ fn serve(fake: Shared) -> String {
         routing::{get, post},
     };
     type Q = Query<BTreeMap<String, String>>;
+    let jwks = json!({ "keys": [{
+        "kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig",
+        "x": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(issuer().verifying_key().as_bytes()),
+    }]});
     let app = Router::new()
+        .route("/.well-known/jwks.json", get(move || async move { Json(jwks) }))
         .route(
             "/api/daemon/trust",
             get(|State(f): State<Shared>| async move {
@@ -316,6 +323,11 @@ fn serve(fake: Shared) -> String {
     url
 }
 
+/// The hub's issuer key in these tests.
+fn issuer() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[44; 32])
+}
+
 fn device(account: &str) -> (DeviceKeys, Cert) {
     let keys = DeviceKeys::generate();
     let mut cert = Cert::new(&keys, account, Kind::Browser, "x");
@@ -379,8 +391,6 @@ impl Person {
 struct World {
     fake: Shared,
     url: String,
-    #[cfg_attr(not(feature = "labs"), allow(dead_code))]
-    alex: DeviceKeys,
     alex_root: Cert,
     daemon: DeviceKeys,
     daemon_cert: Cert,
@@ -441,7 +451,7 @@ fn world_where(dee_role: TeamRole) -> World {
         f.teams.insert("t2".into(), (vec![forged], certs.clone()));
     }
     let url = serve(fake.clone());
-    World { fake, url, alex, alex_root, daemon, daemon_cert, bea, cy, dee, t1: (vec![roster], certs) }
+    World { fake, url, alex_root, daemon, daemon_cert, bea, cy, dee, t1: (vec![roster], certs) }
 }
 
 impl World {
@@ -527,14 +537,13 @@ fn team_pins_make_members_nameable_and_delivery_is_what_control_did() {
     assert_eq!(got[0]["body"], "the flaky test");
     assert!(w.dee.got(&w.fake).is_empty(), "nobody else");
 
-    // Dee is reachable, with notifications off: unreachable.
+    // Dee is routed, with notifications off: control lists no role for her
+    // then, so as far as this machine knows she hasn't accepted yet
+    // (Arugula #2308, as on a machine joined with a token): pending.
     w.fake.lock().unwrap().subs.retain(|s| s.account != "d1");
     let (status, r) = invite(&d, json!({ "session": session, "who": "account:d1" }));
     assert_eq!(status, 200, "{r}");
-    assert_eq!(
-        (r["delivery"].as_str(), r["reason"].as_str()),
-        (Some("unreachable"), Some("they haven't turned on notifications"))
-    );
+    assert_eq!(r["delivery"], "pending", "{r}");
 
     // Cy isn't routed yet (hasn't accepted): pending, and it goes out after
     // a later refresh that finds him reachable.
@@ -683,14 +692,29 @@ fn an_agent_in_a_terminal_asks_and_the_owner_sends() {
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 #[cfg(feature = "labs")]
-/// A device's channel to the daemon at `/e2e`, as control's relay hands it
-/// over, once the daemon lets that device in (it has to have fetched the
-/// team's certificates first).
-async fn channel(d: &Daemon, daemon: &DeviceKeys, keys: &DeviceKeys) -> (Ws, Channel) {
+/// `account`'s channel to the daemon at `/e2e`, with the owner's machine
+/// token from the hub (aru-141; a device's key gets in nowhere since
+/// Arugula #2308), once the daemon takes it (it has to have fetched the
+/// hub's keys first).
+#[cfg(feature = "labs")]
+async fn channel(d: &Daemon, w: &World, account: &str) -> (Ws, Channel) {
+    use ed25519_dalek::Signer as _;
+    let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let claims = json!({
+            "iss": w.url, "sub": account, "aud": w.daemon.id(), "use": USE, "role": "owner",
+            "name": account, "iat": now, "exp": now + 300, "jti": DeviceKeys::generate().id(),
+        });
+        let h = b64.encode(serde_json::to_vec(&json!({ "alg": "EdDSA", "typ": "JWT", "kid": "k1" })).unwrap());
+        let p = b64.encode(serde_json::to_vec(&claims).unwrap());
+        let sig = b64.encode(issuer().sign(format!("{h}.{p}").as_bytes()).to_bytes());
+        let hello = TokenHello { machine_token: format!("{h}.{p}.{sig}") }.encode();
         let (mut ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{}/e2e", d.port)).await.unwrap();
-        let (init, m1) = Initiator::start(keys, &daemon.noise_public, &prologue(&daemon.id())).unwrap();
+        let (init, m1) =
+            Initiator::start_with(&DeviceKeys::generate(), &w.daemon.noise_public, &prologue(&w.daemon.id()), &hello)
+                .unwrap();
         ws.send(Message::Binary(m1.into())).await.unwrap();
         if let Some(Ok(Message::Binary(m2))) = ws.next().await
             && let Ok((said, ch)) = init.finish(&m2)
@@ -698,7 +722,7 @@ async fn channel(d: &Daemon, daemon: &DeviceKeys, keys: &DeviceKeys) -> (Ws, Cha
         {
             return (ws, ch);
         }
-        assert!(std::time::Instant::now() < deadline, "the daemon never let that device in");
+        assert!(std::time::Instant::now() < deadline, "the daemon never let {account} in");
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
 }
@@ -747,8 +771,8 @@ async fn a_teams_other_owner_cant_share_a_doc_or_read_its_link() {
         ["block"]
         .as_u64()
         .unwrap();
-    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
-    let (mut alex, alex_ch) = channel(&d, &w.daemon, &w.alex).await;
+    let (mut dee, dee_ch) = channel(&d, &w, "d1").await;
+    let (mut alex, alex_ch) = channel(&d, &w, "a1").await;
     let id = "0123456789abcdef0123456789abcdef";
 
     let mut calls = Vec::new();
@@ -796,8 +820,8 @@ async fn a_teams_other_owner_cant_answer_or_read_an_agents_invite() {
     d.wait_for("the card", || !card().is_null());
     let id = card()["id"].clone();
 
-    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
-    let (mut alex, alex_ch) = channel(&d, &w.daemon, &w.alex).await;
+    let (mut dee, dee_ch) = channel(&d, &w, "d1").await;
+    let (mut alex, alex_ch) = channel(&d, &w, "a1").await;
     let only = "only the session's owner sends or declines an invite";
     let act = json!({ "action": "answer", "pane": block, "id": id, "content": { "role": "viewer" } });
     let (status, r) = channel_post(&mut dee, &dee_ch, "/api/attention/act", act).await;
@@ -862,7 +886,7 @@ async fn a_teams_other_owner_cant_answer_a_docs_share_card() {
     d.wait_for("the card", || !card().is_null());
     let id = card()["id"].clone();
 
-    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
+    let (mut dee, dee_ch) = channel(&d, &w, "d1").await;
     let only = "only the owner can share this Doc";
     let act = json!({ "action": "answer", "pane": doc, "id": id, "content": {} });
     let (status, r) = channel_post(&mut dee, &dee_ch, "/api/attention/act", act).await;
@@ -881,119 +905,4 @@ async fn a_teams_other_owner_cant_answer_a_docs_share_card() {
     assert!(!d.state.join("doc-links.json").exists(), "nothing was shared");
     let r = via_mcp(json!({ "kind": "share", "block": doc }));
     assert_eq!(r["status"], "waiting", "still pending: {r}");
-}
-
-/// An open channel is as whoever its device is now: a team owner made a
-/// viewer while theirs is open has it closed (their client opens a new one,
-/// as a viewer), and a follow it was streaming stops with it rather than
-/// going on through the socket.
-#[cfg(feature = "labs")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_channel_closes_when_its_owner_is_made_a_viewer_and_its_follow_stops() {
-    let w = world_where(TeamRole::Owner);
-    w.fake.lock().unwrap().team = Some(w.t1.clone());
-    // The team's box: its team's other owners own it (Arugula #1180).
-    w.fake.lock().unwrap().team_box = true;
-    let d = w.daemon(true);
-    let (_, session) = first(&d);
-    let ticker =
-        d.post("/api/run", json!({ "command": "while :; do echo tick; sleep 0.2; done" }))["pane"].as_u64().unwrap();
-    let (mut dee, ch) = channel(&d, &w.daemon, &w.dee.keys).await;
-
-    // Dee follows the pane through the channel.
-    let head = RequestHead {
-        method: "GET".into(),
-        path: format!("/api/panes/{ticker}/tail?follow=1"),
-        content_type: None,
-        stream: true,
-        headers: Default::default(),
-    };
-    for m in ch.seal(&Msg::Request { id: 7, head, body: vec![] }).unwrap() {
-        dee.send(Message::Binary(m.into())).await.unwrap();
-    }
-    // What the follow streams, until the socket ends or `secs` pass:
-    // whether it ended.
-    async fn follow(ws: &mut Ws, ch: &Channel, secs: u64, mut seen: impl FnMut(&[u8]) -> bool) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
-        loop {
-            match tokio::time::timeout_at(deadline, ws.next()).await {
-                Err(_) => return false,
-                Ok(None | Some(Err(_)) | Some(Ok(Message::Close(_)))) => return true,
-                Ok(Some(Ok(Message::Binary(w)))) => {
-                    if let Ok(Some(Msg::Response { id: 7, body, .. })) = ch.open(&w)
-                        && seen(&body)
-                    {
-                        return false;
-                    }
-                }
-                Ok(Some(Ok(_))) => {}
-            }
-        }
-    }
-    let mut ticks = 0;
-    let ended = follow(&mut dee, &ch, 15, |b| {
-        ticks += String::from_utf8_lossy(b).matches("tick").count();
-        ticks >= 3
-    })
-    .await;
-    assert!(!ended && ticks >= 3, "the follow streams ({ticks} ticks)");
-
-    // Alex makes Dee a viewer.
-    {
-        let (mut rosters, certs) = w.t1.clone();
-        let mut next = rosters[0].clone();
-        next.version = 2;
-        next.at = 2;
-        next.members.iter_mut().find(|m| m.account == w.dee.account).unwrap().role = TeamRole::Viewer;
-        next.sign_with(&w.alex);
-        rosters.push(next);
-        w.fake.lock().unwrap().team = Some((rosters, certs));
-    }
-    poke(&d, session);
-    let ended = follow(&mut dee, &ch, 20, |_| false).await;
-    assert!(ended, "the channel stayed open, still following, after Dee was made a viewer");
-}
-
-/// Remote input off (aru-141) holds for another person's device too: a
-/// team's roster, and so whose devices it lets in, is control's word now
-/// (#1005). A team owner's device channel that could type closes when it
-/// goes off, and a new one only watches; the machine's own account's
-/// devices type as before.
-#[cfg(feature = "labs")]
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn remote_input_off_makes_a_team_owners_device_a_viewer() {
-    let w = world_where(TeamRole::Owner);
-    w.fake.lock().unwrap().team = Some(w.t1.clone());
-    // The team's box: its team's other owners own it (Arugula #1180).
-    w.fake.lock().unwrap().team_box = true;
-    let d = w.daemon(true);
-    let (pane, session) = first(&d);
-    // With remote input off, Dee watches as the team does: the sessions in
-    // its projects (Arugula #1162).
-    d.in_team_project(session, "t1");
-    let send = format!("/api/panes/{pane}/send");
-    let typed = || json!({ "text": "echo hi" });
-    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
-    let (status, r) = channel_post(&mut dee, &dee_ch, &send, typed()).await;
-    assert_eq!(status, 200, "a team owner types with remote input on: {r}");
-
-    std::fs::write(d.state.join("sharing.json"), r#"{ "remote_input": false }"#).unwrap();
-    let closed = tokio::time::timeout(Duration::from_secs(8), async {
-        while let Some(Ok(m)) = dee.next().await {
-            if matches!(m, Message::Close(_)) {
-                break;
-            }
-        }
-    })
-    .await;
-    assert!(closed.is_ok(), "a team owner's device channel stayed open with remote input off");
-    let (mut dee, dee_ch) = channel(&d, &w.daemon, &w.dee.keys).await;
-    let (status, r) = channel_post(&mut dee, &dee_ch, &send, typed()).await;
-    assert_eq!(status, 403, "a team owner's device typed with remote input off: {r}");
-    let (status, r) = channel_call(&mut dee, &dee_ch, "GET", &format!("/api/panes/{pane}/capture"), json!({})).await;
-    assert_eq!(status, 200, "a team owner watches with remote input off: {r}");
-    // The machine's own account's device is its owner still.
-    let (mut alex, alex_ch) = channel(&d, &w.daemon, &w.alex).await;
-    let (status, r) = channel_post(&mut alex, &alex_ch, &send, typed()).await;
-    assert_eq!(status, 200, "the account's own device: {r}");
 }

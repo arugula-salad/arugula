@@ -16,10 +16,10 @@
 //! **How.** Control's `/api/workspaces` says which machine a workspace is,
 //! for this machine's owner (a `cloud.drive` grant). This daemon opens a
 //! channel to it through control's relay, as it reaches another machine's
-//! agents (`peer.rs`), checking the hosted machine for its project as the
-//! page does; control routes it only while the grant is live, and the
-//! hosted machine lets in its project's owners' and editors' machines as
-//! their person (`Enrolled::drivers`). The call goes to its
+//! agents (`peer.rs`), with a `drives` machine token control makes only
+//! while the grant is live, for its project's owners' and editors'
+//! machines, which the hosted machine lets in as their person (`e2e.rs`'s
+//! `serve_token`). The call goes to its
 //! `POST /api/mcp/call` (`arugulad-mcp`'s `call_here`), which runs the tool there as the
 //! owner would, with this machine named as who started what it starts.
 //! A read-only caller here stays read only there.

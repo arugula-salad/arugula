@@ -7,29 +7,25 @@
 //! this daemon never names it). The site key is [`crate::sites::Site::site_key`],
 //! in the block's state as `site_key`. A service worker on that origin
 //! opens a Noise channel to this daemon, at `/e2e` directly or through
-//! control's relay, exactly as a device's channel comes, but with a one-off
-//! key and a grant (`arugula_e2e::block`) in message 1's payload:
+//! control's relay, as any channel comes, with a one-off key and a grant
+//! (`arugula_e2e::block`) in message 1's payload:
 //!
-//! - **message 1**: `{"grant": …}`, a grant for this daemon, this block
-//!   (its id, as a string), the handshake's static key, signed by one of
-//!   the owner's devices, with its expiry by this daemon's clock, at most
-//!   ten minutes ahead. Device channels learn that clock in their own
-//!   message 2 (`arugula_e2e::channel::Welcome`).
-//!   Or (#1001) `{"block_token": "<jwt>"}`, a block grant the hub signed
+//! - **message 1**: `{"block_token": "<jwt>"}` (#1001), a block grant the hub signed
 //!   with its issuer keys: a machine token's checks (`machine_token.rs`,
 //!   `verify_block`), with `use: "block"`, the block's id and the
 //!   handshake's static key among its claims, and a role that would get in
 //!   as this machine's owner (`e2e::token_owns`). A page signed in to the
 //!   hub with no device key gets one; `/api/host` says
-//!   `features.block_grants` when this daemon takes it.
+//!   `features.block_grants` when this daemon takes it. A grant one of the
+//!   owner's devices signed (`{"grant": …}`, M50) is refused as
+//!   `untrusted` since device keys went (Arugula #2308).
 //! - **message 2**: `{"ok":true}`, or `{"ok":false,"refused":"<code>",…}`
 //!   and the channel closes.
 //! - **then** the frames of `arugula_e2e::block::wire`: HTTP requests,
 //!   answered by the block listener's own proxy (`sites::forward` with
 //!   `Via::Channel`), and WebSockets to the block's port.
 //!
-//! A channel lasts until its socket closes, the block closes, the device
-//! that granted it stops being trusted, or, for the hub's grant, remote
+//! A channel lasts until its socket closes, the block closes, or remote
 //! input goes off here. Its grant's expiry gates new channels only.
 //!
 //! What the frame has to do for the proxy: send each request's path and
@@ -50,7 +46,7 @@ use std::{collections::HashMap, sync::Arc};
 use arugula_control_wire::machine_token::{BlockTokenHello, TokenRole};
 use arugula_e2e::{
     block::{
-        Answer, Expect, Hello, Refused,
+        Answer, Hello, Refused,
         wire::{self, ReqHead, ResHead, WsClose, WsOpen},
     },
     channel::{Msg, Responder},
@@ -75,21 +71,12 @@ use crate::{
     sites::{self, Site, Sites, Upstream, Via},
 };
 
-/// Who let a block channel in.
-enum By {
-    /// A grant one of the owner's devices signed (M50): that device.
-    Device(String),
-    /// The hub's block grant (#1001): the account, its login and its role.
-    Token { account: String, name: String, role: &'static str },
-}
-
-impl By {
-    fn who(&self) -> &str {
-        match self {
-            By::Device(d) => d,
-            By::Token { account, .. } => account,
-        }
-    }
+/// Who let a block channel in: the hub's block grant (#1001), its
+/// account, login and role.
+struct By {
+    account: String,
+    name: String,
+    role: &'static str,
 }
 
 /// Why a block grant from the hub was refused, in a block's terms: the
@@ -117,9 +104,10 @@ fn role_name(r: TokenRole) -> &'static str {
     }
 }
 
-/// Whether message 1's `payload` lets `remote` in, as this daemon (`id`)
-/// sees it now: a device's grant, or the hub's (#1001).
-async fn check(app: &App, id: &str, remote: &[u8; 32], payload: &[u8]) -> Result<(By, Arc<Site>), Refused> {
+/// Whether message 1's `payload` lets `remote` in, as this daemon sees it
+/// now: the hub's grant (#1001). A grant one of the owner's devices signed
+/// (M50) lets nobody in since device keys went (Arugula #2308).
+async fn check(app: &App, remote: &[u8; 32], payload: &[u8]) -> Result<(By, Arc<Site>), Refused> {
     let site = |block: &str| block.parse::<PaneId>().ok().and_then(|b| sites::get()?.site(b));
     if let Some(hello) = BlockTokenHello::decode(payload) {
         // Control's word for who this is, narrowed to one block and bound
@@ -137,20 +125,10 @@ async fn check(app: &App, id: &str, remote: &[u8; 32], payload: &[u8]) -> Result
             return Err(Refused::Untrusted);
         }
         let site = site(&claims.block).ok_or(Refused::NoBlock)?;
-        return Ok((By::Token { account: claims.sub, name: claims.name, role: role_name(claims.role) }, site));
+        return Ok((By { account: claims.sub, name: claims.name, role: role_name(claims.role) }, site));
     }
-    let grant = Hello::decode(payload).map_err(|_| Refused::Malformed)?.grant;
-    // A device's grant: with remote input off, only this account's own
-    // devices' (aru-141); a team owner's devices are the roster's, which is
-    // control's word now.
-    let input = arugula_proto::sharing::remote_input(app.control.state_dir());
-    grant.check(
-        &Expect { daemon: id, remote, now: now_ms() },
-        |by| if input || app.control.own_device_id(by) { app.control.block_signer(by) } else { None },
-        |_| site(&grant.block).is_some(),
-    )?;
-    let site = site(&grant.block).ok_or(Refused::NoBlock)?;
-    Ok((By::Device(grant.by), site))
+    Hello::decode(payload).map_err(|_| Refused::Malformed)?;
+    Err(Refused::Untrusted)
 }
 
 /// A channel whose message 1 carried a payload: a block's. Answers the
@@ -158,7 +136,6 @@ async fn check(app: &App, id: &str, remote: &[u8; 32], payload: &[u8]) -> Result
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn serve(
     app: Arc<App>,
-    id: &str,
     responder: Responder,
     remote: [u8; 32],
     payload: &[u8],
@@ -166,7 +143,7 @@ pub(crate) async fn serve(
     out: mpsc::Sender<Vec<u8>>,
     relayed: bool,
 ) -> anyhow::Result<()> {
-    let verdict = check(&app, id, &remote, payload).await;
+    let verdict = check(&app, &remote, payload).await;
     let answer = match &verdict {
         Ok(_) => Answer::ok(),
         Err(why) => Answer::refused(*why),
@@ -184,55 +161,38 @@ pub(crate) async fn serve(
     let sites = sites::get().ok_or_else(|| anyhow::anyhow!("no block sites"))?;
     let out = Arc::new(Out::new(ch, out));
     let ch = out.ch.clone();
-    info!(block = site.id, by = by.who(), "block channel open");
+    info!(block = site.id, by = by.account, "block channel open");
     // A channel the hub let in is a remote session, in the machine's own
     // record of them (aru-141), as a machine token's is.
-    let logged = match &by {
-        By::Device(_) => None,
-        By::Token { account, name, role } => {
-            let entry = |event, secs| crate::remote_log::Entry {
-                event,
-                at: now_ms(),
-                client: 0,
-                account,
-                name,
-                role,
-                path: if relayed { "relay" } else { "direct" },
-                by: "block-grant",
-                secs,
-            };
-            let client = app.new_client_id();
-            crate::remote_log::append(
-                app.control.state_dir(),
-                &crate::remote_log::Entry { client, ..entry("open", None) },
-            );
-            Some((client, std::time::Instant::now(), entry))
-        }
+    let logged = {
+        let By { account, name, role } = &by;
+        let entry = |event, secs| crate::remote_log::Entry {
+            event,
+            at: now_ms(),
+            client: 0,
+            account,
+            name,
+            role,
+            path: if relayed { "relay" } else { "direct" },
+            by: "block-grant",
+            secs,
+        };
+        let client = app.new_client_id();
+        crate::remote_log::append(app.control.state_dir(), &crate::remote_log::Entry { client, ..entry("open", None) });
+        (client, std::time::Instant::now(), entry)
     };
     let up = Arc::new(Upstream::default());
     let mut streams: HashMap<u32, Stream> = HashMap::new();
-    let mut changed = app.control.changed.subscribe();
     let mut closings = sites.closings();
     // Remote input going off, which nothing announces, ends a channel the
-    // hub let in, or one another person's device's grant opened.
-    let input_off_ends = match &by {
-        By::Token { .. } => true,
-        By::Device(d) => !app.control.own_device_id(d),
-    };
+    // hub let in.
     let mut tick = tokio::time::interval(crate::e2e::RECHECK);
     let r = loop {
         let w = tokio::select! {
             w = inbound.recv() => w,
-            Ok(()) = changed.changed() => {
-                if let By::Device(d) = &by && app.control.block_signer(d).is_none() {
-                    info!(block = site.id, device = d, "device no longer trusted: closing its block channel");
-                    break Ok(());
-                }
-                continue;
-            }
-            _ = tick.tick(), if input_off_ends => {
+            _ = tick.tick() => {
                 if !arugula_proto::sharing::remote_input(app.control.state_dir()) {
-                    info!(block = site.id, by = by.who(), "remote input turned off: closing a block channel");
+                    info!(block = site.id, by = by.account, "remote input turned off: closing a block channel");
                     break Ok(());
                 }
                 continue;
@@ -258,13 +218,9 @@ pub(crate) async fn serve(
         }
     };
     abort(streams);
-    if let Some((client, opened, entry)) = logged {
-        let secs = Some(opened.elapsed().as_secs());
-        crate::remote_log::append(
-            app.control.state_dir(),
-            &crate::remote_log::Entry { client, ..entry("close", secs) },
-        );
-    }
+    let (client, opened, entry) = logged;
+    let secs = Some(opened.elapsed().as_secs());
+    crate::remote_log::append(app.control.state_dir(), &crate::remote_log::Entry { client, ..entry("close", secs) });
     info!(block = site.id, "block channel closed");
     r
 }

@@ -10,12 +10,13 @@
 //! revoked it. A v2 grant (DK6, aru-126) is an owner's passkey assertion
 //! over its bytes, checked against that owner's passkey log as the machine
 //! pinned it from control (the platform's copy, carried with the start,
-//! only takes keys away); a v1, from before, an owner's browser's device
-//! signature (the team's roster and members' certificates it holds, or its
-//! account's chain), until it expires.
+//! only takes keys away). A v1, from before, an owner's browser's device
+//! signature, no longer counts: since device keys went (Arugula #2308) the
+//! machine holds no device's certificate to check one by.
 //!
-//! Revokes are S37's: an owner's (a passkey's since DK6, a device's
-//! before), relayed by the platform (`runs.revoke`, and with every start).
+//! Revokes are S37's: an owner's passkey's since DK6 (a device's before,
+//! which no longer counts, as a v1 grant doesn't), relayed by the platform
+//! (`runs.revoke`, and with every start).
 //! Each takes back every grant of the project under its delegation made by
 //! its time, v1 or v2. The machine checks a revoke's signature once, when
 //! it first hears it, and **keeps** the newest
@@ -64,6 +65,7 @@ use arugula_e2e::{
     now_ms,
     passkey::{Log, Origins},
     project_grant::{self, GrantRefusal, GrantRevoke, ProjectGrant, Revokes, Running, Signers},
+    team::AccountCerts,
 };
 use tracing::{info, warn};
 
@@ -120,27 +122,24 @@ const UNREADABLE: Refused = Refused {
     says: "this hosted machine can't read the revokes it kept, so it starts nothing: rebuild the workspace",
 };
 
-/// Who may sign for the machine's project, from what it pinned.
+/// No device's certificates (Arugula #2308): what a project's owners are
+/// checked by now is their passkeys alone.
+static NO_CERTS: std::sync::LazyLock<AccountCerts> = std::sync::LazyLock::new(AccountCerts::new);
+/// No app windows' approvals: none counts.
+static NO_CHILDREN: LegacyAppChildren = LegacyAppChildren::new();
+
+/// Who may sign for the machine's project, from what it pinned: the
+/// team's roster control sent, or the project's account. With no device's
+/// certificate, so only an owner's passkey signs (DK6).
 pub fn owners(saved: &Saved) -> Option<Owners<'_>> {
     let pin = saved.hosted()?;
     match pin.delegation.owner()? {
         Owner::Team(_) => {
             let team = pin.team.as_ref()?;
-            Some(Owners::Team { roster: team.roster.as_ref()?, certs: &team.certs })
+            Some(Owners::Team { roster: team.roster.as_ref()?, certs: &NO_CERTS })
         }
-        Owner::Account(_) => {
-            Some(Owners::Account { trust: saved.trust()?, certs: &saved.certs, revocations: &saved.revocations })
-        }
+        Owner::Account(_) => Some(Owners::Account { trust: saved.trust()?, certs: &[], revocations: &[] }),
     }
-}
-
-/// The browsers and phones the desktop app's old windows approved, as this
-/// machine pinned them with its owners' certificates (#1394): an app window
-/// counts just above one of them and nowhere else. None pinned (a machine
-/// enrolled before #1394, until its first refresh): no app window counts.
-pub(crate) fn legacy_app_children(saved: &Saved) -> &LegacyAppChildren {
-    const NONE: &LegacyAppChildren = &LegacyAppChildren::new();
-    saved.hosted().and_then(|p| p.legacy_app_children.as_ref()).unwrap_or(NONE)
 }
 
 /// No passkey logs pinned.
@@ -151,8 +150,7 @@ static NO_ORIGINS: Origins = Origins::new();
 /// Who may sign for the machine's project and what it checks them by
 /// (DK6): `owners`, with the passkey logs and origins it pinned from
 /// control (as a deploy's box does, DK4: each log only ever extended, the
-/// origins only shrunk; none pinned, no passkey counts), and for a v1 the
-/// browsers the desktop app's old windows approved.
+/// origins only shrunk; none pinned, no passkey counts).
 pub fn signers<'a>(saved: &'a Saved, owners: &'a Owners<'a>) -> Signers<'a> {
     let pin = saved.hosted();
     Signers {
@@ -161,7 +159,7 @@ pub fn signers<'a>(saved: &'a Saved, owners: &'a Owners<'a>) -> Signers<'a> {
             passkey_logs: pin.map_or(&NO_LOGS, |p| &p.passkey_logs),
             origins: pin.and_then(|p| p.passkey_origins.as_ref()).unwrap_or(&NO_ORIGINS),
         },
-        children: legacy_app_children(saved),
+        children: &NO_CHILDREN,
     }
 }
 
@@ -177,7 +175,7 @@ pub fn check(saved: &Saved, s: &RunStart, kept: &[GrantRevoke], now: u64) -> Res
         return Err(GrantRefusal::WrongProject.into());
     }
     let owners = owners(saved).ok_or(GrantRefusal::Unsigned)?;
-    let revokes = Revokes { delegation: &pin.revocations, closed: &pin.closed, sent: &s.revokes, kept };
+    let revokes = Revokes { delegation: &[], closed: &pin.closed, sent: &s.revokes, kept };
     let signers = signers(saved, &owners);
     project_grant::check(&s.grant, &pin.delegation, revokes, &signers, s.passkey_log.as_ref(), &s.cap, now)?;
     Ok(())
@@ -420,26 +418,73 @@ fn refused(r: Refused) -> OpAnswer {
 pub(crate) mod tests {
     use arugula_control_wire::hosted;
     use arugula_e2e::{
-        Cert, DeviceKeys, Kind, Trust,
-        hosted::{Delegation, DelegationRevoke, HostedCert, HostedKey},
+        DeviceKeys, Trust,
+        hosted::{Delegation, HostedCert, HostedKey},
+        passkey::{Assertion, Change, Draft, EDDSA, Event, NO_AAGUID, origins_of_sites},
         project_grant::ProjectGrant,
     };
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+    use sha2::{Digest as _, Sha256};
 
     use super::*;
 
     /// Control's hosted key in [`machine`].
     pub(crate) const MACHINE_KEY: [u8; 32] = [7; 32];
 
+    /// One of `acct1`'s passkeys at `c.test` (an Ed25519 key, as a device's
+    /// is), by its credential id.
+    pub(crate) struct Passkey {
+        id: &'static str,
+        keys: DeviceKeys,
+    }
+
+    impl Passkey {
+        fn new(id: &'static str) -> Self {
+            Self { id, keys: DeviceKeys::generate() }
+        }
+
+        /// Its assertion over `challenge`, from `https://c.test`.
+        fn sign(&self, challenge: &str) -> Assertion {
+            let cd = serde_json::json!({ "type": "webauthn.get", "challenge": challenge, "origin": "https://c.test" })
+                .to_string();
+            let mut data = Sha256::digest(b"c.test").to_vec();
+            data.extend_from_slice(&[0x05, 0, 0, 0, 0]);
+            let mut msg = data.clone();
+            msg.extend_from_slice(&Sha256::digest(cd.as_bytes()));
+            Assertion {
+                id: self.id.into(),
+                client_data_json: B64.encode(cd.as_bytes()),
+                authenticator_data: B64.encode(&data),
+                signature: B64.encode(self.keys.signature(&msg)),
+            }
+        }
+
+        /// Its addition to `acct1`'s log, after `prev`.
+        fn added(&self, at: u64, prev: Option<&Event>) -> Event {
+            Draft {
+                account: "acct1".into(),
+                event: Change::Added,
+                credential: self.id.into(),
+                rp: "c.test".into(),
+                alg: EDDSA,
+                key: self.keys.sign_public().to_vec(),
+                aaguid: NO_AAGUID.into(),
+                at,
+                by: "signup".into(),
+            }
+            .after(prev)
+        }
+    }
+
     /// A hosted machine of an account's project, enrolled under a
-    /// delegation from the account's root device; and the account's phone,
-    /// another of its devices.
-    pub(crate) fn machine() -> (Saved, Delegation, DeviceKeys, DeviceKeys) {
+    /// delegation from the account's root device, with the account's
+    /// passkey log pinned: its laptop's passkey and its phone's.
+    pub(crate) fn machine() -> (Saved, Delegation, Passkey, Passkey) {
         let root = DeviceKeys::generate();
-        let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
-        root_cert.sign_with(&root);
-        let phone = DeviceKeys::generate();
-        let mut phone_cert = Cert::new(&phone, "acct1", Kind::Browser, "phone");
-        phone_cert.sign_with(&root);
+        let (laptop, phone) = (Passkey::new("laptop"), Passkey::new("phone"));
+        let first = laptop.added(1, None);
+        let second = phone.added(2, Some(&first));
+        let log = Log { account: "acct1".into(), events: vec![first, second], began: None };
         let key = HostedKey::from_seed(&MACHINE_KEY);
         let mut d = Delegation {
             project: "prj_1".into(),
@@ -464,22 +509,30 @@ pub(crate) mod tests {
             roster: None,
             certs: Default::default(),
             trust: Some(Trust { account: "acct1".into(), root: root.id() }),
-            account_certs: vec![root_cert, phone_cert],
+            account_certs: vec![],
             account_revocations: vec![],
             locked: false,
             lock: None,
             legacy_app_children: None,
-            passkey_logs: None,
-            passkey_origins: None,
+            passkey_logs: Some([("acct1".to_owned(), log)].into()),
+            passkey_origins: Some(origins_of_sites(["https://c.test"])),
             purpose: None,
         };
-        (super::super::trust::saved_from(got, &keys, None).unwrap(), d, root, phone)
+        (super::super::trust::saved_from(got, &keys, None).unwrap(), d, laptop, phone)
     }
 
-    fn grant(d: &Delegation, by: &DeviceKeys, made: u64) -> ProjectGrant {
-        let mut g = ProjectGrant::new(d, made, Some(made + 1_000_000));
-        g.sign_with(by);
+    /// A grant `by` signed (v2, DK6).
+    fn grant(d: &Delegation, by: &Passkey, made: u64) -> ProjectGrant {
+        let mut g = ProjectGrant::v2(d, "acct1", made, made + 1_000_000);
+        g.passkey = Some(by.sign(&g.passkey_challenge()));
         g
+    }
+
+    /// A revoke of `g`'s delegation's grants `by` signed (DK6).
+    fn revoke(g: &ProjectGrant, delegation: &str, running: Running, at: u64, by: &Passkey) -> GrantRevoke {
+        let mut r = GrantRevoke::v3(&g.project, delegation, running, at, "acct1");
+        r.passkey = Some(by.sign(&r.passkey_challenge()));
+        r
     }
 
     fn start(g: &ProjectGrant) -> RunStart {
@@ -496,8 +549,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_start_checks_the_grant_against_the_enrollment() {
-        let (saved, d, root, _) = machine();
-        let g = grant(&d, &root, 10);
+        let (saved, d, laptop, _) = machine();
+        let g = grant(&d, &laptop, 10);
         assert_eq!(check(&saved, &start(&g), &[], 20), Ok(()));
         // Another workspace's start, another project's, a grant signed by
         // someone else, one for another delegation.
@@ -505,14 +558,32 @@ pub(crate) mod tests {
         assert_eq!(check(&saved, &s, &[], 20), Err(WRONG_WORKSPACE));
         let s = RunStart { project: "prj_2".into(), ..start(&g) };
         assert_eq!(check(&saved, &s, &[], 20).unwrap_err().code, "grant_wrong_project");
-        let forged = grant(&d, &DeviceKeys::generate(), 10);
-        assert_eq!(check(&saved, &start(&forged), &[], 20).unwrap_err().code, "grant_unsigned");
+        let forged = grant(&d, &Passkey::new("laptop"), 10);
+        assert_eq!(check(&saved, &start(&forged), &[], 20).unwrap_err().code, "grant_passkey");
         let other = Delegation { at: 5, ..d.clone() };
-        let moved = grant(&other, &root, 10);
+        let moved = grant(&other, &laptop, 10);
         assert_eq!(check(&saved, &start(&moved), &[], 20).unwrap_err().code, "grant_wrong_delegation");
         // A machine that isn't hosted.
         let plain = Saved { kind: crate::control::MachineKind::Personal, ..saved.clone() };
         assert_eq!(check(&plain, &start(&g), &[], 20), Err(NOT_HOSTED));
+    }
+
+    /// Arugula #2308: a grant or a revoke an owner's device signed (v1, from
+    /// before DK6) counts no more: the machine holds no device's
+    /// certificate to check one by.
+    #[test]
+    fn a_devices_grant_or_revoke_counts_no_more() {
+        let (saved, d, laptop, _) = machine();
+        let root = DeviceKeys::generate();
+        let mut v1 = ProjectGrant::new(&d, 10, Some(1_000_000));
+        v1.sign_with(&root);
+        assert_eq!(check(&saved, &start(&v1), &[], 20).unwrap_err().code, "grant_unsigned");
+        let g = grant(&d, &laptop, 10);
+        let by_device = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 30, &root);
+        let dir = super::super::scratch("run-grant-device");
+        assert!(!keep(&dir, &saved, std::slice::from_ref(&by_device), 30).unwrap());
+        let s = RunStart { revokes: vec![by_device], ..start(&g) };
+        assert_eq!(check(&saved, &s, &[], 40), Ok(()));
     }
 
     /// The newest grant seen here: one older refused, by `made` then by id,
@@ -520,15 +591,15 @@ pub(crate) mod tests {
     /// file that doesn't read refuses.
     #[test]
     fn a_grant_older_than_the_newest_seen_is_refused() {
-        let (_, d, root, _) = machine();
+        let (_, d, laptop, _) = machine();
         let dir = super::super::scratch("run-grant-newest");
-        let (old, new) = (grant(&d, &root, 10), grant(&d, &root, 20));
+        let (old, new) = (grant(&d, &laptop, 10), grant(&d, &laptop, 20));
         assert_eq!(fresh(&dir, &old), Ok(()));
         assert_eq!(fresh(&dir, &old), Ok(()), "the same one again");
         assert_eq!(fresh(&dir, &new), Ok(()));
         assert_eq!(fresh(&dir, &old), Err(SUPERSEDED));
         assert_eq!(fresh(&dir, &new), Ok(()));
-        let later = grant(&d, &root, 30);
+        let later = grant(&d, &laptop, 30);
         assert_eq!(fresh(&dir, &later), Ok(()));
         assert_eq!(fresh(&dir, &new), Err(SUPERSEDED));
         std::fs::write(dir.join(NEWEST), b"not json").unwrap();
@@ -540,9 +611,9 @@ pub(crate) mod tests {
     /// from before sessions held a grant; `stop` over `finish`.
     #[test]
     fn a_session_is_taken_back_by_a_revoke_covering_its_grant() {
-        let (_, d, root, _) = machine();
-        let g = grant(&d, &root, 10);
-        let r = |running, at| GrantRevoke::new(&g.project, &g.delegation, running, at, &root);
+        let (_, d, laptop, _) = machine();
+        let g = grant(&d, &laptop, 10);
+        let r = |running, at| revoke(&g, &g.delegation, running, at, &laptop);
         // A grant made after the revoke is a new one.
         assert_eq!(over(&[r(Running::Stop, 9)], Some(&g), 1000), None);
         assert_eq!(over(&[r(Running::Stop, 10)], Some(&g), 1000), Some(Running::Stop));
@@ -557,15 +628,15 @@ pub(crate) mod tests {
 
     #[test]
     fn a_revoke_heard_once_is_kept() {
-        let (saved, d, root, _) = machine();
+        let (saved, d, laptop, _) = machine();
         let dir = super::super::scratch("run-grant");
-        let g = grant(&d, &root, 10);
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 30, &root);
+        let g = grant(&d, &laptop, 10);
+        let r = revoke(&g, &g.delegation, Running::Finish, 30, &laptop);
         // A revoke nobody in the project signed isn't kept, nor one for
         // another delegation.
-        let spite = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 30, &DeviceKeys::generate());
+        let spite = revoke(&g, &g.delegation, Running::Stop, 30, &Passkey::new("laptop"));
         assert!(!keep(&dir, &saved, &[spite], 30).unwrap());
-        let elsewhere = GrantRevoke::new(&g.project, "another", Running::Stop, 30, &root);
+        let elsewhere = revoke(&g, "another", Running::Stop, 30, &laptop);
         assert!(!keep(&dir, &saved, &[elsewhere], 30).unwrap());
         assert!(read_kept(&dir).unwrap().is_empty());
         assert!(keep(&dir, &saved, std::slice::from_ref(&r), 30).unwrap());
@@ -573,40 +644,42 @@ pub(crate) mod tests {
         // The platform leaves it out of the next start: still revoked.
         assert_eq!(check(&saved, &start(&g), &read_kept(&dir).unwrap(), 40).unwrap_err().code, "grant_revoked");
         // A grant made after it isn't.
-        let g2 = grant(&d, &root, 50);
+        let g2 = grant(&d, &laptop, 50);
         assert_eq!(check(&saved, &start(&g2), &read_kept(&dir).unwrap(), 60), Ok(()));
         // A newer revoke takes its place; an older one doesn't.
-        let r2 = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 55, &root);
+        let r2 = revoke(&g, &g.delegation, Running::Finish, 55, &laptop);
         assert!(keep(&dir, &saved, &[r.clone(), r2.clone()], 30).unwrap());
         assert!(!keep(&dir, &saved, std::slice::from_ref(&r), 30).unwrap());
         assert_eq!(read_kept(&dir).unwrap(), [r2]);
         assert_eq!(check(&saved, &start(&g2), &read_kept(&dir).unwrap(), 60).unwrap_err().code, "grant_revoked");
     }
 
-    /// Signed by device A, revoked by owner device B; then a refresh from
-    /// the platform without B's certificate: the start is still refused.
+    /// Signed with the laptop's passkey, revoked with the phone's; then the
+    /// phone's passkey is removed: sent again, the revoke no longer checks
+    /// out, and kept, it still counts.
     #[test]
-    fn a_kept_revoke_survives_a_refresh_without_its_signer() {
-        let (saved, d, root, phone) = machine();
+    fn a_kept_revoke_survives_its_signers_removal() {
+        let (saved, d, laptop, phone) = machine();
         let dir = super::super::scratch("run-grant-refresh");
-        let g = grant(&d, &root, 10);
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 30, &phone);
+        let g = grant(&d, &laptop, 10);
+        let r = revoke(&g, &g.delegation, Running::Finish, 30, &phone);
         assert!(keep(&dir, &saved, std::slice::from_ref(&r), 30).unwrap());
-        let mut refreshed = saved.clone();
-        refreshed.certs.retain(|c| c.device != phone.id());
-        // Sent again with the start, it no longer checks out; kept, it counts.
+        let mut removed = saved.clone();
+        let log = removed.hosted_mut().unwrap().passkey_logs.get_mut("acct1").unwrap();
+        let e = log.events[1].removal(25, "reset").placed_after(log.events.last());
+        log.events.push(e);
         let s = RunStart { revokes: vec![r.clone()], ..start(&g) };
-        assert_eq!(check(&refreshed, &s, &[], 40), Ok(()));
-        assert_eq!(check(&refreshed, &s, &read_kept(&dir).unwrap(), 40).unwrap_err().code, "grant_revoked");
+        assert_eq!(check(&removed, &s, &[], 40), Ok(()));
+        assert_eq!(check(&removed, &s, &read_kept(&dir).unwrap(), 40).unwrap_err().code, "grant_revoked");
     }
 
     #[test]
     fn the_kept_revokes_fail_closed() {
-        let (saved, d, root, _) = machine();
+        let (saved, d, laptop, _) = machine();
         let dir = super::super::scratch("run-grant-closed");
         assert!(read_kept(&dir).unwrap().is_empty(), "never had one");
-        let g = grant(&d, &root, 10);
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 30, &root);
+        let g = grant(&d, &laptop, 10);
+        let r = revoke(&g, &g.delegation, Running::Finish, 30, &laptop);
         assert!(keep(&dir, &saved, &[r], 30).unwrap());
         std::fs::write(dir.join(FILE), "not json").unwrap();
         assert!(read_kept(&dir).is_err(), "corrupt");
@@ -614,125 +687,53 @@ pub(crate) mod tests {
         assert!(read_kept(&dir).is_err(), "missing, though one was kept");
     }
 
-    /// A browser the desktop app's old window approved signs a grant only
-    /// once the machine pinned it as such (M253, #1394); the window never.
+    /// Control's word that the delegation ended stops its grants (it says
+    /// so for one an owner revoked too, Arugula #2308).
     #[test]
-    fn an_app_window_counts_only_by_the_pinned_set() {
-        let (mut saved, d, root, _) = machine();
-        let mk = |name: &str, by: &DeviceKeys| {
-            let k = DeviceKeys::generate();
-            let mut c = Cert::new(&k, "acct1", Kind::Browser, name);
-            c.sign_with(by);
-            (k, c)
-        };
-        let (window, window_cert) = mk("Arugula app on jake-air", &root);
-        let (firefox, firefox_cert) = mk("Firefox on Mac", &window);
-        let (edge, edge_cert) = mk("Edge", &window);
-        saved.certs.extend([window_cert, firefox_cert, edge_cert]);
-        let code =
-            |saved: &Saved, by: &DeviceKeys| check(saved, &start(&grant(&d, by, 10)), &[], 20).err().map(|r| r.code);
-        // Enrolled before #1394: none pinned, until its first refresh.
-        assert_eq!(code(&saved, &firefox), Some("grant_unsigned"));
-        saved.hosted_mut().unwrap().legacy_app_children = Some([("acct1".to_owned(), vec![firefox.id()])].into());
-        assert_eq!(code(&saved, &firefox), None);
-        assert_eq!(code(&saved, &edge), Some("grant_unsigned"), "not one it approved back then");
-        assert_eq!(code(&saved, &window), Some("grant_unsigned"), "the window itself");
-        assert_eq!(code(&saved, &root), None);
-    }
-
-    #[test]
-    fn a_revoked_delegation_stops_its_grants() {
-        let (mut saved, d, root, _) = machine();
-        let g = grant(&d, &root, 10);
-        saved.hosted_mut().unwrap().revocations.push(DelegationRevoke::new(&d, 30, &root));
-        assert_eq!(check(&saved, &start(&g), &[], 40).unwrap_err().code, "delegation_revoked");
-    }
-
-    /// A box that holds control's word stays stopped, by a revoke from a
-    /// device now off the account too.
-    #[test]
-    fn a_revoked_delegation_stays_revoked_when_its_signer_goes() {
-        let (mut saved, d, root, phone) = machine();
-        let g = grant(&d, &root, 10);
-        saved.hosted_mut().unwrap().revocations.push(DelegationRevoke::new(&d, 30, &phone));
-        assert_eq!(check(&saved, &start(&g), &[], 40).unwrap_err().code, "delegation_revoked");
-        saved.revocations.push(arugula_e2e::Revocation::new("acct1", &phone.id(), &root));
-        assert!(check(&saved, &start(&g), &[], 40).is_ok());
+    fn an_ended_delegation_stops_its_grants() {
+        let (mut saved, d, laptop, _) = machine();
+        let g = grant(&d, &laptop, 10);
+        assert_eq!(check(&saved, &start(&g), &[], 40), Ok(()));
         saved.hosted_mut().unwrap().closed.push(HostedKey::from_seed(&MACHINE_KEY).close(&d, 30));
         assert_eq!(check(&saved, &start(&g), &[], 40).unwrap_err().code, "delegation_revoked");
     }
 
     /// DK6: a v2 grant counts by the passkey log the machine pinned from
-    /// control (none pinned: refused), the v1 beside it still counts, and a
-    /// passkey revoke heard once is kept: it takes back both, and holds
-    /// after its passkey is removed.
+    /// control (none pinned: refused), and a passkey revoke heard once is
+    /// kept: it holds after its passkey is removed.
     #[test]
     fn a_passkey_grant_and_its_revoke() {
-        use arugula_e2e::passkey::{Assertion, Change, Draft, EDDSA, NO_AAGUID, origins_of_sites};
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64};
-        use sha2::{Digest as _, Sha256};
-        let (mut saved, d, root, _) = machine();
-        // A passkey here is an Ed25519 key like a device's.
-        let pk = DeviceKeys::generate();
-        let sign = |challenge: &str| {
-            let cd = serde_json::json!({ "type": "webauthn.get", "challenge": challenge, "origin": "https://c.test" })
-                .to_string();
-            let mut data = Sha256::digest(b"c.test").to_vec();
-            data.extend_from_slice(&[0x05, 0, 0, 0, 0]);
-            let mut msg = data.clone();
-            msg.extend_from_slice(&Sha256::digest(cd.as_bytes()));
-            Assertion {
-                id: "pk".into(),
-                client_data_json: B64.encode(cd.as_bytes()),
-                authenticator_data: B64.encode(&data),
-                signature: B64.encode(pk.signature(&msg)),
-            }
-        };
-        let mut g = ProjectGrant::v2(&d, "acct1", 10, 1_000);
-        g.passkey = Some(sign(&g.passkey_challenge()));
+        let (mut saved, d, laptop, phone) = machine();
+        let g = grant(&d, &laptop, 10);
+        // Signed with the other passkey, which stays.
+        let by_phone = grant(&d, &phone, 10);
+        let pinned = saved.hosted().unwrap().passkey_logs.clone();
+        saved.hosted_mut().unwrap().passkey_logs.clear();
         assert_eq!(check(&saved, &start(&g), &[], 20).unwrap_err().code, "grant_passkey_log", "none pinned");
-        let added = Draft {
-            account: "acct1".into(),
-            event: Change::Added,
-            credential: "pk".into(),
-            rp: "c.test".into(),
-            alg: EDDSA,
-            key: pk.sign_public().to_vec(),
-            aaguid: NO_AAGUID.into(),
-            at: 1,
-            by: "signup".into(),
-        }
-        .after(None);
-        let log = Log { account: "acct1".into(), events: vec![added], began: None };
-        let pin = saved.hosted_mut().unwrap();
-        pin.passkey_logs = [("acct1".to_owned(), log.clone())].into();
-        pin.passkey_origins = Some(origins_of_sites(["https://c.test"]));
-        let v1 = grant(&d, &root, 10);
+        saved.hosted_mut().unwrap().passkey_logs = pinned;
         assert_eq!(check(&saved, &start(&g), &[], 20), Ok(()));
-        assert_eq!(check(&saved, &start(&v1), &[], 20), Ok(()));
-        let mut r = GrantRevoke::v3(&g.project, &g.delegation, Running::Finish, 30, "acct1");
-        r.passkey = Some(sign(&r.passkey_challenge()));
+        let r = revoke(&g, &g.delegation, Running::Finish, 30, &laptop);
         let dir = super::super::scratch("run-grant-passkey");
-        let forged = GrantRevoke { passkey: Some(sign("other")), ..r.clone() };
+        let forged = GrantRevoke { passkey: Some(laptop.sign("other")), ..r.clone() };
         assert!(!keep(&dir, &saved, &[forged], 30).unwrap());
         assert!(keep(&dir, &saved, std::slice::from_ref(&r), 30).unwrap());
-        for g in [&g, &v1] {
+        for g in [&g, &by_phone] {
             assert_eq!(check(&saved, &start(g), &read_kept(&dir).unwrap(), 40).unwrap_err().code, "grant_revoked");
         }
-        // The passkey removed since: the v1 is still revoked by what was kept.
-        let mut gone = log.clone();
-        let e = gone.events[0].removal(35, "reset").placed_after(gone.events.last());
-        gone.events.push(e);
-        saved.hosted_mut().unwrap().passkey_logs = [("acct1".to_owned(), gone)].into();
-        assert_eq!(check(&saved, &start(&v1), &read_kept(&dir).unwrap(), 40).unwrap_err().code, "grant_revoked");
+        // The revoke's passkey removed since: still revoked by what was kept.
+        let log = saved.hosted_mut().unwrap().passkey_logs.get_mut("acct1").unwrap();
+        let e = log.events[0].removal(35, "reset").placed_after(log.events.last());
+        log.events.push(e);
+        let kept = read_kept(&dir).unwrap();
+        assert_eq!(check(&saved, &start(&by_phone), &kept, 40).unwrap_err().code, "grant_revoked");
         // A paused box that pulls the revoke only now, after its passkey
         // was removed, still keeps it: it's checked at its own time (30).
         let paused = super::super::scratch("run-grant-passkey-paused");
         assert!(keep(&paused, &saved, std::slice::from_ref(&r), 40).unwrap());
-        assert_eq!(check(&saved, &start(&v1), &read_kept(&paused).unwrap(), 40).unwrap_err().code, "grant_revoked");
+        let kept = read_kept(&paused).unwrap();
+        assert_eq!(check(&saved, &start(&by_phone), &kept, 40).unwrap_err().code, "grant_revoked");
         // One dated after the removal isn't.
-        let mut late = GrantRevoke::v3(&g.project, &g.delegation, Running::Finish, 36, "acct1");
-        late.passkey = Some(sign(&late.passkey_challenge()));
+        let late = revoke(&g, &g.delegation, Running::Finish, 36, &laptop);
         assert!(!late.signed_for(&d.owner, &signers(&saved, &owners(&saved).unwrap()), 40));
         assert_eq!(check(&saved, &start(&g), &[], 40).unwrap_err().code, "grant_passkey", "its passkey removed");
     }
