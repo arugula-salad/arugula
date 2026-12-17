@@ -23,7 +23,7 @@ import type { Client } from "../client";
 import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { gateWords, needsWords, yoursWords } from "./merge-gate";
 import { mergeSays } from "./merge-says";
-import { confirmed, sentReview, withMyReview, type MyReview } from "./my-review";
+import { confirmed, HOLD_MS, RE_READ_MS, sentReview, withMyReview, type MyReview } from "./my-review";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -670,6 +670,17 @@ function PrBlock({ client, id, s: read }: { client: Client; id: PaneId; s: Forge
   useEffect(() => {
     if (sent && confirmed(read, sent)) setSent(null);
   }, [read, sent]);
+  // Read again soon, so the block comes to the forge's truth, and let it
+  // go unconfirmed after HOLD_MS.
+  useEffect(() => {
+    if (!sent) return;
+    const again = setTimeout(() => void client.request("POST", `/api/blocks/${id}/call/refresh`, {}).catch(() => {}), RE_READ_MS);
+    const drop = setTimeout(() => setSent(null), Math.max(0, sent.at + HOLD_MS - Date.now()));
+    return () => {
+      clearTimeout(again);
+      clearTimeout(drop);
+    };
+  }, [sent]);
   const s = withMyReview(read, sent);
   const session = client.sessionOfTab(client.tabOfPane(id)?.id ?? -1) ?? null;
   const role = client.role(session);

@@ -2,7 +2,7 @@
 // #2369). Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confirmed, sentReview, withMyReview } from "../src/shell/blocks/my-review.ts";
+import { confirmed, HOLD_MS, sentReview, withMyReview } from "../src/shell/blocks/my-review.ts";
 
 const review = (author, state) => ({ id: `r-${author}-${state}`, author, state, commit: "abc", stale: false, at: 1, body: null, url: null });
 
@@ -19,7 +19,7 @@ test("approving draws your approval at once, and it isn't asked of you any more"
   const m = sentReview(before, "approve", 5);
   assert.deepEqual(m, { state: "approved", had: 0, at: 5 });
   // The read right after the send doesn't have it yet (the mirror lags).
-  const shown = withMyReview(before, m);
+  const shown = withMyReview(before, m, 6);
   const yours = shown.pr.reviews.at(-1);
   assert.equal(yours.author, "Aaron");
   assert.equal(yours.state, "approved");
@@ -47,4 +47,11 @@ test("nothing to hold when the block doesn't know who you are, or has no PR", ()
   assert.equal(sentReview(null, "approve"), null);
   const s = block();
   assert.equal(withMyReview(s, null), s);
+});
+
+test("unconfirmed, it's let go after HOLD_MS: the block shows what the forge says", () => {
+  const s = block();
+  const m = sentReview(s, "approve", 1_000);
+  assert.equal(withMyReview(s, m, 1_000 + HOLD_MS - 1).pr.reviews.length, 1);
+  assert.equal(withMyReview(s, m, 1_000 + HOLD_MS), s);
 });

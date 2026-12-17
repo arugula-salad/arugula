@@ -28,6 +28,9 @@ let reviews: Record<string, unknown>[] = [];
 // Arugula #2369: reads leave out the reviews sent here, as a mirror that
 // hasn't heard of them yet does.
 let lagging = false;
+// And refuse the review, or count the reads of them.
+let refusing = false;
+let reviewReads = 0;
 let timeline: Record<string, unknown>[] = [];
 const writes: { route: string; body: any; auth: string }[] = [];
 let n = 0;
@@ -51,6 +54,7 @@ function fresh() {
   timeline = fixture("timeline.json").slice(0, 1);
   writes.length = 0;
   lagging = false;
+  refusing = false;
   touch();
 }
 
@@ -68,6 +72,7 @@ test.beforeAll(async () => {
         if (u.pathname === "/api/v1/user") return json(res, 200, { id: 1, login: "jhgaylor" });
         if (u.pathname === "/api/v1/user/teams") return json(res, 200, []);
         if (p === "/pulls/84") return json(res, 200, item);
+        if (p === "/pulls/84/reviews") reviewReads += 1;
         if (p === "/pulls/84/reviews") return json(res, 200, lagging ? reviews.filter((r) => (r.id as number) < 100) : reviews);
         if (p.startsWith("/commits/") && p.endsWith("/status")) return json(res, 200, { state: "success", total_count: 2, statuses: fixture("statuses.json").statuses });
         if (p === "/issues/84/timeline") return json(res, 200, timeline, { "x-total-count": String(timeline.length) });
@@ -76,6 +81,7 @@ test.beforeAll(async () => {
       const b = JSON.parse(body || "{}");
       writes.push({ route: p, body: b, auth: req.headers.authorization! });
       n += 1;
+      if (p === "/pulls/84/reviews" && refusing) return json(res, 422, { message: "review refused" });
       if (p === "/pulls/84/reviews") {
         reviews.push({ id: 100 + n, state: b.event, user: { login: "jhgaylor" }, body: b.body, submitted_at: "2026-10-03T02:00:00Z" });
         touch();
@@ -157,9 +163,11 @@ test("your approval shows at once, before the forge's read has it (Arugula #2369
   await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("title", "jhgaylor approved");
   await expect(el.locator("[data-item-avatar][data-ring]")).toHaveCount(0);
   await expect(el.locator("[data-item-next=warn]")).toHaveCount(0);
-  // The toast goes by itself.
+  // The toast goes by itself, and the block reads again by itself soon after.
+  const reads = reviewReads;
   await expect(page.locator("#status.said")).toContainText("#84: approved");
   await expect(page.locator("#status")).toHaveCount(0, { timeout: 10_000 });
+  await expect.poll(() => reviewReads, { timeout: 10_000 }).toBeGreaterThan(reads);
   // The forge catches up: one approval, the read's.
   lagging = false;
   touch();
@@ -167,6 +175,17 @@ test("your approval shows at once, before the forge's read has it (Arugula #2369
   await el.locator('[data-item-tab="reviews"]').click();
   await expect(el.locator('[data-review="approved"]')).toHaveCount(1);
   await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("title", "jhgaylor approved");
+});
+
+test("a review the forge refuses isn't drawn as given; the error is the toast", async ({ page }) => {
+  fresh();
+  refusing = true;
+  const block = await openPr(page);
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await el.locator("[data-approve-review]").click();
+  await expect(page.locator("#status.error")).toContainText("review refused");
+  await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("data-ring", "asked");
+  await expect(el.locator('[data-item-next="warn"]')).toContainText("Your review is asked for");
 });
 
 test("a description is drawn as Markdown, with the status chips and the actions held at the foot", async ({ page }) => {

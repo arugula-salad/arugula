@@ -61,6 +61,7 @@ import { pick, upload } from "./upload";
 import { offered } from "./hints/attach";
 import { factChanged } from "./hints/facts";
 import { desktopApp } from "../shared/desktop";
+import { toastMs } from "./toast-time";
 
 /** Ack about this often (bytes drawn); the daemon allows 512 KB. */
 const ACK_EVERY = 64 * 1024;
@@ -1509,10 +1510,12 @@ export class Client {
     this.error = message;
     this.errorOk = ok;
     clearTimeout(this.errorTimer);
+    // Arugula #2370: a longer one stays long enough to read (a click still
+    // puts it away).
     this.errorTimer = window.setTimeout(() => {
       this.error = null;
       this.emit();
-    }, 4000);
+    }, toastMs(message));
     this.emit();
   }
 
