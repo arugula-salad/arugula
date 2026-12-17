@@ -52,6 +52,9 @@ pub enum Refused {
     /// Control said what it let in has ended (`tokens.ended`): its
     /// sign-in ended, or its role here changed.
     Ended,
+    /// The machine's team is locked and the token isn't one of its owners'
+    /// (Arugula #2347), whatever control minted.
+    Locked,
 }
 
 impl std::fmt::Display for Refused {
@@ -71,6 +74,7 @@ impl std::fmt::Display for Refused {
             Refused::NoKeys => "this machine couldn't fetch control's keys",
             Refused::Closed => "this machine lets nobody in",
             Refused::Ended => "control ended what it let in: ask control for a new one",
+            Refused::Locked => "this machine's team is locked: only the team's owners get in",
         })
     }
 }

@@ -3,8 +3,10 @@
 //! for another machine, from another key, out of date or used twice is
 //! refused; remote input off here makes everyone a viewer and closes a
 //! channel that could type; control's word that a sign-in ended closes its
-//! channels (Arugula #2311); and each channel is in the remote sessions
-//! log, which only the owner reads back (Arugula #1094).
+//! channels (Arugula #2311); a locked team's machine lets in its owners
+//! alone, whatever control minted (Arugula #2347); and each channel is in
+//! the remote sessions log, which only the owner reads back (Arugula
+//! #1094).
 
 // Over the daemon's Unix socket; Windows gets its named pipe in M56 (#219).
 #![cfg(unix)]
@@ -35,9 +37,18 @@ fn issuer() -> SigningKey {
     SigningKey::from_bytes(&[42; 32])
 }
 
+/// What control answers `/api/daemon/team`.
+type Team = std::sync::Arc<std::sync::Mutex<Value>>;
+
 /// A control that publishes the issuer's key and trusts this daemon, and
 /// says on the daemon's relay socket what's sent on `relay`.
 async fn fake_control(certs: Vec<Cert>, relay: tokio::sync::broadcast::Sender<String>) -> String {
+    fake_control_with(certs, relay, Team::default()).await
+}
+
+/// [`fake_control`], answering a team machine's `/api/daemon/team` with
+/// what `team` holds.
+async fn fake_control_with(certs: Vec<Cert>, relay: tokio::sync::broadcast::Sender<String>, team: Team) -> String {
     let trust = json!({ "certs": certs, "revocations": [] });
     let jwks = json!({ "keys": [{
         "kty": "OKP", "crv": "Ed25519", "kid": "k1", "alg": "EdDSA", "use": "sig",
@@ -50,6 +61,7 @@ async fn fake_control(certs: Vec<Cert>, relay: tokio::sync::broadcast::Sender<St
         .route("/api/daemon/peers", get(|| async { Json(json!({})) }))
         .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
         .route("/api/daemon/access", axum::routing::post(|| async { Json(json!({})) }))
+        .route("/api/daemon/team", get(move || async move { Json(team.lock().unwrap().clone()) }))
         .route("/api/relay/dial", get(move |up: axum::extract::WebSocketUpgrade| dial(up, relay.subscribe())));
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = format!("http://{}", l.local_addr().unwrap());
@@ -404,6 +416,115 @@ async fn control_ending_a_sign_in_closes_its_channels() {
     let (mut ws, ch, said) = open(&r, token(&r, "owner", "e4", &k, sid("s3"))).await;
     assert!(refused(&said).is_none());
     assert_eq!(ask(&mut ws, &ch, 1, "GET", "/api/links").await, 200);
+}
+
+/// Control's answer for team `tm_1`: owners `a1` (this machine's account)
+/// and `acct-o`, editor `acct-b`; locked or not.
+fn team_answer(locked: bool) -> Value {
+    let member = |account: &str, role: &str| json!({ "account": account, "root": "r", "role": role, "name": account });
+    json!({
+        "team": { "team": "tm_1", "founder": "a1", "founder_root": "r" },
+        "locked": locked,
+        "rosters": [{
+            "v": 1, "team": "tm_1", "name": "Acme", "version": 2, "at": 1, "by": "d", "sig": "",
+            "members": [member("a1", "owner"), member("acct-o", "owner"), member("acct-b", "editor")],
+        }],
+        "certs": {},
+    })
+}
+
+/// Arugula #2347: a machine joined into a team on control's word (one
+/// click, or a join token) holds no pin, yet keeps its team's lock itself.
+/// Once a refresh hears the team is locked, a non-owner's channel closes,
+/// and a non-owner's token is refused even though control minted it: an
+/// editor's, one that says owner for someone the roster doesn't, and
+/// another machine's. An owner's channel stays, and an owner's token gets
+/// in. Unlocked, the editor gets in again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_locked_teams_machine_lets_in_its_owners_alone() {
+    let team: Team = std::sync::Arc::new(std::sync::Mutex::new(team_answer(false)));
+    let mut d = arugulad!("tokens-locked")
+        .no_provider()
+        .no_tailscale()
+        .args(["--direct-url", "http://127.0.0.1:0"])
+        .wait_secs(30)
+        .start();
+    let daemon = DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap();
+    let mut cert = Cert::new(&daemon, "a1", Kind::Daemon, "test");
+    cert.sign_with(&daemon);
+    let relay = tokio::sync::broadcast::channel(8).0;
+    let control = fake_control_with(vec![], relay.clone(), team.clone()).await;
+    let joined = json!({ "id": "tm_1", "name": "Acme" });
+    let saved = json!({ "url": control, "by_control": { "at": 1, "team": joined }, "cert": cert, "login": "me" });
+    std::fs::write(d.state.join("control.json"), saved.to_string()).unwrap();
+    d.stop();
+    d.start();
+    d.wait_for("joined", || d.get("/api/host")["control_state"]["state"] == "joined");
+    d.wait_for("the relay socket", || d.get("/api/host")["control_state"]["connected"] == true);
+    d.wait_for("a session", || d.get("/api/panes")[0]["session"].is_u64());
+    let r = Rig { d, relay, daemon, control, root: String::new(), certs: vec![] };
+    let k = issuer();
+    let acct = |a: &'static str| move |c: &mut Value| c["sub"] = json!(a);
+
+    // Unlocked: the editor and an owner both get in.
+    let (mut editor_ws, editor_ch, said) = open(&r, token(&r, "editor", "l1", &k, |_| {})).await;
+    assert!(refused(&said).is_none(), "the editor, unlocked");
+    let (mut owner_ws, owner_ch, said) = open(&r, token(&r, "owner", "l2", &k, acct("acct-o"))).await;
+    assert!(refused(&said).is_none(), "an owner, unlocked");
+
+    // Control locks the team and says to look again: the editor's channel
+    // closes; the owner's stays.
+    *team.lock().unwrap() = team_answer(true);
+    r.relay.send("trust".into()).unwrap();
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        while next(&mut editor_ws, &editor_ch).await.is_some() {}
+    })
+    .await;
+    assert!(closed.is_ok(), "a non-owner's channel stayed open on a locked team's machine");
+    assert_eq!(ask(&mut owner_ws, &owner_ch, 1, "GET", "/api/host").await, 200, "the owner's channel");
+
+    // Non-owners' tokens are refused, though control minted them.
+    let cases = [
+        ("an editor's", token(&r, "editor", "l3", &k, |_| {})),
+        ("an owner's token for the roster's editor", token(&r, "owner", "l4", &k, |_| {})),
+        ("a guest's", token(&r, "guest", "l5", &k, acct("acct-x"))),
+        ("a non-owner's machine", token(&r, "agents", "l6", &k, |c| c["from"] = json!("m2"))),
+    ];
+    for (what, t) in cases {
+        let (_ws, _ch, said) = open(&r, t).await;
+        let no = refused(&said).unwrap_or_else(|| panic!("{what} was let in while locked"));
+        assert!(no.message.contains("locked"), "{what}: {}", no.message);
+    }
+    // An owner's token, and an owner's machine's, get in.
+    let (mut ws, ch, said) = open(&r, token(&r, "owner", "l7", &k, acct("acct-o"))).await;
+    assert!(refused(&said).is_none(), "an owner, locked");
+    assert_eq!(ask(&mut ws, &ch, 1, "GET", "/api/host").await, 200);
+    let (_ws, _ch, said) = open(
+        &r,
+        token(&r, "agents", "l8", &k, |c| {
+            c["sub"] = json!("acct-o");
+            c["from"] = json!("m3");
+        }),
+    )
+    .await;
+    assert!(refused(&said).is_none(), "an owner's machine, locked");
+
+    // Unlocked: the editor gets in again.
+    *team.lock().unwrap() = team_answer(false);
+    r.relay.send("trust".into()).unwrap();
+    let mut n = 0;
+    let back = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            n += 1;
+            let (_ws, _ch, said) = open(&r, token(&r, "editor", &format!("u{n}"), &k, |_| {})).await;
+            if refused(&said).is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await;
+    assert!(back.is_ok(), "the editor stayed out once the team was unlocked");
 }
 
 /// The window key the desktop app makes from the daemon's local token

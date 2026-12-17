@@ -89,7 +89,7 @@ fn token_refused(why: crate::machine_token::Refused) -> Refused {
         T::Audience => Refused::OtherDaemon,
         T::Expired => Refused::Expired,
         T::Lifetime => Refused::TooLong,
-        T::Issuer | T::NoKeys | T::Closed | T::Replayed | T::BeforeStart | T::Ended => Refused::Untrusted,
+        T::Issuer | T::NoKeys | T::Closed | T::Replayed | T::BeforeStart | T::Ended | T::Locked => Refused::Untrusted,
     }
 }
 
@@ -122,6 +122,11 @@ async fn check(app: &App, remote: &[u8; 32], payload: &[u8]) -> Result<(By, Arc<
         let owns = e.as_ref().is_some_and(|e| e.owner_role_owns(&claims.sub));
         let input = arugula_proto::sharing::remote_input(app.control.state_dir());
         if !crate::e2e::token_owns(claims.role, hosted, owns, input) {
+            return Err(Refused::Untrusted);
+        }
+        // A locked team's machine lets in its owners alone (Arugula #2347):
+        // a hosted workspace's editor waits until it's unlocked.
+        if e.as_ref().is_some_and(|e| e.locked_out(&claims.sub, claims.role)) {
             return Err(Refused::Untrusted);
         }
         let site = site(&claims.block).ok_or(Refused::NoBlock)?;
