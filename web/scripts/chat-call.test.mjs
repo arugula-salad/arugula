@@ -2,7 +2,7 @@
 // disconnect says why. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, onCallWho, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
+import { endedWords, LINES_KEPT, macMicWords, MIC_CAPTURE, micClaim, micPacket, micStopped, micWords, onCallWho, othersPausedWords, outranks, pausedBy, pausedOf, pausedPacket, pausedWords, peopleOf, waitingCard, whoseJoin, withLine } from "../src/shared/chat/call-people.ts";
 
 const meta = (kind, id) => JSON.stringify({ kind, id, zone: "team:tm_1", chat_room: "ch_1" });
 const join = (identity, name, metadata, more = {}) => ({ identity, account: whoseJoin(identity, metadata).id, agent: whoseJoin(identity, metadata).agent, name, me: false, muted: false, paused: false, speaking: false, ...more });
@@ -288,4 +288,20 @@ test("a room's call says who's on it to its readers: names, then how many more (
   assert.deepEqual(onCallWho({ people: ["a"] }), { on: 1, who: "1 person" });
   // A name left empty counts in "more".
   assert.deepEqual(onCallWho({ people: ["a", "b"], names: ["Ada", ""] }), { on: 2, who: "Ada and 1 more" });
+});
+
+test("a call's bar shows the newest card raised for you since you joined, and how many more (Arugula #2331)", () => {
+  const joined = 1_000_000;
+  const item = (id, kind, since, extra = {}) => ({ id, kind, group: "asks", counts: true, title: id, from: { agent: "ses_1" }, subject: { type: "card", id, url: "" }, since, ...extra });
+  const items = [
+    item("prp_old", "approval", joined - 10 * 60_000),
+    item("prp_joining", "approval", joined - 30_000),
+    item("prp_new", "approval", joined + 5_000),
+    item("todo_done", "todo", joined + 6_000, { done_at: joined + 7_000 }),
+    item("ask_aaron", "board_ask", joined + 8_000, { for: "acc_aaron", counts: false }),
+    item("pr_review", "review_requested", joined + 9_000),
+  ];
+  assert.deepEqual(waitingCard(items, "acc_jake", joined), { item: items[2], more: 1 }, "the newest; one raised as you joined counts, an older one doesn't");
+  assert.equal(waitingCard(items.slice(3), "acc_jake", joined), null, "done, someone else's, or not a card");
+  assert.equal(waitingCard([], "acc_jake", joined), null);
 });

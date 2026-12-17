@@ -2,7 +2,7 @@
 // parts of ./call that need no LiveKit, so scripts/chat-call.test.mjs runs
 // them in node.
 
-import type { CallJoining, JoinStage } from "../proto";
+import type { CallJoining, InboxItem, JoinStage } from "../proto";
 
 /** Someone in the call, you included, however many tabs they joined from. */
 export interface CallPerson {
@@ -342,4 +342,22 @@ export function onCallWho(call: { people: string[]; characters?: string[]; names
   if (!shown.length) return { on, who: on === 1 ? "1 person" : `${on} people` };
   if (more > 0) return { on, who: `${shown.join(", ")} and ${more} more` };
   return { on, who: shown.length === 1 ? shown[0] : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}` };
+}
+
+/** The kinds of card a call's bar shows (Arugula #2331). */
+const CARD_KINDS = new Set(["approval", "todo", "board_ask"]);
+
+/** A card raised this long before you joined the call still shows: it was
+ * raised as you joined. */
+export const CARD_BEFORE_MS = 60_000;
+
+/** The newest card waiting on you (`me`) that was raised since you joined
+ * the call (`since`, ms), and how many more: the call bar's card row
+ * (Arugula #2331), so you can answer the card the call is waiting on
+ * without hunting through chat. Older ones are your Inbox's. */
+export function waitingCard(items: readonly InboxItem[], me: string | null, since: number): { item: InboxItem; more: number } | null {
+  const mine = items
+    .filter((i) => CARD_KINDS.has(i.kind) && i.counts && !i.done_at && (!i.for || i.for === me) && i.since >= since - CARD_BEFORE_MS)
+    .sort((a, b) => b.since - a.since);
+  return mine.length ? { item: mine[0], more: mine.length - 1 } : null;
 }

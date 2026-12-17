@@ -471,6 +471,11 @@ window.fetch = async (input, init) => {
     window.__fx.layouts[place] = r.layout;
     return json(r);
   }
+  // The Inbox a spec says control has (Arugula #2331: a card raised during a call), and its answers.
+  if (window.__fxInbox && path.startsWith("/api/inbox")) {
+    const [status, answer] = await window.__fxInbox(method, path, init?.body ? JSON.parse(String(init.body)) : null);
+    return json(answer, status);
+  }
   if (path === "/api/inbox") return json({ entries: [], items: [], count: 0, by_project: {}, handled: 0 });
   if (path.startsWith("/api/")) return json({ error: "not here" }, 404);
   return new Response("", { status: 404 });
@@ -513,6 +518,8 @@ declare global {
     __fxLive?: { online: string[]; rooms: Record<string, ChatThreadAgent[]>; reads: { room: string; since: number }[]; opened: ChatOpen[] };
     /** Control's answer to a room's guided session routes, and the project's Docs (Arugula #2241). */
     __fxGuided?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
+    /** Control's answer to the Inbox's routes: GET (a project's, or all) and POST (an answer). */
+    __fxInbox?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
   }
 }
 // The replies to Launch: engineering's post in #agents.

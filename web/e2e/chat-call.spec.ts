@@ -350,6 +350,43 @@ test("one person alone on a call mutes and unmutes, and is transcribed (Arugula 
   await worker.context().close();
 });
 
+test("a card raised for you during a call shows on its bar: Approve answers it there, and it goes (Arugula #2331)", async ({ browser }) => {
+  test.setTimeout(60_000);
+  const sam = await person(browser, "acct_a", "Sam");
+  await join(sam);
+  await expect(bar(sam).locator("[data-call-card]")).toHaveCount(0);
+  // The chief of staff raises a card for Sam: control's Inbox has it, and its stream says so.
+  const answered: { path: string; body: unknown }[] = [];
+  let waiting = true;
+  await sam.context().exposeFunction("__fxInbox", (method: string, path: string, body: unknown): [number, unknown] => {
+    if (method === "POST") {
+      answered.push({ path, body });
+      waiting = false;
+      return [200, {}];
+    }
+    const items = waiting
+      ? [{
+          id: "prp_2331", kind: "approval", group: "asks", counts: true, title: "Start an agent on #2330",
+          from: { agent: "ses_chief", machine: "m_1", name: "Chief of staff" },
+          subject: { type: "card", id: "prp_2331", url: `/p/${P}/chat/${GENERAL}`, project: P, room: GENERAL, seq: 1 },
+          answer: { via: "card", options: ["Approve", "Deny"] }, since: Date.now(),
+        }]
+      : [];
+    return [200, { entries: [], items, count: items.length, by_project: { [P]: items.length }, handled: 0 }];
+  });
+  await sam.evaluate(() => window.__fx.live({ type: "inbox", count: 1, by_project: {}, changed: ["prp_2331"] }));
+  const card = bar(sam).locator('[data-call-card="prp_2331"]');
+  await expect(card).toContainText("Waiting on you: Start an agent on #2330", { timeout: 10_000 });
+  await expect(card.locator("[data-call-card-open]")).toBeVisible();
+  // The bar's actions stay on one row beside it.
+  await expect(bar(sam).locator(".chat-call-actions > button")).not.toHaveCount(0);
+  await card.locator("[data-call-card-approve]").click();
+  await expect.poll(() => answered.length).toBe(1);
+  expect(answered[0]).toEqual({ path: "/api/inbox/prp_2331", body: { choice: "Approve" } });
+  await expect(card).toHaveCount(0);
+  await bar(sam).locator("[data-call-leave]").click();
+});
+
 /** Keep each microphone track the page opens, newest last, so a test can
  * play the phone stopping it. */
 async function keepMics(page: Page) {

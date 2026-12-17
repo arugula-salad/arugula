@@ -174,6 +174,9 @@ export interface CallState {
   bannerSeen: boolean;
   /** Why it ended, in words, unless you left. */
   ended?: string;
+  /** When you joined it (ms): its bar shows the cards raised for you
+   * since (Arugula #2331). */
+  since: number;
 }
 
 let state: CallState | null = null;
@@ -228,7 +231,7 @@ export async function joinCall(room: string): Promise<void> {
     clearTimeout(soon);
     unheard();
   };
-  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, reading: false, adding: null, asking: false, noting: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false };
+  state = { room, phase: "joining", people: [], muted: false, noMic: null, micSettings: false, blocked: false, transcribed: false, transcriber: null, lines: [], characters: [], textOnly: null, reading: false, adding: null, asking: false, noting: false, voices: voicesKept(), elsewhere: false, micPaused: null, bannerSeen: false, since: Date.now() };
   tell();
   const latest = () => attempt === attempts && state !== null;
   let ticket: ChatCallTicket;
