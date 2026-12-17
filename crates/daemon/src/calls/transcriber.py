@@ -26,7 +26,8 @@ of its own, and runs `transcriber.py warm` as it starts, so no call waits
 on a cold build (#2281). It talks to it in JSON lines: it says `join` on
 stdin with the call's URL and a transcriber token (never control's
 credential, nor LiveKit's secret), and reads what happened on stdout.
-Logs go to stderr.
+Logs go to stderr. Either goes when its stdin closes: the daemon went
+(#2374).
 
 Each participant's track is heard on its own (one listener per track):
 silero finds the turns (a line at each half-second pause), and Whisper
@@ -100,9 +101,11 @@ import asyncio
 import difflib
 import json
 import os
+import queue
 import re
 import statistics
 import sys
+import threading
 import time
 import zlib
 
@@ -459,6 +462,31 @@ def keep_stdout():
 def say(msg):
     OUT.write(json.dumps(msg) + "\n")
     OUT.flush()
+
+
+# Set once the worker has joined its call: the daemon going after that
+# makes it leave as for `stop`, before it, exit (`daemon_lines`).
+JOINED = threading.Event()
+
+
+def daemon_lines():
+    """The daemon's lines on stdin, read on a thread of their own from the
+    start, then "" when it closes (#2374). Only the daemon holds the pipe,
+    so it closes when the daemon goes, even SIGKILLed: a worker that hasn't
+    joined (warming, or fetching a model for its call) exits at once rather
+    than fetch for nobody."""
+    lines = queue.SimpleQueue()
+
+    def follow():
+        for line in iter(sys.stdin.readline, ""):
+            lines.put(line)
+        if not JOINED.is_set():
+            log("the daemon went: exiting")
+            os._exit(0)
+        lines.put("")
+
+    threading.Thread(target=follow, daemon=True).start()
+    return lines
 
 
 def now_ms():
@@ -893,7 +921,8 @@ class Transcriber:
 
 async def main():
     keep_stdout()
-    first = sys.stdin.readline()
+    lines = daemon_lines()
+    first = lines.get()
     if not first:
         return
     join = json.loads(first)
@@ -907,6 +936,7 @@ async def main():
     await room.connect(join["url"], join["token"], rtc.RoomOptions(auto_subscribe=True))
     t = Transcriber(room, stt, vad_model, join.get("hint") or [], join.get("paused"))
     await t.start()
+    JOINED.set()
     say({"type": "joined"})
     log(f"joined, stt={stt.kind}")
 
@@ -928,7 +958,7 @@ async def main():
     async def read():
         loop = asyncio.get_running_loop()
         while True:
-            line = await loop.run_in_executor(None, sys.stdin.readline)
+            line = await loop.run_in_executor(None, lines.get)
             if not line:  # the daemon went: leave
                 break
             try:
@@ -988,6 +1018,45 @@ async def main():
     await t.quiet()
     say({"type": "leaving", "why": why})
     await room.disconnect()
+
+
+def _daemon_lines_tests():
+    """`daemon_lines` (#2374), run by `talker.py test`: stdin's one reader
+    hands each line on whole and in order, a message just after the join
+    too, and its close ends the worker before it joined, or reads "" after."""
+    import types
+
+    def through(chunks, joined):
+        r, w = os.pipe()
+        stdin, real_os, exits = sys.stdin, globals()["os"], []
+        sys.stdin = os.fdopen(r)
+        globals()["os"] = types.SimpleNamespace(_exit=exits.append)
+        JOINED.clear()
+        try:
+            lines = daemon_lines()
+            got = []
+            for i, chunk in enumerate(chunks):
+                real_os.write(w, chunk.encode())
+                if i == 0:
+                    got.append(lines.get(timeout=5))
+                    if joined:
+                        JOINED.set()
+            real_os.close(w)
+            while (line := lines.get(timeout=5)) != "":
+                got.append(line)
+            return got, exits
+        finally:
+            sys.stdin.close()
+            sys.stdin, globals()["os"] = stdin, real_os
+            JOINED.clear()
+
+    join = '{"type":"join"}\n'
+    # A message split across writes, just after the join, comes whole.
+    got, exits = through([join, '{"type":"talker', '.start"}\n{"type":"stop"}\n'], joined=True)
+    assert got == [join, '{"type":"talker.start"}\n', '{"type":"stop"}\n'], got
+    assert exits == [], "joined, it leaves as for stop"
+    got, exits = through([join], joined=False)
+    assert got == [join] and exits == [0], (got, exits)
 
 
 def _tests():
@@ -1304,6 +1373,7 @@ async def warm():
 if __name__ == "__main__" and sys.argv[1:] == ["eou"]:
     talking._eou_tests()  # the turn model, with the worker's own packages (#2068)
 elif __name__ == "__main__" and sys.argv[1:] == ["warm"]:
+    daemon_lines()  # it says nothing: only that it went
     asyncio.run(warm())
 elif __name__ == "__main__":
     try:
