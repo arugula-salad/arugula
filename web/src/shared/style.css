@@ -9360,6 +9360,18 @@ button.chat-agent-name:hover {
   background: var(--well);
 }
 
+/* A long line's sideways bar gets a row of its own under the line: an overlay
+   one (macOS, iOS) is drawn over it, and a one-line block's line is all
+   there is to cover (Arugula #2371). */
+.md-code pre::-webkit-scrollbar {
+  height: 8px;
+}
+
+.md-code pre::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 4px;
+}
+
 .md-code .copy-button {
   position: absolute;
   top: 4px;
