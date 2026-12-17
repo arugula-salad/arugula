@@ -776,7 +776,14 @@ browsers *which="chromium webkit":
     # /etc/arugula-ci/browser-deps: a runner image with their system
     # packages already in (home-cloud's gha-runner, target arugula: #868).
     if [ "$(uname -s)" = Linux ] && [ ! -e /etc/arugula-ci/browser-deps ] && sudo -n true 2>/dev/null; then
-      pnpm exec playwright install --with-deps {{which}}
+      # --with-deps runs apt-get: tried again after 30, 60 and 120 s, as
+      # .github/actions/setup's packages are, for a mirror mid-sync (#2366).
+      for wait in 30 60 120 ""; do
+        pnpm exec playwright install --with-deps {{which}} && break
+        [ -n "$wait" ] || exit 1
+        echo "the browsers' install failed: again in ${wait}s" >&2
+        sleep "$wait"
+      done
     else
       pnpm exec playwright install {{which}}
     fi

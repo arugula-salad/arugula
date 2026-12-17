@@ -298,7 +298,9 @@ jobs:
         run: sccache --show-stats
       - name: Take the test stack down
         if: always()
-        run: just testnet down
+        # Nothing to take down when setup failed before it installed just (#2366).
+        run: |
+          if command -v just >/dev/null; then just testnet down; else echo "no just: setup failed before it, so nothing to take down"; fi
 
   # The second half of test's: the same steps.
   test-2:
@@ -345,7 +347,9 @@ jobs:
         run: sccache --show-stats
       - name: Take the test stack down
         if: always()
-        run: just testnet down
+        # Nothing to take down when setup failed before it installed just (#2366).
+        run: |
+          if command -v just >/dev/null; then just testnet down; else echo "no just: setup failed before it, so nothing to take down"; fi
 
   # On GitHub's runners since 2026-10-28, not the pods: the shards build
   # nothing (build's run-debug artifact, 109 MB), were a third of the pods'

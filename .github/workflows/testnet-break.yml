@@ -58,4 +58,6 @@ jobs:
         run: just testnet break ssh
       - name: Take the test stack down
         if: always()
-        run: just testnet down
+        # Nothing to take down when setup failed before it installed just (#2366).
+        run: |
+          if command -v just >/dev/null; then just testnet down; else echo "no just: setup failed before it, so nothing to take down"; fi

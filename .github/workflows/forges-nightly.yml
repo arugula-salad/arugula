@@ -62,4 +62,6 @@ jobs:
         run: just forges up gitlab && just forges test gitlab
       - name: Down
         if: always()
-        run: just forges down all
+        # Nothing to take down when setup failed before it installed just (#2366).
+        run: |
+          if command -v just >/dev/null; then just forges down all; else echo "no just: setup failed before it, so nothing to take down"; fi
