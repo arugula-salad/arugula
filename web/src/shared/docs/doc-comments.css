@@ -1,5 +1,6 @@
 /* Comments on a Doc (#1258, ./doc-comments.tsx): the Doc with a margin
-   beside it, each comment at its paragraph's height; under the Doc, those
+   beside it, each comment at its paragraph's height, gliding as the one in
+   focus changes and clipped to the Doc's height (Arugula #2277); under the Doc, those
    that have no paragraph (a section gone, another tab), or all of them on a
    page too narrow for a margin, with the box coming up from the bottom. */
 
@@ -41,12 +42,18 @@
 .doc-margin {
   position: relative;
   align-self: stretch;
-  min-height: 100%;
+  overflow-y: clip;
 }
 
 .doc-margin > .doc-comment {
   position: absolute;
   inset-inline: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .doc-margin > .doc-comment {
+    transition: top 0.2s ease;
+  }
 }
 
 .doc-margin-hint {
@@ -110,7 +117,8 @@ button.doc-comment-quote:not(:disabled) {
   resize: vertical;
 }
 
-.doc-comment-box {
+.doc-comment-box,
+.doc-comment-on {
   border-color: var(--focus);
   z-index: 1;
 }

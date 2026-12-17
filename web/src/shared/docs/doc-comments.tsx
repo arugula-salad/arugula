@@ -10,6 +10,15 @@
 // The Doc page on the platform and its embed (the app's web view) both draw
 // it around the Doc. A page too narrow for a margin lists the comments under
 // the Doc instead, each with its quote, and the box comes up from the bottom.
+//
+// The margin follows the reading, as Google Docs' does (Arugula #2277): the
+// comment in focus (the box, else the one chosen while its passage is in
+// view, else the first whose passage is in view) sits level
+// with its passage, and the others move up or down only as far as they must
+// to clear it. The margin is clipped to the Doc, so it never makes the page
+// longer; a comment pushed out of it comes back when its passage is read.
+// Choosing a comment brings its passage into view, and a click on a
+// commented paragraph chooses its comment.
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -102,6 +111,12 @@ function useKeyboard(watch: boolean): number {
   return covered;
 }
 
+/** Where what `el` is scrolled in starts to show, in the window. */
+function viewTop(el: HTMLElement): number {
+  for (let p = el.parentElement; p; p = p.parentElement) if (/auto|scroll/.test(getComputedStyle(p).overflowY)) return Math.max(0, p.getBoundingClientRect().top);
+  return 0;
+}
+
 /** The words of `el`, on one line. */
 const wordsOf = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
 
@@ -127,6 +142,8 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
   /** The box: where it is and what it's on. */
   const [open, setOpen] = useState<{ anchor: Anchor; at: HTMLElement } | null>(null);
   const [tops, setTops] = useState<Map<string, number>>(new Map());
+  /** The comment chosen: clicked, or its paragraph clicked. */
+  const [chosen, setChosen] = useState<number | null>(null);
   const keyboard = useKeyboard(narrow && !!open);
   const [, redraw] = useState(0);
 
@@ -144,10 +161,11 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
     if (!root) return;
     root.querySelectorAll(".doc-commented-p, .doc-comment-at").forEach((el) => el.classList.remove("doc-commented-p", "doc-comment-at"));
     for (const p of placed) p.at?.classList.add("doc-commented-p");
-    open?.at.classList.add("doc-comment-at");
+    (open?.at ?? placed.find((p) => p.m.seq === chosen)?.at)?.classList.add("doc-comment-at");
   });
 
-  // In the margin, each card at its paragraph's height, pushed down past the one above.
+  // In the margin, the one in focus level with its paragraph, the cards
+  // above and under it pushed apart only as far as they overlap.
   const layout = () => {
     const w = wrap.current;
     const side = margin.current;
@@ -156,25 +174,42 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
     if (isNarrow !== narrow) setNarrow(isNarrow);
     if (isNarrow || !side) return;
     const base = side.getBoundingClientRect().top;
-    const want: [string, number, HTMLElement][] = [];
-    if (open) want.push(["box", open.at.getBoundingClientRect().top - base, side.querySelector<HTMLElement>("[data-doc-comment-box]")!]);
-    for (const p of placed) {
-      const card = side.querySelector<HTMLElement>(`[data-doc-comment="${p.m.seq}"]`);
-      if (p.at && card) want.push([String(p.m.seq), p.at.getBoundingClientRect().top - base, card]);
-    }
-    // The box keeps its place; the cards make room for it.
-    want.sort((a, b) => a[1] - b[1] || (a[0] === "box" ? -1 : b[0] === "box" ? 1 : 0));
-    const next = new Map<string, number>();
-    let floor = 0;
-    for (const [k, top, el] of want) {
-      const at = Math.max(top, floor);
-      next.set(k, at);
-      floor = at + (el?.offsetHeight ?? 0) + GAP;
-    }
+    const want: { k: string; top: number; h: number }[] = [];
+    const put = (k: string, at: HTMLElement, el: HTMLElement | null) => el && want.push({ k, top: at.getBoundingClientRect().top - base, h: el.offsetHeight });
+    if (open) put("box", open.at, side.querySelector<HTMLElement>("[data-doc-comment-box]"));
+    for (const p of placed) if (p.at) put(String(p.m.seq), p.at, side.querySelector<HTMLElement>(`[data-doc-comment="${p.m.seq}"]`));
+    // The box goes first among those on its paragraph.
+    want.sort((a, b) => a.top - b.top || (a.k === "box" ? -1 : b.k === "box" ? 1 : 0));
+    const shows = viewTop(side) - base;
+    const inView = (c: { top: number }) => c.top >= shows && c.top + base < innerHeight;
+    let f = want.findIndex((c) => c.k === "box");
+    if (f < 0) f = want.findIndex((c) => c.k === String(chosen) && inView(c));
+    if (f < 0) f = want.findIndex((c) => c.top >= shows);
+    if (f < 0) f = want.length - 1;
+    const at = want.map((c) => c.top);
+    for (let i = f + 1; i < want.length; i++) at[i] = Math.max(at[i]!, at[i - 1]! + want[i - 1]!.h + GAP);
+    for (let i = f - 1; i >= 0; i--) at[i] = Math.min(at[i]!, at[i + 1]! - want[i]!.h - GAP);
+    // Nothing past the Doc's foot: the last ones go up instead.
+    let ceiling = side.clientHeight;
+    for (let i = want.length - 1; i >= 0 && at[i]! + want[i]!.h > ceiling; i--) ceiling = (at[i] = ceiling - want[i]!.h) - GAP;
+    const next = new Map(want.map((c, i) => [c.k, at[i]!]));
     const same = next.size === tops.size && [...next].every(([k, v]) => Math.abs((tops.get(k) ?? -1) - v) < 1);
     if (!same) setTops(next);
   };
   useLayoutEffect(layout);
+  // Reading moves the focus: on a scroll anywhere (the page's, or the pane's
+  // the Doc is in), the margin is laid out again, once a frame.
+  const relayout = useRef(layout);
+  relayout.current = layout;
+  useEffect(() => {
+    let frame = 0;
+    const scrolled = () => void (frame ||= requestAnimationFrame(() => ((frame = 0), relayout.current())));
+    addEventListener("scroll", scrolled, { capture: true, passive: true });
+    return () => {
+      removeEventListener("scroll", scrolled, { capture: true });
+      cancelAnimationFrame(frame);
+    };
+  }, []);
   useEffect(() => {
     const w = wrap.current;
     if (!w || typeof ResizeObserver === "undefined") return;
@@ -185,9 +220,17 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
     return () => watch.disconnect();
   }, []);
 
-  // A tap or click on a paragraph opens the box there; words selected in it are its quote.
+  /** Choose comment `p`: in focus beside its paragraph, which comes into view. */
+  const choose = (p: Placed) => {
+    setChosen(p.m.seq);
+    const r = p.at?.getBoundingClientRect();
+    if (r && (r.bottom < 0 || r.top > innerHeight)) p.at!.scrollIntoView({ block: "center", behavior: "smooth" });
+  };
+
+  // A tap or click on a paragraph opens the box there; words selected in it are
+  // its quote. On a paragraph with a comment, a click with no words selected
+  // chooses its comment instead (a phone's list scrolls to it).
   const pick = (e: MouseEvent) => {
-    if (readOnly || !room) return;
     const t = e.target as Element | null;
     if (!t || t.closest(NOT_TEXT)) return;
     const block = t.closest<HTMLElement>(BLOCKS);
@@ -197,6 +240,14 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
     const chosen = sel && !sel.isCollapsed && block.contains(sel.anchorNode) ? sel.toString() : "";
     // A drag that selected words elsewhere isn't a pick.
     if (sel && !sel.isCollapsed && !chosen) return;
+    const its = !chosen && placed.find((p) => p.at === block);
+    if (its) {
+      setOpen(null);
+      setChosen(its.m.seq);
+      if (narrow) wrap.current?.querySelector(`[data-doc-comment-list] [data-doc-comment="${its.m.seq}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+      return;
+    }
+    if (readOnly || !room) return;
     setOpen({ anchor: { section: sec.dataset.section!, quote: quoteOf(chosen || wordsOf(block)) }, at: block });
   };
 
@@ -205,7 +256,9 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
   const grew = () => redraw((n) => n + 1);
   const reply = readOnly || !room ? undefined : { mention, reaches };
   const cards = (list: Placed[], where: "margin" | "list") =>
-    list.map((p) => <Comment key={p.m.seq} p={p} room={room!} top={where === "margin" ? tops.get(String(p.m.seq)) : undefined} quote={where === "list"} reply={reply} grew={where === "margin" ? grew : undefined} />);
+    list.map((p) => (
+      <Comment key={p.m.seq} p={p} room={room!} top={where === "margin" ? tops.get(String(p.m.seq)) : undefined} quote={where === "list"} reply={reply} grew={where === "margin" ? grew : undefined} on={chosen === p.m.seq} choose={() => choose(p)} />
+    ));
 
   return (
     <div class={`${narrow ? `doc-commented doc-commented-narrow${open ? " doc-commented-writing" : ""}` : "doc-commented"}${inline ? " doc-commented-inline" : ""}`} ref={wrap} data-doc-comments={room ?? ""} data-doc-comment-count={comments.length}>
@@ -248,7 +301,7 @@ interface Reach {
 
 /** One comment: who, when, what, the replies in its thread and a box to
  * reply in it (Arugula #2276), which wakes the Doc's agent as a comment does. */
-function Comment({ p, room, top, quote, reply, grew }: { p: Placed; room: string; top?: number; quote: boolean; reply?: Reach; grew?: () => void }) {
+function Comment({ p, room, top, quote, reply, grew, on, choose }: { p: Placed; room: string; top?: number; quote: boolean; reply?: Reach; grew?: () => void; on: boolean; choose: () => void }) {
   const [writing, setWriting] = useState(false);
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -264,14 +317,23 @@ function Comment({ p, room, top, quote, reply, grew }: { p: Placed; room: string
     if (n) void chat.threads.load(room, p.m.seq);
   }, [room, p.m.seq, n, last]);
   const replies = n ? (chat.threads.get(room, p.m.seq)?.replies ?? []) : [];
-  const jump = () => p.at?.scrollIntoView({ block: "center", behavior: "smooth" });
+  // A click on the card, not on its controls, chooses it.
+  const click = (e: MouseEvent) => !(e.target as Element).closest("a, button, form") && choose();
   return (
-    <article ref={card} class="doc-comment" style={top === undefined ? undefined : { top: `${top}px` }} data-doc-comment={p.m.seq} data-anchored={p.at ? "" : undefined}>
+    <article
+      ref={card}
+      class={on ? "doc-comment doc-comment-on" : "doc-comment"}
+      style={top === undefined ? undefined : { top: `${top}px` }}
+      onClick={click}
+      data-doc-comment={p.m.seq}
+      data-anchored={p.at ? "" : undefined}
+      data-chosen={on ? "" : undefined}
+    >
       <header class="doc-comment-head">
         <AuthorName m={p.m} tag="span" /> · <Time at={p.m.at} />
       </header>
       {quote && p.anchor?.quote && (
-        <button type="button" class="doc-comment-quote" onClick={jump} disabled={!p.at}>
+        <button type="button" class="doc-comment-quote" onClick={() => (choose(), p.at?.scrollIntoView({ block: "center", behavior: "smooth" }))} disabled={!p.at}>
           {p.anchor.quote}
         </button>
       )}

@@ -17,9 +17,16 @@ interface Posted {
   agent?: boolean;
 }
 
-/** The platform's answers for one Doc an agent session wrote (`session`), and its thread; what's posted is kept. */
-export async function answers(page: Page, session = "Docs Agent"): Promise<Posted[]> {
-  const posted: Posted[] = [];
+interface Section {
+  id: string;
+  heading: string;
+  body: string;
+}
+
+/** The platform's answers for one Doc an agent session wrote (`session`),
+ * of `sections` (two short ones by default), and its thread; what's posted is
+ * kept, and what the test puts in it first is the thread's already. */
+export async function answers(page: Page, session = "Docs Agent", sections?: Section[], posted: Posted[] = []): Promise<Posted[]> {
   const now = Date.now();
   const doc = {
     id: DOC,
@@ -27,18 +34,20 @@ export async function answers(page: Page, session = "Docs Agent"): Promise<Poste
     title: "Chat on a bad network",
     author: "acct_a",
     agent: { machine: "m_geek", machine_name: "geek", session },
-    sections: 2,
-    written: 2,
+    sections: sections?.length ?? 2,
+    written: sections?.length ?? 2,
     rev: 1,
     created_at: now,
     updated_at: now,
   };
   const view = {
     doc,
-    sections: [
-      { id: "s1", heading: "Why", intent: "", body: "Jake reads chat on the train.", rev: 1 },
-      { id: "s2", heading: "What it does", intent: "", body: `${PARA}\n\nAgents keep working while you're offline. See [the board](https://app.test/p/${SITE}/boards/brd_aaaa0003).`, rev: 1 },
-    ],
+    sections: (
+      sections ?? [
+        { id: "s1", heading: "Why", body: "Jake reads chat on the train." },
+        { id: "s2", heading: "What it does", body: `${PARA}\n\nAgents keep working while you're offline. See [the board](https://app.test/p/${SITE}/boards/brd_aaaa0003).` },
+      ]
+    ).map((x) => ({ ...x, intent: "", rev: 1 })),
     assets: [],
     writer: false,
     deleter: false,
@@ -169,3 +178,16 @@ export async function reply(page: Page, seq: number, said: string) {
   await expect(box).toHaveCount(0);
   await expect(card.locator("[data-doc-comment-reply]").last()).toContainText(said);
 }
+
+/** A long Doc (Arugula #2277): `n` sections of five paragraphs, "Section 3, part 2." and so on. */
+export const longDoc = (n: number): Section[] =>
+  Array.from({ length: n }, (_, i) => ({
+    id: `s${i + 1}`,
+    heading: `Section ${i + 1}`,
+    body: Array.from({ length: 5 }, (_, j) => `Section ${i + 1}, part ${j + 1}. ${"The words go on for a while so the paragraph wraps onto a few lines. ".repeat(3)}`).join("\n\n"),
+  }));
+
+/** A comment on paragraph `part` of section `sec` of `longDoc`, as the thread holds it. */
+export const commentOn = (sec: number, part: number, said: string): Posted => ({
+  text: `[On “Section ${sec}”](https://app.test/p/${SITE}/docs/${DOC}#s${sec})\n> Section ${sec}, part ${part}.\n\n${said}`,
+});
