@@ -100,8 +100,9 @@ terminal traffic is TLS to the relay.
   signature: control writes the roster version, the invite link or the
   lock on its word (`by` and `sig` empty; `Roster::on_controls_word`), and
   takes one only from an owner on its page, never a CLI's login. A team's
-  machines take such a version as the next one
-  (`arugula_e2e::checkpoint::advance`) and its lock as control says, and a
+  machines, and those a session was shared with, take control's newest
+  version of the roster whoever signed it, and its lock as control says
+  (#2334, `control::newer_roster`), and a
   machine token's role comes from control's latest roster when it's made;
   on a machine, a token's role stands in for the roster's while its
   channel is open. When that changes, or the sign-in a token was made
@@ -173,12 +174,24 @@ is going in steps:
   `devices`, `revocations`, `recovery_uses` and `turned_down` are gone
   (`native_devices` stays, so a code-paired app is told its pairing
   ended). What they held is frozen in `retained_certs`,
-  never added to: control still sends it to daemons, which check a team's
-  roster history from its first version against it. A machine's removal
+  never added to, and still sent to daemons. A machine's removal
   stays in `machine_removals`, for its 410.
+- **Rosters and locks on machines** (#2334): a machine takes a team's
+  roster on control's word, its own team's and those of teams sessions
+  were shared with: control's newest well-formed version of that team,
+  when it's newer than the one held, with no walk from version 1 and no
+  certificates. It keeps no certificates or removals of members, and no
+  owner's signed lock; it goes by control's `locked`. Control still sends
+  certificates in its team, teams and peers answers; machines don't read
+  them.
+- **The join's secret isn't a device key.** A machine still checks the
+  MAC over its join secret (`cert::join_mac_ok`, `cert::one_click_mac_ok`,
+  [Joining](#joining-a-machine-the-secret-in-its-link)): the secret is
+  the machine's own, made at join and shown only in its link, and it stops
+  control adding the machine to an account of its own.
 - **Still there:** `crates/e2e` keeps the certificate chain, roster
-  signing and the other device code that the daemon's join and team
-  refresh still call, until #2334 takes them out.
+  signing and the other device code that control and the join still
+  call, until the rest of #2334 takes them out.
 
 Passkeys do the second job, unchanged: approving a deploy, granting a
 project standing runs and changing a team's owners each take one
@@ -442,16 +455,20 @@ device nobody trusted. Now:
     every trust refresh). A daemon that was only shared a session with the
     team gets nothing for the team until it's updated: its members lose
     that session there, rather than members who were removed keeping it.
-- **Rosters only move forward** (`arugula_e2e::checkpoint::advance`):
-  - Every machine that checks a team's roster (the team's own machines,
-    a machine a session was shared with; a hosted machine's is a limit,
-    [below](#hosted-machines-a-projects-delegation)) keeps the last
-    version it checked in `control.json`. It takes a newer version only as
-    the very next one, following the one it holds. An older version,
-    another version with the same number, or a history with a version
-    left out is ignored, and the machine keeps what it had. A team control
-    stops answering for keeps its last roster too, but nobody gets in
-    through it until control answers for it again.
+- **Rosters only move forward** (`control::newer_roster`):
+  - Every machine that holds a team's roster (the team's own machines,
+    a machine a session was shared with, a hosted machine of a team's
+    project) keeps the last version it took in `control.json`. Since
+    #2334 it takes control's word for it: the newest well-formed version
+    of that team control sends, when it's newer than the one held, signed
+    by a device or by nobody, with versions left out or not; a first look
+    takes the newest directly. An older version, or another version with
+    the same number, is ignored, and the machine keeps what it had. A team
+    control stops answering for keeps its last roster too, but nobody
+    gets in through it until control answers for it again. (Before #2334
+    a machine walked the signed history from version 1, checking each
+    version a device signed against its signer's certificates
+    (`arugula_e2e::checkpoint::advance`).)
   - An owner's page does the same in the browser (`team-rosters.ts`): it
     keeps the last roster it checked for each team, checks control's
     latest against it (fetching the versions in between), and signs a
@@ -477,8 +494,8 @@ device nobody trusted. Now:
     hadn't seen its removal before this look, and says so in Teams. The
     latest version must be signed by a device that counts now. Every
     version is checked with the certificates the page holds for its
-    owners, the ones it fetched for history included. Machines make no such allowance: a version signed by a device
-    removed since stops a machine's first look at that team.
+    owners, the ones it fetched for history included. Machines check no
+    signatures since #2334: they take control's newest version.
   - When a member's root changes between the version the page held and
     the one it takes, Teams shows the old and new fingerprints until you
     dismiss them, so you can check another key for that account with them.
@@ -569,7 +586,9 @@ device nobody trusted. Now:
   certificate a revocation rests on, the daemon keeps the certificates
   it had. If `control.json` can't be written, what a refresh found still
   counts in memory, and every refresh tries to save it again until it
-  can.
+  can. (Machines stopped keeping certificates and removals as no device
+  got in: their own account's and people's with #2308, teams' members'
+  with #2334.)
 - **Accepted risk:** a malicious control can *withhold* a revocation from a
   daemon that hasn't seen it yet. Control can't add readers, but it can
   delay removing one. As with Tailnet Lock, this is written down rather
@@ -587,7 +606,8 @@ device nobody trusted. Now:
   it holds, checked as it writes, and refuses one dated more than ten
   minutes ahead of its clock. Since #1005 a machine and the page go by
   control's plain `locked` instead, which an owner sets on control's page
-  with no signature; a signed lock is kept for the record.
+  with no signature; a signed lock is kept for the record, and since #2334
+  a machine neither keeps nor checks one.
 
 **Recovery** (gone from the page since #1004: none are made, shown or
 taken; certificates of kind `recovery` made before still chain):

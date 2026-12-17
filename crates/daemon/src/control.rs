@@ -73,7 +73,6 @@ use arugula_core::Role;
 use arugula_e2e::{
     Cert, DeviceKeys, Kind, Revocation, Trust,
     cert::{self, join_code},
-    checkpoint,
     keys::fingerprint,
     now_ms,
     push::PushSub,
@@ -170,21 +169,16 @@ pub struct Saved {
     pub revocations: Vec<Revocation>,
     /// What this machine is: personal, a team's, or hosted (and for what).
     pub kind: MachineKind,
-    /// When this machine first saw each certificate and removal it holds
-    /// ([`checkpoint::Seen`]): a certificate first seen after its
-    /// approver's removal doesn't count.
-    pub seen: checkpoint::Seen,
     /// People sessions were shared with (by account): their certificates,
     /// checked against the roots pinned in their grants.
     pub peers: BTreeMap<String, PeerCerts>,
-    /// Teams sessions were shared with (M30), by id: the latest roster that
-    /// chains back to the founder pinned in the grant, and its members'
-    /// certificates.
+    /// Teams sessions were shared with (M30), by id: the newest roster
+    /// control sent of each (Arugula #2334).
     pub shared_teams: BTreeMap<String, SharedTeam>,
     /// Teams still pinned here that control left out of its last answer
     /// (it can withhold one): nobody gets in through them, but their
-    /// rosters and members' removals stay as last checked, so an answer
-    /// that brings one back moves forward from there.
+    /// rosters stay as last taken, so an answer that brings one back moves
+    /// forward from there, never back.
     pub held_teams: BTreeMap<String, SharedTeam>,
     /// The same for people still granted here whom control left out:
     /// their certificates and removals as last checked.
@@ -260,47 +254,28 @@ pub enum MachineKind {
     Hosted(HostedPin),
 }
 
-/// A team this machine checks for itself: the pin it joined with, and
-/// the roster, members' certificates and lock as it last verified them.
-/// A team machine's own team, or the team whose project a hosted machine
-/// is enrolled under. A team sessions were shared with is a
-/// [`SharedTeam`], the same checked from a grant's pin.
+/// A team this machine is in: the pin it joined with, and the roster and
+/// lock as control last said them (Arugula #2308, #2334). A team machine's
+/// own team, or the team whose project a hosted machine is enrolled under.
+/// A team sessions were shared with is a [`SharedTeam`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InTeam {
-    /// The team and its founder, pinned at join: what the roster is
-    /// checked against.
+    /// The team (and its founder, as pinned at join).
     pub pin: TeamPin,
-    /// The team's roster as this daemon last verified it; none until the
-    /// first refresh after a join or move.
+    /// The team's roster as control last sent it; none until the first
+    /// refresh after a join or move.
     pub roster: Option<Roster>,
-    /// Members' certificates and removals, by account.
-    pub certs: AccountCerts,
-    /// Members taken out of the team: their certificates and removals as
-    /// last held, so letting one back in takes up from there.
-    pub former: BTreeMap<String, Former>,
     /// The team's members' names as they set them (#208); the roster has
     /// one word each ("Sam-Stranger").
     pub names: BTreeMap<String, String>,
     /// The team is locked: only its owners get in.
     pub locked: bool,
-    /// The owner's signed word that set `locked`, as last taken
-    /// ([`checkpoint::take_lock`]): only a newer one from an owner changes
-    /// it.
-    pub lock: Option<TeamLock>,
 }
 
 impl InTeam {
-    /// Just joined or moved into `pin`'s team: nothing checked yet.
+    /// Just joined or moved into `pin`'s team: nothing taken yet.
     pub fn new(pin: TeamPin) -> Self {
-        Self {
-            pin,
-            roster: None,
-            certs: Default::default(),
-            former: Default::default(),
-            names: Default::default(),
-            locked: false,
-            lock: None,
-        }
+        Self { pin, roster: None, names: Default::default(), locked: false }
     }
 }
 
@@ -495,7 +470,7 @@ impl Saved {
         self.team().map(|t| &t.pin)
     }
 
-    /// The team's roster as last verified, when there is one.
+    /// The team's roster as control last sent it, when there is one.
     pub fn roster(&self) -> Option<&Roster> {
         self.team()?.roster.as_ref()
     }
@@ -550,18 +525,21 @@ struct OnDisk {
     team: Option<TeamPin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     roster: Option<Roster>,
+    /// Read, not kept: members' certificates, members taken out (with
+    /// theirs) and an owner's signed lock, which a machine checked a team's
+    /// roster and lock by until Arugula #2334. Since then it takes them on
+    /// control's word, so these are written empty. (`seen`, the stamps of
+    /// when it first saw each certificate, is passed over the same way.)
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     team_certs: AccountCerts,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    former_members: BTreeMap<String, Former>,
+    former_members: BTreeMap<String, serde_json::Value>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     team_names: BTreeMap<String, String>,
     #[serde(default)]
     locked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lock: Option<TeamLock>,
-    #[serde(default, skip_serializing_if = "is_unseen")]
-    seen: checkpoint::Seen,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     peers: BTreeMap<String, PeerCerts>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -638,15 +616,7 @@ impl TryFrom<OnDisk> for Saved {
             }
         };
         let team = match d.team {
-            Some(pin) => Some(InTeam {
-                pin,
-                roster: d.roster,
-                certs: d.team_certs,
-                former: d.former_members,
-                names: d.team_names,
-                locked: d.locked,
-                lock: d.lock,
-            }),
+            Some(pin) => Some(InTeam { pin, roster: d.roster, names: d.team_names, locked: d.locked }),
             None => {
                 // A roster with no pin was checked against nothing: it
                 // lets nobody in. A lock or members' certificates
@@ -696,7 +666,6 @@ impl TryFrom<OnDisk> for Saved {
             certs: d.certs,
             revocations: d.revocations,
             kind,
-            seen: d.seen,
             peers: d.peers,
             shared_teams: d.shared_teams,
             held_teams: d.held_teams,
@@ -722,7 +691,7 @@ impl Saved {
             id: pin.team.clone(),
             name: d.roster.as_ref().map_or_else(|| pin.team.clone(), |r| r.name.clone()),
         });
-        let mut s = Self {
+        Self {
             url: d.url,
             root: Root::Control(ByControl::new(d.cert.created, team)),
             cert: d.cert,
@@ -736,16 +705,13 @@ impl Saved {
                     ..InTeam::new(pin)
                 })
             }),
-            seen: d.seen,
             peers: Default::default(),
             shared_teams: d.shared_teams,
             held_teams: d.held_teams,
             held_peers: Default::default(),
             login: d.login,
             moved_at: d.moved_at,
-        };
-        prune_seen(&mut s);
-        s
+        }
     }
 }
 
@@ -767,9 +733,9 @@ impl From<Saved> for OnDisk {
                 }),
             ),
         };
-        let (team, roster, team_certs, former_members, team_names, locked, lock) = match team {
-            Some(t) => (Some(t.pin), t.roster, t.certs, t.former, t.names, t.locked, t.lock),
-            None => (None, None, Default::default(), Default::default(), Default::default(), false, None),
+        let (team, roster, team_names, locked) = match team {
+            Some(t) => (Some(t.pin), t.roster, t.names, t.locked),
+            None => (None, None, Default::default(), false),
         };
         let (trust, by_control) = match s.root {
             Root::Pinned(t) => (Some(t), None),
@@ -784,12 +750,11 @@ impl From<Saved> for OnDisk {
             revocations: s.revocations,
             team,
             roster,
-            team_certs,
-            former_members,
+            team_certs: Default::default(),
+            former_members: Default::default(),
             team_names,
             locked,
-            lock,
-            seen: s.seen,
+            lock: None,
             peers: s.peers,
             shared_teams: s.shared_teams,
             held_teams: s.held_teams,
@@ -801,38 +766,23 @@ impl From<Saved> for OnDisk {
     }
 }
 
+/// A team sessions here were shared with (M30), as control last said it
+/// (Arugula #2334). A `control.json` from before also holds its members'
+/// certificates, members taken out and an owner's signed lock (`certs`,
+/// `former`, `lock`): they're read past, and not written again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedTeam {
     pub roster: Roster,
-    #[serde(default)]
-    pub certs: AccountCerts,
     /// Members' names as they set them (#208).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub names: BTreeMap<String, String>,
     #[serde(default)]
     pub locked: bool,
-    /// The owner's signed word that set `locked` ([`Saved::lock`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lock: Option<TeamLock>,
-    /// The founder `roster` was checked from (none in a `control.json`
-    /// from before it was kept): a later grant pinning another starts over.
+    /// The team's pin from the grant `roster` was taken for (none in a
+    /// `control.json` from before it was kept): a later grant pinning
+    /// another founder starts over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<TeamPin>,
-    /// Members taken out of the team, as [`Saved::former_members`].
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub former: BTreeMap<String, Former>,
-}
-
-/// A member taken out of a team: the root they had, and their
-/// certificates and removals as last held. Their removals outlive their
-/// membership: if they're let back in, control can't leave one out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Former {
-    pub root: String,
-    #[serde(default)]
-    pub certs: Vec<Cert>,
-    #[serde(default)]
-    pub revocations: Vec<Revocation>,
 }
 
 /// Take a move (#100) on control's word ([`Move::on_controls_word`], aru-141,
@@ -899,10 +849,7 @@ fn take_team(saved: &mut Saved, t: wire::TeamAnswer) {
         warn!(team = team.pin.team, "control answered for another team; keeping the one held");
         return;
     }
-    let newest = t.rosters.into_iter().filter(|r| r.team == team.pin.team && r.well_formed()).max_by_key(|r| r.version);
-    if let Some(r) = newest
-        && team.roster.as_ref().is_none_or(|held| r.version > held.version)
-    {
+    if let Some(r) = newer_roster(team.roster.as_ref(), t.rosters, &team.pin.team) {
         team.roster = Some(r);
     }
     let mut names = t.names;
@@ -921,78 +868,34 @@ fn take_team_said(saved: &mut Saved, t: wire::TeamAnswer) {
         warn!(team = joined.id, "control answered for another team; keeping the one held");
         return;
     }
-    let newest = t.rosters.into_iter().filter(|r| r.team == joined.id && r.well_formed()).max_by_key(|r| r.version);
-    if let Some(r) = newest
-        && roster.as_ref().is_none_or(|held| r.version > held.version)
-    {
+    if let Some(r) = newer_roster(roster.as_deref(), t.rosters, &joined.id) {
         *roster = Some(Box::new(r));
     }
     *locked = t.locked;
 }
 
-/// Members' certificates as a refresh takes them: `got` over `held`. A
-/// member control leaves out keeps what was held; one it sends keeps
-/// every removal held, checked from the root the roster held (`roster`)
-/// names for them, or, for someone taken out before (`former`), the root
-/// they had then.
-fn take_members(
-    held: &AccountCerts,
-    roster: Option<&Roster>,
-    former: &BTreeMap<String, Former>,
-    got: AccountCerts,
-    seen: &mut checkpoint::Seen,
-    now: u64,
-) -> AccountCerts {
-    let mut out = held.clone();
-    for (a, (certs, revocations)) in got {
-        let last = match (held.get(&a), roster.and_then(|r| r.member(&a))) {
-            (Some((c, r)), Some(m)) => Some((m.root.as_str(), c.as_slice(), r.as_slice())),
-            _ => former.get(&a).map(|f| (f.root.as_str(), f.certs.as_slice(), f.revocations.as_slice())),
-        };
-        let entry = match (last, held.get(&a)) {
-            (Some((root, old_certs, old_revs)), _) => {
-                let trust = Trust { account: a.clone(), root: root.to_owned() };
-                let (c, r, refused) =
-                    checkpoint::refresh_account(&trust, (certs, revocations), (old_certs, old_revs), seen, now);
-                if refused {
-                    warn!(
-                        account = a,
-                        "a member's certificates from control would let a removed device back in; keeping the last"
-                    );
-                }
-                (c, r)
-            }
-            (None, Some((_, old_revs))) => (certs, checkpoint::kept(revocations, old_revs)),
-            (None, None) => {
-                checkpoint::stamp(seen, &certs, &revocations, now);
-                (certs, revocations)
-            }
-        };
-        out.insert(a, entry);
-    }
-    out
-}
-
-/// Keep only `cur`'s members in `certs`: anyone `prev` had that `cur`
-/// doesn't moves to `former`, with what was held for them, and someone
-/// back in whose certificates were taken leaves it.
-fn retire_members(
-    prev: Option<&Roster>,
-    cur: Option<&Roster>,
-    certs: &mut AccountCerts,
-    former: &mut BTreeMap<String, Former>,
-) {
-    let Some(cur) = cur else { return };
-    for m in prev.iter().flat_map(|p| &p.members) {
-        if cur.member(&m.account).is_none() {
-            let (c, r) = certs.get(&m.account).cloned().unwrap_or_default();
-            let was = former.remove(&m.account);
-            let revocations = checkpoint::kept(r, was.as_ref().map_or(&[][..], |f| f.revocations.as_slice()));
-            former.insert(m.account.clone(), Former { root: m.root.clone(), certs: c, revocations });
+/// The roster of `team` to take from control's answer (`got`) over the
+/// one held, if any (Arugula #2308, #2334): control's newest well-formed
+/// version of that team, when it's newer than `held`. Nothing in it is
+/// checked against a device: a version's signer and signature, and the
+/// versions before it, aren't read, so a first look takes the newest
+/// directly. A roster never goes back: an older version, or another at the
+/// version held, isn't taken.
+fn newer_roster(held: Option<&Roster>, got: Vec<Roster>, team: &str) -> Option<Roster> {
+    let newest = got.into_iter().filter(|r| r.team == team && r.well_formed()).max_by_key(|r| r.version)?;
+    match held {
+        Some(h) if newest.version < h.version || (newest.version == h.version && newest != *h) => {
+            warn!(
+                team,
+                held = h.version,
+                got = newest.version,
+                "control's newest roster isn't newer than the one held; keeping it"
+            );
+            None
         }
+        Some(h) if newest.version == h.version => None,
+        _ => Some(newest),
     }
-    certs.retain(|a, _| cur.member(a).is_some());
-    former.retain(|a, _| !certs.contains_key(a));
 }
 
 /// The members of each team a session here was shared with (M30), and
@@ -1042,40 +945,21 @@ fn let_in(e: &Enrolled, acl: &Acl) -> Vec<String> {
     a
 }
 
-/// Where a team's roster stands after control's answer (`history`, oldest
-/// first), from `held` ([`checkpoint::advance`]): where it stopped, if it
-/// did, and whether it took a version on control's word (aru-141, Arugula
-/// #1005), to say so in the log.
-pub(crate) fn roster_from(
-    held: Option<&Roster>,
-    history: Vec<Roster>,
-    pin: &TeamPin,
-    certs: &AccountCerts,
-) -> (Option<Roster>, Option<u64>, bool) {
-    let after = held.map_or(0, |h| h.version);
-    let took = history.iter().any(|r| r.version > after && r.on_controls_word());
-    let (cur, stopped) = checkpoint::advance(held, history, pin, certs);
-    let took = took && cur.as_ref().is_some_and(|c| c.version > after);
-    (cur, stopped, took)
-}
-
 /// Teams sessions were shared with (M30), as a refresh takes control's
 /// answer (`got`) for each team in `pins`, over what was in use (`prev`)
-/// and held (`held`): each roster moves forward from the one held (from
-/// the founder pinned, for a first look), and members' removals only add
-/// up. A team control leaves out doesn't let anyone in, but is held as it
-/// was for when control sends it again. In use, then held.
+/// and held (`held`): each team's roster as [`newer_roster`] takes it, its
+/// members' names, and locked or not as control says (aru-141). A team
+/// control leaves out doesn't let anyone in, but is held as it was for when
+/// control sends it again. In use, then held.
 fn take_shared(
     prev: &BTreeMap<String, SharedTeam>,
     held: &BTreeMap<String, SharedTeam>,
     pins: &BTreeMap<String, TeamPin>,
     mut got: BTreeMap<String, wire::SharedTeamAnswer>,
-    seen: &mut checkpoint::Seen,
-    now: u64,
 ) -> (BTreeMap<String, SharedTeam>, BTreeMap<String, SharedTeam>) {
     let (mut out, mut still_held) = (BTreeMap::new(), BTreeMap::new());
     for (team, pin) in pins {
-        // What's held, unless it was checked from another founder.
+        // What's held, unless it was taken for another founder's pin.
         let last = prev.get(team).or_else(|| held.get(team)).filter(|h| h.pin.as_ref().is_none_or(|p| p == pin));
         let Some(g) = got.remove(team) else {
             if let Some(h) = last {
@@ -1083,68 +967,19 @@ fn take_shared(
             }
             continue;
         };
-        let none = AccountCerts::default();
-        let mut former = last.map(|h| h.former.clone()).unwrap_or_default();
-        let mut certs =
-            take_members(last.map_or(&none, |h| &h.certs), last.map(|h| &h.roster), &former, g.certs, seen, now);
-        let (cur, stopped, by_control) = roster_from(last.map(|h| &h.roster), g.rosters, pin, &certs);
-        if let Some(version) = stopped {
-            warn!(team, version, "a shared team's roster doesn't follow the one held; stopping there");
-        }
-        if by_control && let Some(r) = &cur {
-            info!(team, version = r.version, "took a shared team's roster on control's word");
-        }
-        let Some(roster) = cur else { continue };
-        retire_members(last.map(|h| &h.roster), Some(&roster), &mut certs, &mut former);
+        let roster = match (newer_roster(last.map(|h| &h.roster), g.rosters, team), last) {
+            (Some(r), _) => {
+                info!(team, version = r.version, "took a shared team's roster on control's word");
+                r
+            }
+            (None, Some(h)) => h.roster.clone(),
+            (None, None) => continue,
+        };
         let mut names = g.names;
         names.retain(|a, _| roster.member(a).is_some());
-        // Locked or not as control says (aru-141), as for its own team.
-        let (_, lock) = checkpoint::take_lock(
-            last.map_or((false, None), |h| (h.locked, h.lock.as_ref())),
-            g.lock,
-            g.locked,
-            Some(&roster),
-            &certs,
-        );
-        let locked = g.locked;
-        out.insert(team.clone(), SharedTeam { roster, certs, names, locked, lock, pin: Some(pin.clone()), former });
+        out.insert(team.clone(), SharedTeam { roster, names, locked: g.locked, pin: Some(pin.clone()) });
     }
     (out, still_held)
-}
-
-fn is_unseen(s: &checkpoint::Seen) -> bool {
-    *s == checkpoint::Seen::default()
-}
-
-/// Forget the stamps of certificates and removals no longer held
-/// anywhere in `saved`.
-pub(crate) fn prune_seen(saved: &mut Saved) {
-    let mut held: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut add = |certs: &[Cert], revs: &[Revocation]| {
-        held.extend(certs.iter().map(|c| checkpoint::seen_key(&c.sig)));
-        held.extend(revs.iter().map(|r| checkpoint::seen_key(&r.sig)));
-    };
-    add(&saved.certs, &saved.revocations);
-    if let Some(t) = saved.team() {
-        for (c, r) in t.certs.values() {
-            add(c, r);
-        }
-        for f in t.former.values() {
-            add(&f.certs, &f.revocations);
-        }
-    }
-    for p in saved.peers.values().chain(saved.held_peers.values()) {
-        add(&p.certs, &p.revocations);
-    }
-    for t in saved.shared_teams.values().chain(saved.held_teams.values()) {
-        for (c, r) in t.certs.values() {
-            add(c, r);
-        }
-        for f in t.former.values() {
-            add(&f.certs, &f.revocations);
-        }
-    }
-    saved.seen.at.retain(|k, _| held.contains(k));
 }
 
 /// A team grant's pin (`<founder device>.<founder's root>`).
@@ -2905,8 +2740,7 @@ impl Control {
         // members. Nobody's certificates count here (there's no root to
         // check them by): a person gets in with control's machine token,
         // and a team's members by the roster control says, as
-        // [`roster_from`] takes one on control's word.
-        let now = saved.seen.next();
+        // [`take_shared`] takes one on control's word.
         let own = saved.cert.account.clone();
         let accounts: Vec<String> =
             self.acl.list().iter().filter_map(|g| g.principal.strip_prefix("account:").map(str::to_owned)).collect();
@@ -2952,7 +2786,7 @@ impl Control {
             {
                 Ok(got) => {
                     (saved.shared_teams, saved.held_teams) =
-                        take_shared(&e.saved.shared_teams, &e.saved.held_teams, &pins, got, &mut saved.seen, now);
+                        take_shared(&e.saved.shared_teams, &e.saved.held_teams, &pins, got);
                 }
                 Err(err) => {
                     tracing::debug!(error = %err, "control said nothing of the teams sessions here are shared with")
@@ -2961,16 +2795,13 @@ impl Control {
         } else {
             saved.shared_teams.clear();
         }
-        prune_seen(&mut saved);
-        saved.seen.settle(now);
         let changed = saved.url != e.saved.url
             || saved.moved_at != e.saved.moved_at
             || saved.root != e.saved.root
             || saved.kind != e.saved.kind
             || saved.login != e.saved.login
             || saved.shared_teams != e.saved.shared_teams
-            || saved.held_teams != e.saved.held_teams
-            || saved.seen != e.saved.seen;
+            || saved.held_teams != e.saved.held_teams;
         let wrote = (changed || self.unsaved.load(std::sync::atomic::Ordering::SeqCst)) && self.save_or_say(&saved);
         let mut next = Enrolled::build(saved, e.keys.clone(), &self.acl, self.open_agents(), self.said_team_box());
         self.publish(&next).await;
@@ -4583,7 +4414,10 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
     // Added by a signed-in person (aru-141): saved on control's word, with
     // no root to pin. A machine that made a secret takes it only with the
     // Add's answer to it, which only the whole link makes: the code alone
-    // isn't enough to add it. One guess per code, as below.
+    // isn't enough to add it. One guess per code, as below. The secret is
+    // the machine's own, not a device key: these MACs stay after device
+    // keys went (Arugula #2334), so control can't add the machine to an
+    // account of its own.
     if let Some(j) = &got.joined {
         if let (true, Some(s)) = (one_click_proof, &secret) {
             let answered = got.mac.as_deref().is_some_and(|mac| cert::one_click_mac_ok(s, &j.account, &ask, mac));
@@ -4632,7 +4466,6 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
             })),
             None => MachineKind::Personal,
         },
-        seen: Default::default(),
         peers: Default::default(),
         shared_teams: Default::default(),
         held_teams: Default::default(),
@@ -4679,7 +4512,6 @@ fn saved_by_control(url: &str, ask: &Cert, j: &wire::Joined) -> anyhow::Result<(
         certs: vec![],
         revocations: vec![],
         kind: MachineKind::Personal,
-        seen: Default::default(),
         peers: Default::default(),
         shared_teams: Default::default(),
         held_teams: Default::default(),
@@ -5282,13 +5114,9 @@ pub(crate) mod tests {
             kind: MachineKind::Team(InTeam {
                 pin: TeamPin { team: "t1".into(), founder: "a1".into(), founder_root: "r".into() },
                 roster: None,
-                certs: Default::default(),
-                former: Default::default(),
                 names: Default::default(),
                 locked: false,
-                lock: None,
             }),
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -5341,7 +5169,6 @@ pub(crate) mod tests {
             certs: vec![],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -5909,18 +5736,9 @@ pub(crate) mod tests {
             sig: String::new(),
         };
         let pin = TeamPin { team: "t1".into(), founder: "f".into(), founder_root: none.clone() };
-        saved.shared_teams.insert(
-            "t1".into(),
-            SharedTeam {
-                roster,
-                certs: Default::default(),
-                names: Default::default(),
-                locked: false,
-                lock: None,
-                pin: Some(pin),
-                former: Default::default(),
-            },
-        );
+        saved
+            .shared_teams
+            .insert("t1".into(), SharedTeam { roster, names: Default::default(), locked: false, pin: Some(pin) });
         let acl = Acl::open(&dir);
         acl.set_full(1, "team:t1", "Acme", Some(Role::Editor), "owner", None, Some(format!("f.{none}"))).unwrap();
         acl.set_full(1, "account:p", "Pat", Some(Role::Viewer), "owner", None, None).unwrap();
@@ -6145,7 +5963,6 @@ pub(crate) mod tests {
             certs: vec![],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -6501,7 +6318,6 @@ pub(crate) mod tests {
             certs: vec![root.clone()],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -6775,7 +6591,6 @@ pub(crate) mod tests {
             certs: vec![root.clone()],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -6953,7 +6768,6 @@ pub(crate) mod tests {
                 certs: vec![],
                 revocations: vec![],
                 kind: MachineKind::Personal,
-                seen: Default::default(),
                 peers: Default::default(),
                 shared_teams: Default::default(),
                 held_teams: Default::default(),
@@ -7004,7 +6818,6 @@ pub(crate) mod tests {
             certs: vec![],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7080,16 +6893,9 @@ pub(crate) mod tests {
             kind: MachineKind::Team(InTeam {
                 pin: TeamPin { team: "t1".into(), founder: "o".into(), founder_root: owner.device.clone() },
                 roster: Some(roster),
-                certs: [("o", &owner), ("e", &editor), ("v", &viewer)]
-                    .into_iter()
-                    .map(|(a, c)| (a.to_owned(), (vec![c.clone()], vec![])))
-                    .collect(),
-                former: Default::default(),
                 names: Default::default(),
                 locked: false,
-                lock: None,
             }),
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7175,12 +6981,9 @@ pub(crate) mod tests {
                 by: String::new(),
                 sig: String::new(),
             },
-            certs: Default::default(),
             names: Default::default(),
             locked,
-            lock: None,
             pin: None,
-            former: Default::default(),
         };
         let me = saved.cert.account.clone();
         let saved = Saved {
@@ -7238,18 +7041,9 @@ pub(crate) mod tests {
             kind: MachineKind::Team(InTeam {
                 pin: TeamPin { team: "t1".into(), founder: "m".into(), founder_root: root.device.clone() },
                 roster: Some(roster),
-                certs: [
-                    ("o".to_owned(), (vec![owner.clone()], vec![])),
-                    ("e".to_owned(), (vec![editor.clone()], vec![])),
-                ]
-                .into_iter()
-                .collect(),
-                former: Default::default(),
                 names: [("o".to_owned(), "Olive".to_owned())].into_iter().collect(),
                 locked: false,
-                lock: None,
             }),
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7367,17 +7161,8 @@ pub(crate) mod tests {
         let in_team = |roster: Roster, locked: bool| InTeam {
             pin: TeamPin { team: "t1".into(), founder: "m".into(), founder_root: root.device.clone() },
             roster: Some(roster),
-            certs: [
-                ("o".to_owned(), (vec![owner.clone()], vec![])),
-                ("e".to_owned(), (vec![editor.clone()], vec![])),
-                ("v".to_owned(), (vec![viewer.clone()], vec![])),
-            ]
-            .into_iter()
-            .collect(),
-            former: Default::default(),
             names: Default::default(),
             locked,
-            lock: None,
         };
         let personal = Saved {
             url: String::new(),
@@ -7386,7 +7171,6 @@ pub(crate) mod tests {
             certs: vec![root.clone()],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7554,13 +7338,8 @@ pub(crate) mod tests {
         let in_team = InTeam {
             pin: TeamPin { team: "t1".into(), founder: "m".into(), founder_root: root.device.clone() },
             roster: Some(roster),
-            certs: [("o".to_owned(), (vec![owner.clone()], vec![])), ("e".to_owned(), (vec![editor.clone()], vec![]))]
-                .into_iter()
-                .collect(),
-            former: Default::default(),
             names: Default::default(),
             locked: false,
-            lock: None,
         };
         let key = arugula_e2e::hosted::HostedKey::generate();
         let d = arugula_e2e::hosted::Delegation {
@@ -7586,7 +7365,6 @@ pub(crate) mod tests {
                 passkey_logs: Default::default(),
                 passkey_origins: None,
             }),
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7667,13 +7445,9 @@ pub(crate) mod tests {
             kind: MachineKind::Team(InTeam {
                 pin: TeamPin { team: "t1".into(), founder: "a".into(), founder_root: root.device.clone() },
                 roster: Some(roster),
-                certs: [("s".to_owned(), (vec![sam], vec![]))].into_iter().collect(),
-                former: Default::default(),
                 names: Default::default(),
                 locked: false,
-                lock: None,
             }),
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7706,7 +7480,6 @@ pub(crate) mod tests {
             certs: vec![root],
             revocations: vec![],
             kind: MachineKind::Personal,
-            seen: Default::default(),
             peers: Default::default(),
             shared_teams: Default::default(),
             held_teams: Default::default(),
@@ -7807,14 +7580,6 @@ pub(crate) mod tests {
         assert_eq!(said_of(forgotten(&saved, &keys).await), None);
         *said.lock().unwrap() = (StatusCode::GONE, "this machine was removed from its account");
         assert_eq!(said_of(forgotten(&saved, &keys).await).as_deref(), Some("removed"));
-    }
-
-    /// A device of `account` approved by `by`.
-    fn approved_by(account: &str, by: &DeviceKeys, name: &str) -> (DeviceKeys, Cert) {
-        let keys = DeviceKeys::generate();
-        let mut cert = Cert::new(&keys, account, Kind::Browser, name);
-        cert.sign_with(by);
-        (keys, cert)
     }
 
     fn signed_roster(version: u64, members: Vec<arugula_e2e::team::Member>, by: &DeviceKeys) -> Roster {
@@ -7952,126 +7717,134 @@ pub(crate) mod tests {
         assert!(out(&s, "x", Owner), "someone not in the roster");
     }
 
-    /// A shared team's lock is control's word (aru-141, Arugula #1005): it
-    /// locks and unlocks it with no owner's device signing it.
+    /// A shared team's answer from control, for `t1`.
+    fn shared_answer(
+        pin: &TeamPin,
+        rosters: Vec<Roster>,
+        locked: bool,
+        lock: Option<TeamLock>,
+    ) -> BTreeMap<String, wire::SharedTeamAnswer> {
+        [(
+            "t1".to_owned(),
+            wire::SharedTeamAnswer {
+                team: Some(pin.clone()),
+                name: "Acme".into(),
+                locked,
+                lock,
+                rosters,
+                certs: Default::default(),
+                names: Default::default(),
+            },
+        )]
+        .into()
+    }
+
+    /// A roster of `t1` on control's word: signed by nobody.
+    fn controls_roster(version: u64, members: Vec<arugula_e2e::team::Member>) -> Roster {
+        Roster { by: String::new(), sig: String::new(), ..signed_roster(version, members, &DeviceKeys::generate()) }
+    }
+
+    /// A shared team's lock is control's word (aru-141, Arugula #1005,
+    /// #2334): it locks and unlocks it with no owner's device signing it,
+    /// and an owner's signed lock in the answer changes nothing.
     #[test]
     fn control_says_whether_a_team_is_locked() {
         let (ok, oc) = device("o", Kind::Browser);
-        let (_, ec) = device("e", Kind::Browser);
         let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
-        let v1 = signed_roster(1, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Editor)], &ok);
-        let certs: AccountCerts =
-            [("o".to_owned(), (vec![oc.clone()], vec![])), ("e".to_owned(), (vec![ec.clone()], vec![]))].into();
-        let lock = |locked, at, by: &DeviceKeys| {
-            let mut l = TeamLock { team: "t1".into(), locked, version: 1, at, by: String::new(), sig: String::new() };
-            l.sign_with(by);
-            l
-        };
+        let v1 = controls_roster(1, vec![member("o", &oc, TeamRole::Owner)]);
+        let mut signed =
+            TeamLock { team: "t1".into(), locked: true, version: 1, at: 10, by: String::new(), sig: String::new() };
+        signed.sign_with(&ok);
         let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
-        let shared = |locked, l| -> BTreeMap<String, wire::SharedTeamAnswer> {
-            [(
-                "t1".to_owned(),
-                wire::SharedTeamAnswer {
-                    team: Some(pin.clone()),
-                    name: "Acme".into(),
-                    locked,
-                    lock: l,
-                    rosters: vec![v1.clone()],
-                    certs: certs.clone(),
-                    names: Default::default(),
-                },
-            )]
-            .into()
-        };
         let none = BTreeMap::new();
-        let mut seen = checkpoint::Seen::default();
-        let a = take_shared(&none, &none, &pins, shared(true, Some(lock(true, 10, &ok))), &mut seen, 1).0;
-        assert!(a["t1"].locked);
-        let b = take_shared(&a, &none, &pins, shared(false, None), &mut seen, 1).0;
-        assert!(!b["t1"].locked, "control unlocks a shared team");
+        let a = take_shared(&none, &none, &pins, shared_answer(&pin, vec![v1.clone()], true, None)).0;
+        assert!(a["t1"].locked, "locked with no owner's word");
+        let b = take_shared(&a, &none, &pins, shared_answer(&pin, vec![v1], false, Some(signed))).0;
+        assert!(!b["t1"].locked, "control unlocks it, whatever an owner's signed lock says");
     }
 
-    /// A team a session was shared with: its roster moves forward from the
-    /// version held. An answer from control that ends at an older version,
-    /// or swaps in another version at the one held, leaves it; a member's
-    /// removed device stays removed.
+    /// A team a session was shared with takes control's newest roster
+    /// (Arugula #2334): whoever signed it, or nobody, and with a gap after
+    /// the one held. An answer that ends at an older version, or swaps in
+    /// another version at the one held, leaves it, as does one for another
+    /// team or one with no owner.
     #[test]
     fn a_shared_teams_roster_only_moves_forward() {
         let (ok, oc) = device("o", Kind::Browser);
-        let (ek, ec) = device("e", Kind::Browser);
-        let (_, phone) = approved_by("e", &ek, "phone");
+        let (_, ec) = device("e", Kind::Browser);
         let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
         let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
-        let v1 = signed_roster(1, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Owner)], &ok);
+        let both = |role| vec![member("o", &oc, TeamRole::Owner), member("e", &ec, role)];
+        let v1 = controls_roster(1, both(TeamRole::Owner));
         // e is made a viewer, then taken out.
-        let v2 = signed_roster(2, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Viewer)], &ok);
+        let v2 = controls_roster(2, both(TeamRole::Viewer));
         let v3 = signed_roster(3, vec![member("o", &oc, TeamRole::Owner)], &ok);
-        let answer =
-            |rosters: Vec<Roster>, revs: Vec<arugula_e2e::Revocation>| -> BTreeMap<String, wire::SharedTeamAnswer> {
-                [(
-                    "t1".to_owned(),
-                    wire::SharedTeamAnswer {
-                        team: Some(pin.clone()),
-                        name: "Acme".into(),
-                        locked: false,
-                        lock: None,
-                        rosters,
-                        certs: [
-                            ("o".to_owned(), (vec![oc.clone()], vec![])),
-                            ("e".to_owned(), (vec![ec.clone(), phone.clone()], revs)),
-                        ]
-                        .into(),
-                        names: Default::default(),
-                    },
-                )]
-                .into()
-            };
-        let removal = arugula_e2e::Revocation::new("e", &phone.device, &ek);
+        let answer = |rosters: Vec<Roster>| shared_answer(&pin, rosters, false, None);
         let none = BTreeMap::new();
-        let take = |prev: &BTreeMap<String, SharedTeam>, got| {
-            take_shared(prev, &none, &pins, got, &mut checkpoint::Seen::default(), 1).0
-        };
-        let at2 = take(&none, answer(vec![v1.clone(), v2.clone()], vec![removal]));
-        assert_eq!(at2["t1"].roster.version, 2);
-        let has_phone =
-            |s: &BTreeMap<String, SharedTeam>| s["t1"].roster.devices("e", &s["t1"].certs).get(&phone.device).is_some();
-        assert!(!has_phone(&at2));
-        // The removal left out: it stays.
-        let again = take(&at2, answer(vec![v1.clone(), v2.clone()], vec![]));
-        assert!(!has_phone(&again), "a removal control left out");
+        let take = |prev: &BTreeMap<String, SharedTeam>, got| take_shared(prev, &none, &pins, got).0;
+        let at2 = take(&none, answer(vec![v1.clone(), v2.clone()]));
+        assert_eq!(at2["t1"].roster, v2, "a first look takes the newest");
         // An older history, ending before e was made a viewer: v2 stays.
-        let older = take(&again, answer(vec![v1.clone()], vec![]));
+        let older = take(&at2, answer(vec![v1.clone()]));
         assert_eq!(older["t1"].roster, v2, "an older roster from control");
         // Control leaving the team out: nobody gets in through it, and it's
         // held; an older history after that still leaves v2.
-        let (left_out, held) = take_shared(&older, &none, &pins, BTreeMap::new(), &mut checkpoint::Seen::default(), 1);
+        let (left_out, held) = take_shared(&older, &none, &pins, BTreeMap::new());
         assert!(left_out.is_empty(), "a team control left out still lets people in");
         assert_eq!(held["t1"].roster, v2);
-        let back =
-            take_shared(&left_out, &held, &pins, answer(vec![v1.clone()], vec![]), &mut checkpoint::Seen::default(), 1)
-                .0;
+        let back = take_shared(&left_out, &held, &pins, answer(vec![v1.clone()])).0;
         assert_eq!(back["t1"].roster, v2, "an older roster after the team was left out");
-        assert!(!has_phone(
-            &take_shared(
-                &left_out,
-                &held,
-                &pins,
-                answer(vec![v1.clone(), v2.clone()], vec![]),
-                &mut checkpoint::Seen::default(),
-                1
-            )
-            .0
-        ));
-        // v3 follows: taken, and e is gone.
-        let at3 = take(&back, answer(vec![v1.clone(), v2.clone(), v3.clone()], vec![]));
+        // v3, a device's: taken as control sent it, and e is gone.
+        let at3 = take(&back, answer(vec![v1.clone(), v2.clone(), v3.clone()]));
         assert_eq!(at3["t1"].roster, v3);
-        // Another v3, signed by an owner but not the one held: refused.
-        let other3 = signed_roster(3, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Owner)], &ok);
-        let swapped = take(&at3, answer(vec![v1, v2, other3], vec![]));
-        assert_eq!(swapped["t1"].roster, v3, "another history");
+        // Another v3, not the one held: refused.
+        let other3 = controls_roster(3, both(TeamRole::Owner));
+        assert_eq!(take(&at3, answer(vec![v1.clone(), other3]))["t1"].roster, v3, "another version 3");
+        // Another team's, or one with no owner: not taken.
+        let theirs = Roster { team: "t2".into(), ..controls_roster(4, both(TeamRole::Owner)) };
+        let ownerless = controls_roster(5, vec![member("e", &ec, TeamRole::Editor)]);
+        assert_eq!(take(&at3, answer(vec![theirs, ownerless]))["t1"].roster, v3, "not well formed, or not t1's");
+        // A newer one after a gap: taken.
+        let v6 = controls_roster(6, both(TeamRole::Editor));
+        assert_eq!(take(&at3, answer(vec![v6.clone()]))["t1"].roster, v6, "a gap in the versions");
         // A pin no longer held drops the team, held or not.
-        let (a, h) = take_shared(&at3, &held, &BTreeMap::new(), BTreeMap::new(), &mut checkpoint::Seen::default(), 1);
+        let (a, h) = take_shared(&at3, &held, &BTreeMap::new(), BTreeMap::new());
         assert!(a.is_empty() && h.is_empty());
+    }
+
+    /// A team whose history begins with versions owners' devices signed,
+    /// before device keys went (Arugula #2310), and whose devices'
+    /// certificates control no longer sends: a machine that looks at it
+    /// for the first time takes its newest version (Arugula #2334), as a
+    /// shared team and as its own team, with no walk from version 1.
+    #[test]
+    fn a_first_look_takes_the_newest_of_a_device_signed_history() {
+        let (ok, oc) = device("o", Kind::Browser);
+        let (ek, ec) = device("e", Kind::Browser);
+        let pin = TeamPin { team: "t1".into(), founder: "o".into(), founder_root: oc.device.clone() };
+        let v1 = signed_roster(1, vec![member("o", &oc, TeamRole::Owner)], &ok);
+        let v2 = signed_roster(2, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Owner)], &ok);
+        let v3 = signed_roster(3, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Owner)], &ek);
+        let v4 = controls_roster(4, vec![member("o", &oc, TeamRole::Owner), member("e", &ec, TeamRole::Editor)]);
+        for history in [vec![v1.clone(), v2.clone(), v3.clone()], vec![v1, v2, v3, v4]] {
+            let newest = history.last().unwrap().clone();
+            let pins: BTreeMap<String, TeamPin> = [("t1".to_owned(), pin.clone())].into();
+            let none = BTreeMap::new();
+            let shared = take_shared(&none, &none, &pins, shared_answer(&pin, history.clone(), false, None)).0;
+            assert_eq!(shared["t1"].roster, newest, "a shared team");
+            let (_, saved) = by_control(None);
+            let mut s = Saved { kind: MachineKind::Team(InTeam::new(pin.clone())), ..saved };
+            let t = wire::TeamAnswer {
+                team: Some(pin.clone()),
+                locked: false,
+                lock: None,
+                rosters: history,
+                certs: Default::default(),
+                names: Default::default(),
+            };
+            take_team(&mut s, t);
+            assert_eq!(s.roster(), Some(&newest), "its own team");
+        }
     }
 
     /// Where `control.json` files are kept as the code on `origin/main`
@@ -8426,7 +8199,7 @@ pub(crate) mod tests {
                 MachineKind::Hosted(h) => format!(
                     "hosted {:?} {}",
                     h.purpose,
-                    h.team.as_ref().map_or("account".to_owned(), |t| format!("team {} {}", t.locked, t.former.len()))
+                    h.team.as_ref().map_or("account".to_owned(), |t| format!("team {}", t.locked))
                 ),
             };
             let want = match name.as_str() {
@@ -8435,11 +8208,11 @@ pub(crate) mod tests {
                 "team" => "team true false",
                 "team-locked" => "team true true",
                 "hosted-account" => "hosted People account",
-                "hosted-team" => "hosted People team false 0",
-                "hosted-team-locked" => "hosted People team true 1",
+                "hosted-team" => "hosted People team false",
+                "hosted-team-locked" => "hosted People team true",
                 "hosted-deploy" => "hosted Deploy account",
-                "hosted-deploy-team" => "hosted Deploy team false 0",
-                "hosted-snapshot" => "hosted Snapshot team false 0",
+                "hosted-deploy-team" => "hosted Deploy team false",
+                "hosted-snapshot" => "hosted Snapshot team false",
                 "hosted-both" => "hosted Both account",
                 _ => unreachable!(),
             };
