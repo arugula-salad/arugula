@@ -1,6 +1,7 @@
-// Make a team… (Arugula #1709): from the avatar's menu, Settings' Team and
-// Go to…, a name and Make, on control's word (aru-141) as control's Teams
-// panel makes one without a device key. It opens the new team's settings.
+// New team… (Arugula #1709): from the rail's team menu (Arugula #2335), the
+// avatar's menu, Settings' Teams, the Projects list and Go to…, a name and
+// Make, on control's word (aru-141) as control's Teams panel makes one
+// without a device key. It opens the new team's settings.
 // Opened for a personal project (the chief of staff's tab, Chat off), it
 // offers to move that project into the new team in the same step, as
 // Settings' General's Move… does. A hub that doesn't take it from the app's
@@ -18,6 +19,9 @@ import { go, pathOf } from "./router";
 import { controlOrigin, session } from "./session";
 import { hubCall, reloadTeams } from "./settings/teams";
 
+/** What a team gives you, in one line: wherever New team… is offered (Arugula #2335). */
+export const TEAM_GIVES = "A team shares projects, boards, chat and machines with people you invite.";
+
 /** Whether it's asked for, and the personal project it may move. */
 let making: { project: string | undefined } | null = null;
 const listeners = new Set<() => void>();
@@ -26,7 +30,7 @@ const set = (to: typeof making) => {
   listeners.forEach((fn) => fn());
 };
 
-/** Make a team…; with `project`, a personal one, it offers to move it in. */
+/** New team…; with `project`, a personal one, it offers to move it in. */
 export const openNewTeam = (project?: string) => set({ project });
 
 /** Once, on the app's page. */
@@ -80,7 +84,7 @@ function MakeTeam({ movable, close }: { movable: { id: string; name: string } | 
   return (
     <Modal
       close={close}
-      title="Make a team"
+      title="New team"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
@@ -95,7 +99,7 @@ function MakeTeam({ movable, close }: { movable: { id: string; name: string } | 
         </>
       }
     >
-      <p class="dim">A team shares projects, machines and chat with the people you invite. One person is fine: you're its owner, and you invite people from its settings.</p>
+      <p class="dim">{TEAM_GIVES} One person is fine: you're its owner, and you invite people from its settings.</p>
       <TextField label="Name" value={name} onInput={setName} autoFocus data-new-team-name />
       {movable && (
         <label>

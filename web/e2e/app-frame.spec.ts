@@ -195,7 +195,7 @@ test.describe("on a computer", () => {
     await openApp(page, () => `/p/${P}/boards`);
     await page.locator("[data-rail] [data-signed-in-as]").click();
     const items = page.locator(".menu-item");
-    await expect(items).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "Make a team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
+    await expect(items).toHaveText(["Your settings", "Machine settings", "Project settings", "Team settings", "New team…", "Send feedback…", "Sign in as someone else", "Sign out"]);
     await expect(page.locator(".menu", { hasText: "Your presence" })).toHaveCount(0);
     await items.filter({ hasText: "Team settings" }).click();
     await expect(page).toHaveURL(/\/settings\/team\/tm_1[^/]*$/);
@@ -370,6 +370,8 @@ test.describe("where you were", () => {
     await page.goto("/");
     await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
     await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
+    // In a team already: no word about making one (Arugula #2335).
+    await expect(page.locator("[data-home-teams]")).toHaveCount(0);
     // A new account's one project, its personal one: straight to its Overview,
     // even when the first answer lists none yet and it comes after.
     const personal = { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null };
@@ -668,5 +670,27 @@ test.describe("a short window on a computer", () => {
     await page.locator("[data-rail] [data-signed-in-as]").click();
     await expect(page.locator(".menu")).toBeVisible();
     await expect(page.locator(".menu.sheet")).toHaveCount(0);
+  });
+});
+
+test.describe("the Projects list in no team", () => {
+  // As "where you were": the daemon's worker would answer `/` before the route.
+  test.use({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+
+  test("the Projects list of someone in no team ends with one quiet New team… line (Arugula #2335)", async ({ page }) => {
+    await reset(page);
+    const mine = [
+      { id: "prj_aaaa0001", name: "Default", owner: { kind: "personal" }, team: null },
+      { id: "prj_aaaa0005", name: "Notes", owner: { kind: "personal" }, team: null },
+    ];
+    await page.addInitScript((list) => void ((window as unknown as { __projectList: unknown[] }).__projectList = list), mine);
+    const body = await fixturePage("./app-frame-page.tsx");
+    await page.route(/^https?:\/\/[^/]+\/(p\/.*)?$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    await page.goto("/");
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(2);
+    const line = page.locator("[data-home-teams]");
+    await expect(line).toHaveText("Working with others? A team shares projects, boards, chat and machines with people you invite. New team…");
+    await line.locator("[data-home-new-team]").click();
+    await expect(page.locator("[data-new-team]")).toBeVisible();
   });
 });

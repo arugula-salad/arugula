@@ -188,7 +188,7 @@ export function AccountButton() {
       // Each of Settings' scopes (Lift 7), the rail's Settings being the project's.
       ...settingsPlaces().map((sp) => ({ label: sp.title, attrs: { [`data-settings-${sp.key}`]: "" }, run: () => go(pathOf(sp.to, names)) })),
       // Arugula #1709: a team, first or another.
-      { label: "Make a team…", attrs: { "data-new-team-open": "" }, run: () => openNewTeam() },
+      { label: "New team…", attrs: { "data-new-team-open": "" }, run: () => openNewTeam() },
       ...(status ? [{ label: "Status", external: true, hint: "Whether hosted Arugula is up", attrs: { "data-status-page": "" }, run: () => openStatusPage(status) }] : []),
       // Arugula #1240: straight to control, as the person signed in.
       { label: "Send feedback…", run: openPlatformFeedback },

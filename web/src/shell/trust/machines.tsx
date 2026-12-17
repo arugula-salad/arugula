@@ -56,7 +56,6 @@ export function NoMachines({ s }: { s: ControlSession }) {
         )}
         {joining ? null : (
           <>
-            <NotInATeam s={s} />
             <h1>{s.asked.length ? "Add your own machine" : "Add a machine"}</h1>
             <InTheCloud />
             <AddMachine s={s} />
@@ -94,12 +93,14 @@ function InTheCloud() {
 /** For an account in no team (#1825): a machine someone added to their
  * team is the team's, and `arugulad join` on it says it's in already, but
  * that never puts the account running it in the team. Only an owner's
- * invite does. */
+ * invite does. Said where it bites, under the join command and in Teams,
+ * never as the first thing a new account reads (Arugula #2335): being in
+ * no team is fine. */
 export function NotInATeam({ s }: { s: ControlSession }) {
   if (!s.teamsLoaded || s.teams.length) return null;
   return (
     <p class="dim control-explain" data-not-in-team>
-      You aren't in a team. If <code>arugulad join</code> says a machine is already in one, that team has the machine, not your account: ask one of its owners for an invite link, and open it here. Its machines show up once you're in.
+      Already in someone's team? If <code>arugulad join</code> says the machine is in one, that team has it, not your account: ask one of its owners for an invite link, and open it here. Its machines show up once you're in.
     </p>
   );
 }
@@ -147,6 +148,7 @@ export function AddMachine({ s }: { s: ControlSession }) {
             .map((t) => (
               <TeamJoin key={t.team} s={s} t={t} />
             ))}
+          <NotInATeam s={s} />
         </li>
         <li>
           <b>Add it here.</b> It prints a link and a code: open the link here, or type the code below. Codes last 15 minutes.

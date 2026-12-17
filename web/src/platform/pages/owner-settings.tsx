@@ -35,7 +35,7 @@ import { CopyText } from "../../shared/ui/copy";
 import { changesOwners, expiresIn, makeInvite, nextRoster, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
 import { Button } from "../../shared/kit/button";
 import { names as pageNames } from "../links";
-import { openNewTeam } from "../new-team";
+import { openNewTeam, TEAM_GIVES } from "../new-team";
 import { go, pathOf, useHoldLeaving } from "../router";
 import { runs, type HostedWorkspace } from "../runs";
 import { controlOrigin, session, type PlatformProject } from "../session";
@@ -118,18 +118,19 @@ export function OwnerSettings({ owner }: { owner: string }) {
   return (
     <>
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
+      {/* First where there's no roster (Just you), where a person looks for New team… (Arugula #2335). */}
+      <YourTeams personal={owner === "personal"} />
       <OwnerMachines owner={owner} name={name} role={role} />
       {team && <TeamChat team={owner} name={name} role={role} />}
       <OwnerCalls owner={owner} name={name} role={role} />
       <PlanAndBilling team={team ? owner : undefined} />
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
-      <YourTeams personal={owner === "personal"} />
     </>
   );
 }
 
-/** Teams, last on every owner's (Arugula #1709): Make a team…, for a
+/** Teams, on every owner's (Arugula #1709), under Members (#2335): New team…, for a
  * first team or another. For an account in none (#1825), on Just you:
  * `arugulad join` on a machine someone added to their team says it's in
  * already, but that puts the machine in the team, never the account
@@ -142,7 +143,7 @@ function YourTeams({ personal }: { personal: boolean }) {
   const none = !!known && known.teams.length === 0;
   const summary = known?.invited.length ? plural(known.invited.length, "invite") : known?.asked.length ? `${known.asked.length} waiting` : known ? (none ? "None" : plural(known.teams.length, "team")) : undefined;
   return (
-    <Section id="teams" title="Teams" summary={summary} lede={none ? "You aren't in a team." : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
+    <Section id="teams" title="Teams" summary={summary} lede={none ? TEAM_GIVES : "Make another team for other people or work."} hooks={{ "data-teams": "", ...(none ? { "data-no-team": "" } : {}) }}>
       {known && known.invited.length > 0 && <TeamInvites invited={known.invited} />}
       {known?.asked.map((a) => (
         <p key={a.team} data-teams-asked={a.team}>
@@ -151,7 +152,7 @@ function YourTeams({ personal }: { personal: boolean }) {
       ))}
       <p>
         <Button onClick={() => openNewTeam()} data-teams-new>
-          Make a team…
+          New team…
         </Button>
       </p>
       {none && personal && (

@@ -1,11 +1,14 @@
 // `/`: the reader's projects (M150), their own first, then each team's.
 // Each is a card in the swarm's language (./swarm.css): its bar is the
-// reader's role in it, its pill the people in its team.
+// reader's role in it, its pill the people in its team. For a reader in no
+// team, one quiet line under them offers New team… (Arugula #2335): an
+// extra, never in the way.
 
 import { Card } from "../../shared/ui/card";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { PageHeader } from "../../shared/ui/page-header";
 import { names } from "../links";
+import { openNewTeam, TEAM_GIVES } from "../new-team";
 import { follow, pathOf } from "../router";
 import { session } from "../session";
 import { roleTone } from "../swarm";
@@ -51,6 +54,14 @@ export function Home() {
           );
         })}
       </ul>
+      {session.projects.length > 0 && !session.projects.some((p) => p.team) && (
+        <p class="dim" data-home-teams>
+          Working with others? {TEAM_GIVES}{" "}
+          <button type="button" class="link" data-home-new-team onClick={() => openNewTeam()}>
+            New team…
+          </button>
+        </p>
+      )}
     </section>
   );
 }
