@@ -47,7 +47,7 @@ import { Card } from "../ui/card";
 import { ChevronIcon } from "../ui/icons";
 import { receiptLine, type Receipt } from "../kit/need-row";
 import { ChatMarkdown } from "./chat-markdown";
-import { askOfMessage, clock, proposalAction, proposalNeed } from "./ask-need";
+import { askOfMessage, clock, noBrowser, proposalAction, proposalNeed } from "./ask-need";
 import { NeedCard } from "./need-card";
 import { BoardAskMessage } from "./previews";
 import { ChoiceForm, SessionAskForm, useSession } from "./session-card";
@@ -579,6 +579,12 @@ export function ProposalCard({ a, project, answered, open }: { a: ChatAsk; proje
             </p>
           )}
           {p.prompt && <ProposalPrompt text={p.prompt} />}
+          {/* Arugula #2354: no agent it starts has Claude in Chrome (#1854), so say so before it's approved. */}
+          {noBrowser(p) && (
+            <p class="session-card-line dim" data-proposal-no-browser>
+              {noBrowser(p)}
+            </p>
+          )}
         </>
       ) : action === "close" ? (
         <ul class="proposal-sessions" data-proposal-sessions>

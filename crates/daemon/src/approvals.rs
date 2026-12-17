@@ -345,8 +345,15 @@ pub fn task_session_of(ask: &str) -> String {
     format!("task-{ask}")
 }
 
-/// What a task's agent is told: where it is for, the card's prompt, and
-/// where to say its result.
+/// What a task's agent can't do (Arugula #2354): an agent block never has
+/// Claude in Chrome (#1854: it'd need `--chrome`, and Aaron kept it off),
+/// so it's told before it reaches for a browser.
+const TASK_NO_BROWSER: &str = "You have no browser: Claude in Chrome isn't loaded in this session, so you \
+     can't open or drive web pages. Don't try to work around it. If the task needs a step in a browser, hand it \
+     to your person with todo (what to open, what to do there and what to check), and do the rest.";
+
+/// What a task's agent is told: where it is for, the card's prompt, that
+/// it has no browser, and where to say its result.
 pub fn task_prompt_of(prompt: &str, board: Option<&str>, doc: Option<&str>) -> String {
     let mut out = String::new();
     if let Some(b) = board {
@@ -359,6 +366,8 @@ pub fn task_prompt_of(prompt: &str, board: Option<&str>, doc: Option<&str>) -> S
         out.push('\n');
     }
     out.push_str(prompt);
+    out.push_str("\n\n");
+    out.push_str(TASK_NO_BROWSER);
     out.push_str("\n\n");
     out.push_str(&match board {
         Some(b) => format!("When you're done, post your result in board {b}'s thread with post_thread, room {b}."),
@@ -984,6 +993,8 @@ mod tests {
         assert!(p.starts_with("This task is for board brd_1.\n\nReview."), "{p}");
         assert!(p.ends_with("post your result in board brd_1's thread with post_thread, room brd_1."), "{p}");
         assert_eq!(task_prompt_of("Just this.", None, None).split("\n\n").next(), Some("Just this."));
+        // Arugula #2354: it's told it has no browser, and to hand browser steps over.
+        assert!(p.contains("You have no browser") && p.contains("hand it to your person with todo"), "{p}");
     }
 
     #[test]

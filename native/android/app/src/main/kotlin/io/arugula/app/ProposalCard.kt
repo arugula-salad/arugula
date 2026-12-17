@@ -136,6 +136,7 @@ fun ProposalCard(api: Api, room: ChatRoom, message: ChatMessage) {
                 }
                 AnswerButton(fold.label, Modifier.testTag("proposal-prompt-fold")) { fold = fold.next(prompt) }
             }
+            p.noBrowser?.let { Text(it, Modifier.testTag("proposal-no-browser"), style = Face.ui(14.sp), color = Palette.dim) }
             when {
                 p.word != "waiting" || !r.open -> Text(p.line, Modifier.testTag("proposal-line"), style = Face.ui(14.sp), color = Palette.subtle)
                 p.action == "todo" -> Elsewhere("A to-do is answered from Needs you, or on the web.")

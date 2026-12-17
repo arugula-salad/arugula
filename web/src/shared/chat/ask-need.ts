@@ -27,6 +27,16 @@ export function proposalAction(p: Pick<ChatProposal, "action">): ProposalAction 
   return p.action === "close" || p.action === "run_board" || p.action === "dismiss_asks" || p.action === "todo" ? p.action : "start";
 }
 
+/** What an agent a card starts can't do (Arugula #2354): it has no
+ * Claude in Chrome (#1854), so it hands browser steps to its person. */
+export const NO_BROWSER = "No browser: it can't use your Chrome, so it hands any browser steps to you.";
+
+/** An open start's or task's line that its agent has no browser; none for
+ * any other card. Phones say it too (ProposalRead's `noBrowser`). */
+export function noBrowser(p: Pick<ChatProposal, "action" | "state">): string | null {
+  return p.state === "open" && proposalAction(p) === "start" && p.action !== "guided_findings" ? NO_BROWSER : null;
+}
+
 const plural = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 
 /** What it asks, as the row's title: "Start an agent on #12". */
