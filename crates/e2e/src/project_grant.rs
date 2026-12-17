@@ -207,9 +207,10 @@ pub struct ProjectGrant {
 }
 
 impl ProjectGrant {
-    /// A v1, unsigned: `CAPS` over the project `d` delegates, made `made`.
-    /// The platform no longer takes one: for history and tests.
-    pub fn new(d: &Delegation, made: u64, expires: Option<u64>) -> Self {
+    /// A v2 by `account`: `CAPS` over the project `d` delegates, made
+    /// `made`, until `expires`. Nothing signs it here: its signature is a
+    /// passkey's assertion over [`ProjectGrant::passkey_challenge`].
+    pub fn v2(d: &Delegation, account: &str, made: u64, expires: u64) -> Self {
         Self {
             id: new_id(),
             project: d.project.clone(),
@@ -217,20 +218,13 @@ impl ProjectGrant {
             delegation: d.id(),
             caps: CAPS.iter().map(|c| (*c).to_owned()).collect(),
             made,
-            expires,
+            expires: Some(expires),
             by: String::new(),
             sig: String::new(),
-            account: String::new(),
+            account: account.to_owned(),
             passkey: None,
-            v: V1,
+            v: V2,
         }
-    }
-
-    /// A v2 by `account`: `CAPS` over the project `d` delegates, made
-    /// `made`, until `expires`. Nothing signs it here: its signature is a
-    /// passkey's assertion over [`ProjectGrant::passkey_challenge`].
-    pub fn v2(d: &Delegation, account: &str, made: u64, expires: u64) -> Self {
-        Self { account: account.to_owned(), v: V2, ..Self::new(d, made, Some(expires)) }
     }
 
     /// The bytes it's over. Frozen once shipped: see `frozen.rs`.
@@ -313,12 +307,6 @@ impl ProjectGrant {
             && self.caps.windows(2).all(|w| w[0] < w[1])
             && self.caps.iter().all(|c| CAPS.contains(&c.as_str()))
             && self.expires.is_none_or(|e| e > self.made)
-    }
-
-    /// Sign a v1 with a device's keys: for history and tests only.
-    pub fn sign_with(&mut self, keys: &crate::DeviceKeys) {
-        self.by = keys.id();
-        self.sig = hex::encode(keys.signature(self.body().as_bytes()));
     }
 
     /// The WebAuthn challenge a v2's passkey assertion signs: SHA-256 of
@@ -460,25 +448,6 @@ pub struct GrantRevoke {
 
 impl GrantRevoke {
     /// Every grant for `project` under `delegation` made by `at`, revoked
-    /// by `by`'s device key: what the platform took before DK6, made now
-    /// only for history and tests.
-    pub fn new(project: &str, delegation: &str, running: Running, at: u64, by: &crate::DeviceKeys) -> Self {
-        let mut r = Self {
-            project: project.to_owned(),
-            delegation: delegation.to_owned(),
-            running,
-            at,
-            by: by.id(),
-            sig: String::new(),
-            account: String::new(),
-            passkey: None,
-            v: REVOKE_DEVICE,
-        };
-        r.sig = hex::encode(by.signature(r.body().as_bytes()));
-        r
-    }
-
-    /// Every grant for `project` under `delegation` made by `at`, revoked
     /// by `account` (DK6). Nothing signs it here: its signature is a
     /// passkey's assertion over [`GrantRevoke::passkey_challenge`].
     pub fn v3(project: &str, delegation: &str, running: Running, at: u64, account: &str) -> Self {
@@ -612,7 +581,8 @@ pub enum GrantRefusal {
     NotCovered,
     /// Its expiry has passed.
     Expired,
-    /// An owner revoked the delegation it's under.
+    /// The delegation it's under ended, as control's word says
+    /// ([`crate::hosted::DelegationClosed`]).
     DelegationRevoked,
     /// An owner revoked it.
     Revoked,
@@ -682,8 +652,6 @@ impl GrantRefusal {
 /// What a hosted machine holds against a grant beside the grant itself.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Revokes<'a> {
-    /// Its delegation's revocations, as it pinned them.
-    pub delegation: &'a [crate::hosted::DelegationRevoke],
     /// Control's word that its delegation ended, as it pinned it.
     pub closed: &'a [crate::hosted::DelegationClosed],
     /// Revokes that came with the ask: they count only if one of the
@@ -735,7 +703,7 @@ pub fn check(
     if g.expires.is_some_and(|e| e <= now) {
         return Err(GrantRefusal::Expired);
     }
-    if revokes.delegation.iter().any(|r| r.revokes(d, owners)) || revokes.closed.iter().any(|c| c.closes(d)) {
+    if revokes.closed.iter().any(|c| c.closes(d)) {
         return Err(GrantRefusal::DelegationRevoked);
     }
     if revokes.kept.iter().any(|r| r.covers(g)) || revokes.sent.iter().any(|r| r.revokes(g, signers, now)) {
@@ -792,23 +760,39 @@ mod tests {
     }
 
     fn delegation(owner: &str, by: &DeviceKeys, at: u64) -> Delegation {
-        let mut d = Delegation {
+        Delegation {
             project: "prj_1".into(),
             owner: owner.into(),
             key: HostedKey::from_seed(&[1; 32]).public(),
             at,
-            by: String::new(),
+            by: by.id(),
             sig: String::new(),
+        }
+    }
+
+    /// A v1 made at `made`, signed by a device as before DK6.
+    pub(super) fn v1_grant(d: &Delegation, made: u64, expires: Option<u64>, by: &DeviceKeys) -> ProjectGrant {
+        let mut g =
+            ProjectGrant { expires, account: String::new(), by: by.id(), v: V1, ..ProjectGrant::v2(d, "", made, 0) };
+        g.sig = hex::encode(by.signature(g.body().as_bytes()));
+        g
+    }
+
+    /// A device's revoke (M211's), signed as before DK6.
+    pub(super) fn device_revoke(g: &ProjectGrant, running: Running, at: u64, by: &DeviceKeys) -> GrantRevoke {
+        let mut r = GrantRevoke {
+            by: by.id(),
+            account: String::new(),
+            v: REVOKE_DEVICE,
+            ..GrantRevoke::v3(&g.project, &g.delegation, running, at, "")
         };
-        d.sign_with(by);
-        d
+        r.sig = hex::encode(by.signature(r.body().as_bytes()));
+        r
     }
 
     /// A v1, signed by a device as before DK6.
     fn device_grant(d: &Delegation, by: &DeviceKeys) -> ProjectGrant {
-        let mut g = ProjectGrant::new(d, 100, Some(10_000));
-        g.sign_with(by);
-        g
+        v1_grant(d, 100, Some(10_000), by)
     }
 
     /// A team with an owner, a second owner, an editor and a viewer.
@@ -851,7 +835,7 @@ mod tests {
             assert_eq!(check(&g, &d, Revokes::default(), &s, None, "runs.start", 200), Err(GrantRefusal::Unsigned));
         }
         let g = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
-        let old = GrantRevoke::new(&g.project, &g.delegation, Running::Finish, 150, &w.other_owner.keys);
+        let old = device_revoke(&g, Running::Finish, 150, &w.other_owner.keys);
         assert!(!old.revokes(&g, &s, 200));
         assert_eq!(check(&g, &d, sent(std::slice::from_ref(&old)), &s, None, "runs.start", 200), Ok(()));
         // One a box kept before is still kept: it took it then.
@@ -910,14 +894,7 @@ mod tests {
         let s = s2(&owners, &k.logs, &origins);
         let d = delegation("team:t1", &w.owner.keys, 10);
         let g = passkey_grant(&d, &w.owner.account, &k.k1, HERE);
-        let gone = [crate::hosted::DelegationRevoke::new(&d, 120, &w.other_owner.keys)];
-        let revokes = Revokes { delegation: &gone, ..Default::default() };
-        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Err(GrantRefusal::DelegationRevoked));
-        // Not by an editor.
-        let spite = [crate::hosted::DelegationRevoke::new(&d, 120, &w.editor.keys)];
-        let revokes = Revokes { delegation: &spite, ..Default::default() };
-        assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Ok(()));
-        // Control's word that it ended stops them too. Nobody else's does.
+        // Control's word that it ended stops them. Nobody else's does.
         let word = [HostedKey::from_seed(&[1; 32]).close(&d, 120)];
         let revokes = Revokes { closed: &word, ..Default::default() };
         assert_eq!(check(&g, &d, revokes, &s, None, "runs.start", 200), Err(GrantRefusal::DelegationRevoked));
@@ -931,11 +908,10 @@ mod tests {
         let me = person("me");
         let d = delegation("account:me", &me.keys, 10);
         for expires in [None, Some(500)] {
-            let mut g = ProjectGrant::new(&d, 100, expires);
-            g.sign_with(&me.keys);
+            let g = v1_grant(&d, 100, expires, &me.keys);
             assert_eq!(ProjectGrant::parse(&g.body(), &g.sig), Some(g.clone()));
             for running in [Running::Finish, Running::Stop] {
-                let r = GrantRevoke::new(&g.project, &g.delegation, running, 300, &me.keys);
+                let r = device_revoke(&g, running, 300, &me.keys);
                 assert_eq!(GrantRevoke::parse(&r.body(), &r.sig), Some(r));
             }
         }
@@ -1292,8 +1268,8 @@ mod tests {
         assert_eq!(GrantRevoke::parse(&r.body(), ""), Some(r.clone()));
         assert_eq!(GrantRevoke::parse(&r.body(), "00"), None);
         // A v1's bytes are never a v2's, nor its challenge.
-        let mut v1 = ProjectGrant { id: g.id.clone(), ..ProjectGrant::new(&d, 100, Some(500)) };
-        v1.sign_with(&me.keys);
+        let mut v1 = ProjectGrant { id: g.id.clone(), ..v1_grant(&d, 100, Some(500), &me.keys) };
+        v1.sig = hex::encode(me.keys.signature(v1.body().as_bytes()));
         assert_ne!(v1.passkey_challenge(), g.passkey_challenge());
         assert_eq!(ProjectGrant::parse(&g.body().replace("\naccount me\n", "\nby me\n"), ""), None);
         assert_eq!(ProjectGrant::parse(&v1.body().replace("grant v1", "grant v2"), ""), None);
@@ -1304,7 +1280,7 @@ mod tests {
         let json = serde_json::to_value(&g).unwrap();
         assert_eq!(json["v"], 2);
         assert_eq!(serde_json::from_value::<ProjectGrant>(json).unwrap(), g);
-        let old = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 300, &me.keys);
+        let old = device_revoke(&g, Running::Stop, 300, &me.keys);
         assert!(serde_json::to_value(&old).unwrap().get("v").is_none());
         assert_eq!(serde_json::to_value(&r).unwrap()["v"], 3);
     }
@@ -1312,7 +1288,10 @@ mod tests {
 
 #[cfg(test)]
 mod fixed {
-    use super::{tests::s1, *};
+    use super::{
+        tests::{device_revoke, s1, v1_grant},
+        *,
+    };
     use crate::{
         Cert, DeviceKeys, Kind, Trust,
         hosted::{HostedKey, Owners},
@@ -1332,21 +1311,24 @@ mod fixed {
         let mut root = Cert::new(&owner, "acct1", Kind::Browser, "laptop");
         root.created = 1000;
         root.sign_with(&owner);
+        // Signed by the owner's device, as before device keys went.
         let mut d = Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: HostedKey::from_seed(&[1; 32]).public(),
             at: 2000,
-            by: String::new(),
+            by: owner.id(),
             sig: String::new(),
         };
-        d.sign_with(&owner);
-        let mut g = ProjectGrant { id: "0123456789abcdef0123456789abcdef".into(), ..ProjectGrant::new(&d, 3000, None) };
-        g.sign_with(&owner);
-        let mut e =
-            ProjectGrant { id: "fedcba9876543210fedcba9876543210".into(), ..ProjectGrant::new(&d, 3000, Some(9000)) };
-        e.sign_with(&owner);
-        let r = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 4000, &owner);
+        d.sig = hex::encode(owner.signature(d.body().as_bytes()));
+        let resigned = |mut g: ProjectGrant, id: &str| {
+            g.id = id.into();
+            g.sig = hex::encode(owner.signature(g.body().as_bytes()));
+            g
+        };
+        let g = resigned(v1_grant(&d, 3000, None, &owner), "0123456789abcdef0123456789abcdef");
+        let e = resigned(v1_grant(&d, 3000, Some(9000), &owner), "fedcba9876543210fedcba9876543210");
+        let r = device_revoke(&g, Running::Stop, 4000, &owner);
         // DK6: what the page asks a passkey to sign (the assertion is the
         // browser's, so only the bytes and the challenge are pinned).
         let v2 =

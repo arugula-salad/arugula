@@ -1,8 +1,8 @@
 # Example files for the shared logic
 
 The hosted server (`crates/platform`, `crates/control`) and the daemon both
-call into `arugula-e2e` for logic, not just types: who may sign what, which
-certificates an account trusts, what a deploy's owner approves, the text of a
+call into `arugula-e2e` for logic, not just types: what a passkey proves,
+what a deploy's owner approves, the text of a
 driver's plan, a run's moves. These files pin that logic as input → output,
 refusals included (#220), so a second implementation can be checked against
 them without a Rust toolchain.
@@ -54,19 +54,15 @@ check its signatures byte for byte.
 ## The files
 
 - `cert/`: `verify_hex` (strict Ed25519: malleated and small-order
-  signatures included), devices' `kinds`, the desktop app's devices
-  (`app_names`), certificate and revocation `bodies`, `check_form`, and which
-  devices an account trusts (`evaluate`, bad chains, wrong roots and
-  revocations included). Also why a certificate is refused (`refusal`) and
-  whether a device is a browser all the way to its root (`browser_chained`).
-- `team/`: who may sign a paper that raises someone (`raise_ok`, the decision
-  table; `raised`), which versions change the owners and what an owner's
-  passkey signs for one (`owners`), which roster may follow which (`follows`, presigned
-  invites and every way to bend one included), the papers' `bodies`, *Ask me
-  first* invites (`ask_invite`), a daemon's team `join`, a machine's `move`,
-  and a member's `devices`.
+  signatures included), certificate and revocation `bodies`, and
+  `check_form`. Which devices an account trusts, by a chain of certificates,
+  went with device keys (#2334).
+- `team/`: which versions change the owners and what an owner's passkey
+  signs for one (`owners`), the papers' `bodies`, and what an *Ask me
+  first* invite's one-time key proves (`ask_invite`). Who may sign which
+  roster, by their devices, went with device keys (#2334).
 - `deploy/`: a deploy's `operation` (its bytes and hash) and `approval` (its
-  bytes, form and passkey challenge, v2 and v1), what a machine checks before
+  bytes, form and passkey challenge, v2, v3, and v1 as stored), what a machine checks before
   it applies one (`check_apply`: every refusal, in order, including keys not
   in the passkey log or removed from it, logs that don't extend the pinned
   one, origins not pinned, and bad passkeys), which
@@ -85,10 +81,7 @@ check its signatures byte for byte.
   platform's `move_run_in` over these types, minus the detail's own rules.
 - `hosted/`: the papers' `bodies` and the delegation id, what the hub
   `sign`s (a machine's certificate with control's hosted key, from its
-  seed), which client `accept`s a machine (every refusal: form, wrong
-  project, not in it, unsigned by an owner's device, a bad signature,
-  revoked by time or by another owner, or ended by control's word, with each
-  entry of a list read on its own), `live`, and project `owner` names.
+  seed), and project `owner` names.
 - `passkey/`: an account's passkey log (DK3, aru-126): each event's `bodies`
   (text, proof line, hash and the challenge a proof signs), and `verify`,
   the one check of a passkey's assertion against a log (the chain, whether

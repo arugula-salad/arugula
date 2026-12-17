@@ -90,7 +90,7 @@
       "type": "string"
     },
     "Delegation": {
-      "description": "An owner's device saying control may enroll hosted machines into\n`project` with `key`, until it's revoked.",
+      "description": "Control may enroll hosted machines into `project` with `key`, until it's\nrevoked: an owner's device's word once, or control's own.",
       "properties": {
         "at": {
           "format": "uint64",
@@ -422,7 +422,7 @@
             },
             "type": "array"
           },
-          "description": "The owners' browsers and phones that grandfathered app windows\napproved, by account (control's `legacy_app::children`,\n`arugula_e2e::cert::legacy_app_link`), which count on the way back\nto a deploy approver's root (`arugula_e2e::deploy::check_apply`).\n`None` from a control from before: the box keeps what it pinned.",
+          "description": "The owners' browsers and phones that grandfathered app windows\napproved, by account (control's `legacy_app::children`), which\ncounted on the way back to an owner's root while device chains were\nchecked. Nothing reads it now (#2334).",
           "type": [
             "object",
             "null"
@@ -712,12 +712,12 @@
         },
         {
           "const": "recovery",
-          "description": "A recovery code: approves a new device when every other is lost.",
+          "description": "A recovery code: approved a new device when every other was lost.",
           "type": "string"
         },
         {
           "const": "app",
-          "description": "The desktop app's window. Its keys reach it through whatever\nlistens on the computer's loopback port, so, like a CLI's, they may\nbe a program's on that computer, not the person's. It connects and\napproves machines, CLIs and other apps, but never a browser (see\n[`Kind::certifies`]). Older readers don't know this word: control\nleaves `app` certificates out of what it answers a client that\ndoesn't say it knows them (`app-devices`, see control's `compat.rs`).",
+          "description": "The desktop app's window. Older readers don't know this word:\ncontrol left `app` certificates out of what it answered a client\nthat didn't say it knew them (`app-devices`).",
           "type": "string"
         }
       ]
@@ -1098,7 +1098,7 @@
       "type": "object"
     },
     "TeamLock": {
-      "description": "Whether a team is locked (only its owners get in while it is), signed\nby a device of one of its owners. Control keeps the latest and hands it\nout; a machine takes one only if an owner in the roster it holds signed\nit and it's newer than the one it holds\n([`crate::checkpoint::take_lock`]), so control can't unlock a team or\nbring back an older state.\n\n```text\narugula team lock v1\nteam <id>\nlocked yes|no\nversion <the roster version it was signed against>\nat <ms>\nby <device id>\n```",
+      "description": "Whether a team is locked (only its owners get in while it is), as an\nowner's device signed it once. Control keeps the latest and hands it\nout, and a machine takes control's word for it (Arugula #3645).\n\n```text\narugula team lock v1\nteam <id>\nlocked yes|no\nversion <the roster version it was signed against>\nat <ms>\nby <device id>\n```",
       "properties": {
         "at": {
           "format": "uint64",

@@ -171,7 +171,7 @@ pub fn check(saved: &Saved, s: &RunStart, kept: &[GrantRevoke], now: u64) -> Res
         return Err(GrantRefusal::WrongProject.into());
     }
     let owners = owners(saved).ok_or(GrantRefusal::Unsigned)?;
-    let revokes = Revokes { delegation: &[], closed: &pin.closed, sent: &s.revokes, kept };
+    let revokes = Revokes { closed: &pin.closed, sent: &s.revokes, kept };
     let signers = signers(saved, &owners);
     project_grant::check(&s.grant, &pin.delegation, revokes, &signers, s.passkey_log.as_ref(), &s.cap, now)?;
     Ok(())
@@ -482,15 +482,14 @@ pub(crate) mod tests {
         let second = phone.added(2, Some(&first));
         let log = Log { account: "acct1".into(), events: vec![first, second], began: None };
         let key = HostedKey::from_seed(&MACHINE_KEY);
-        let mut d = Delegation {
+        let d = Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        d.sign_with(&root);
         let keys = DeviceKeys::generate();
         let (noise, sign) = (hex::encode(keys.noise_public), hex::encode(keys.sign_public()));
         let mut cert = HostedCert::new(&d, "hw_1", "box", &noise, &sign, 2);
@@ -571,11 +570,22 @@ pub(crate) mod tests {
     fn a_devices_grant_or_revoke_counts_no_more() {
         let (saved, d, laptop, _) = machine();
         let root = DeviceKeys::generate();
-        let mut v1 = ProjectGrant::new(&d, 10, Some(1_000_000));
-        v1.sign_with(&root);
+        let mut v1 = ProjectGrant {
+            v: project_grant::V1,
+            account: String::new(),
+            by: root.id(),
+            ..ProjectGrant::v2(&d, "", 10, 1_000_000)
+        };
+        v1.sig = hex::encode(root.signature(v1.body().as_bytes()));
         assert_eq!(check(&saved, &start(&v1), &[], 20).unwrap_err().code, "grant_unsigned");
         let g = grant(&d, &laptop, 10);
-        let by_device = GrantRevoke::new(&g.project, &g.delegation, Running::Stop, 30, &root);
+        let mut by_device = GrantRevoke {
+            v: project_grant::REVOKE_DEVICE,
+            account: String::new(),
+            by: root.id(),
+            ..GrantRevoke::v3(&g.project, &g.delegation, Running::Stop, 30, "")
+        };
+        by_device.sig = hex::encode(root.signature(by_device.body().as_bytes()));
         let dir = super::super::scratch("run-grant-device");
         assert!(!keep(&dir, &saved, std::slice::from_ref(&by_device), 30).unwrap());
         let s = RunStart { revokes: vec![by_device], ..start(&g) };

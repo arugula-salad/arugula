@@ -315,11 +315,6 @@ pub fn revoke(account: &str, device: &str, at: u64, by: &DeviceKeys) -> arugula_
     r
 }
 
-/// Labels, as an input lists them.
-pub fn labels(l: &[&str]) -> Value {
-    json!(l)
-}
-
 /// An account's certificates and revocations, by label, as an input lists them.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -339,9 +334,6 @@ pub fn account_certs(ctx: &Ctx, a: &BTreeMap<String, Account>) -> anyhow::Result
         })
         .collect()
 }
-
-pub const CERTS_SHAPE: &str = "certs: every member account's certificates and revocations, as control hands them \
-                               out: { account: { certs: [labels], revocations: [labels] } }";
 
 pub const OWNERS_SHAPE: &str = "owners: who may sign for the project, as the checking side pinned them: { team: { \
                                 roster: a label, certs: { account: { certs, revocations } } } } for a team's \

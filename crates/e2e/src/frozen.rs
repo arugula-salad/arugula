@@ -17,7 +17,7 @@ use crate::{
     deploy::{Approval, Decision, Operation},
     keys::{DeviceKeys, HEADER, device_id},
     push::PushSub,
-    team::{Invite, Member, Move, Roster, TeamLock, TeamPin},
+    team::{Invite, Member, Move, Roster, TeamLock},
 };
 
 fn text(hex: &str) -> String {
@@ -131,7 +131,6 @@ fn signed_domains_never_change() {
     let revoke_v3 = crate::project_grant::GrantRevoke::v3("p", "d", crate::project_grant::Running::Finish, 1, "a");
     let closed =
         crate::hosted::DelegationClosed { project: "p".into(), delegation: "d".into(), at: 1, sig: String::new() };
-    let pin = TeamPin { team: "t".into(), founder: "a".into(), founder_root: "r".into() };
     let lock = TeamLock { team: "t".into(), locked: true, version: 1, at: 1, by: "d".into(), sig: String::new() };
 
     let cases = [
@@ -140,7 +139,6 @@ fn signed_domains_never_change() {
         (first_line(join_proof_body(&cert, 1)), "696c6c6f676963616c206a6f696e2070726f6f66207631"),
         (first_line(invite.body()), "696c6c6f676963616c207465616d20696e76697465207631"),
         (first_line(invite.redeem_body(1, &member)), "696c6c6f676963616c207465616d2072656465656d207631"),
-        (first_line(pin.join_body("d")), "696c6c6f676963616c207465616d206a6f696e207631"),
         (first_line(Move::body("d", None, 1)), "696c6c6f676963616c206d616368696e65206d6f7665207631"),
         (first_line(roster.body()), "696c6c6f676963616c207465616d207631"),
         (first_line(push.body()), "696c6c6f676963616c2070757368207631"),

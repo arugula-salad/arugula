@@ -186,15 +186,14 @@ impl Fake {
         let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
         root_cert.sign_with(&root);
         let key = HostedKey::generate();
-        let mut delegation = Delegation {
+        let delegation = Delegation {
             project: PROJECT.into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        delegation.sign_with(&root);
         let grant = Some(signed_grant(&delegation, &root, |_| {}));
         Fake {
             grant: Arc::new(Mutex::new(grant)),

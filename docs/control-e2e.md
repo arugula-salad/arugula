@@ -189,9 +189,14 @@ is going in steps:
   [Joining](#joining-a-machine-the-secret-in-its-link)): the secret is
   the machine's own, made at join and shown only in its link, and it stops
   control adding the machine to an account of its own.
-- **Still there:** `crates/e2e` keeps the certificate chain, roster
-  signing and the other device code that control and the join still
-  call, until the rest of #2334 takes them out.
+- **The chain code** (#2334) is gone from `crates/e2e`: evaluating an
+  account's certificates back to its root, who may sign which roster
+  version, lock, move, invite or team join, a client accepting a hosted
+  machine by its delegation's signer, a push subscription's signer, a
+  machine's `checkpoint` of what it checked, and v1's builders for grants,
+  revokes, delegations and deploy approvals. The types stay, as data: control still stores and sends
+  certificates, revocations, rosters, locks and delegations, and parses
+  v1 grants and approvals from its history.
 
 Passkeys do the second job, unchanged: approving a deploy, granting a
 project standing runs and changing a team's owners each take one
@@ -203,8 +208,10 @@ passkey takes another of yours
 
 The sections below that describe device certificates, rosters signed by
 devices, recovery codes and approving a device are the design as it was:
-what older records in control's tables and the code #2334 removes still
-mean.
+what older records in control's tables still mean. The functions they
+name that checked a device's signature (`Trust::evaluate`,
+`Roster::follows`, `team::raise_ok`, `hosted::accept`, the `checkpoint`
+module and the like) went in #2334.
 
 ## Summary
 

@@ -18,7 +18,6 @@
 
 use arugula_e2e::{
     Cert, Revocation, Trust,
-    cert::LegacyAppChildren,
     hosted::{Delegation, DelegationClosed, DelegationRevoke, HostedCert},
     team::{AccountCerts, Roster, TeamPin},
 };
@@ -199,12 +198,11 @@ pub struct Enrollment {
     #[serde(default)]
     pub account_revocations: Vec<Revocation>,
     /// The owners' browsers and phones that grandfathered app windows
-    /// approved, by account (control's `legacy_app::children`,
-    /// `arugula_e2e::cert::legacy_app_link`), which count on the way back
-    /// to a deploy approver's root (`arugula_e2e::deploy::check_apply`).
-    /// `None` from a control from before: the box keeps what it pinned.
+    /// approved, by account (control's `legacy_app::children`), which
+    /// counted on the way back to an owner's root while device chains were
+    /// checked. Nothing reads it now (#2334).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub legacy_app_children: Option<LegacyAppChildren>,
+    pub legacy_app_children: Option<std::collections::BTreeMap<String, Vec<String>>>,
     /// The passkey logs of the project's people (its team's members, or its
     /// account), as the hub publishes them, by account (aru-126). The box
     /// pins each, and takes a later one only as the pinned one with more

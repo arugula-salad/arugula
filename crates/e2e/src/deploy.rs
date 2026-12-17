@@ -69,7 +69,7 @@ pub mod planter;
 
 use std::collections::BTreeMap;
 
-use crate::{cert::verify_hex, hosted::Owners, keys::DeviceKeys, team::TeamRole};
+use crate::{hosted::Owners, team::TeamRole};
 
 /// An approval's longest life (S37 q4: at most 7 days), from when it's
 /// taken, with S37's ten minutes' slack for the approver's clock.
@@ -296,7 +296,8 @@ pub struct Approval {
 }
 
 /// M218's approval: a device's signature over its bytes, with a passkey's
-/// assertion beside it. Read and checked for history only (aru-126).
+/// assertion beside it. Read for history only (aru-126); nothing checks its
+/// device's signature now (#2334).
 pub const V1: u8 = 1;
 /// DK4's (#385, aru-126): a user-verified passkey assertion over its bytes
 /// is the whole of it. What the platform takes for every deploy but a
@@ -315,33 +316,6 @@ fn is_v1(v: &u8) -> bool {
 }
 
 impl Approval {
-    /// A v1 approval (or deny) of `deploy`'s `op` by `account`, signed by
-    /// `signer`: what the platform took before DK4, made now only for
-    /// history and its tests.
-    pub fn v1(
-        signer: &DeviceKeys,
-        deploy: &str,
-        op: &Operation,
-        account: &str,
-        decision: Decision,
-        expires: u64,
-    ) -> Self {
-        let mut a = Self {
-            deploy: deploy.to_owned(),
-            op: op.hash(),
-            account: account.to_owned(),
-            decision,
-            expires,
-            by: signer.id(),
-            sig: String::new(),
-            v: V1,
-            chant: None,
-            at: String::new(),
-        };
-        a.sig = hex::encode(signer.signature(a.body().as_bytes()));
-        a
-    }
-
     /// A v2 approval (or deny) of `deploy`'s `op` by `account`: nothing
     /// signs it here. Its signature is a passkey's assertion over
     /// [`Approval::passkey_challenge`], kept beside it.
@@ -438,12 +412,6 @@ impl Approval {
             }
             _ => false,
         }
-    }
-
-    /// A v1's signature is `sign_hex`'s (an Ed25519 public key, hex) over
-    /// [`Approval::body`]. Never a v2, which no device signs.
-    pub fn signed_by(&self, sign_hex: &str) -> bool {
-        self.v == V1 && self.well_formed() && verify_hex(sign_hex, self.body().as_bytes(), &self.sig)
     }
 
     /// The WebAuthn challenge its passkey assertion signs (M218): SHA-256
@@ -611,6 +579,22 @@ pub fn check_apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{cert::verify_hex, keys::DeviceKeys};
+
+    /// A v1 approval (or deny) of `deploy`'s `op` by `account`, signed by
+    /// `signer`'s device: what the platform took before DK4.
+    fn v1(
+        signer: &DeviceKeys,
+        deploy: &str,
+        op: &Operation,
+        account: &str,
+        decision: Decision,
+        expires: u64,
+    ) -> Approval {
+        let mut a = Approval { by: signer.id(), v: V1, ..Approval::v2(deploy, op, account, decision, expires) };
+        a.sig = hex::encode(signer.signature(a.body().as_bytes()));
+        a
+    }
 
     fn op() -> Operation {
         Operation {
@@ -640,22 +624,16 @@ mod tests {
         assert_eq!(op().hash(), hex::encode(Sha256::digest(body.as_bytes())));
     }
 
+    /// A v1 as the platform stored it still reads: its bytes name its
+    /// device, and it's well formed only with its device and signature.
     #[test]
-    fn a_v1_is_signed_by_its_device_only_and_bound_to_its_deploy_and_operation() {
+    fn a_v1_still_reads_as_stored() {
         let k = DeviceKeys::generate();
-        let other = DeviceKeys::generate();
-        let a = Approval::v1(&k, "dep_1", &op(), "acct", Decision::Once, 5);
-        assert!(a.signed_by(&hex::encode(k.sign_public())));
-        assert!(!a.signed_by(&hex::encode(other.sign_public())));
+        let a = v1(&k, "dep_1", &op(), "acct", Decision::Once, 5);
+        assert!(a.well_formed());
         assert!(a.body().starts_with("arugula deploy approval v1\ndeploy dep_1\n"));
-        let moved = Approval { deploy: "dep_2".into(), ..a.clone() };
-        assert!(!moved.signed_by(&hex::encode(k.sign_public())), "moved to another deploy");
-        let mut changed = op();
-        changed.plan = "cd".repeat(32);
-        let replanned = Approval { op: changed.hash(), ..a.clone() };
-        assert!(!replanned.signed_by(&hex::encode(k.sign_public())), "another plan");
-        let denied = Approval { decision: Decision::Deny, ..a.clone() };
-        assert!(!denied.signed_by(&hex::encode(k.sign_public())), "a once isn't a deny");
+        assert!(a.body().ends_with(&format!("\nby {}\n", k.id())));
+        assert!(!Approval { sig: String::new(), ..a.clone() }.well_formed(), "a v1 holds its signature");
         let spaced = Approval { account: "a b".into(), ..a.clone() };
         assert!(!spaced.well_formed());
         // As stored before DK4: no `v`, read as v1.
@@ -678,15 +656,14 @@ mod tests {
             )
         );
         assert!(a.well_formed());
-        assert!(!a.signed_by(&hex::encode(DeviceKeys::generate().sign_public())), "nothing signs a v2");
         let k = DeviceKeys::generate();
         let with_device = Approval { by: k.id(), ..a.clone() };
         assert!(!with_device.well_formed(), "a v2 names no device");
         let with_sig = Approval { sig: "00".into(), ..a.clone() };
         assert!(!with_sig.well_formed(), "nor holds a signature");
         assert!(!Approval { v: 3, ..a.clone() }.well_formed(), "no other version");
-        let v1 = Approval::v1(&k, "dep_1", &op(), "acct", Decision::Once, 5);
-        assert_ne!(a.passkey_challenge(), v1.passkey_challenge());
+        let old = v1(&k, "dep_1", &op(), "acct", Decision::Once, 5);
+        assert_ne!(a.passkey_challenge(), old.passkey_challenge());
         let json = serde_json::to_value(&a).unwrap();
         assert_eq!(json["v"], 2);
         assert_eq!(serde_json::from_value::<Approval>(json).unwrap(), a);
@@ -744,7 +721,7 @@ mod tests {
             sign: ed25519_dalek::SigningKey::from_bytes(&[7; 32]),
         };
         let dep = "dep_00112233445566778899aabbccddeeff";
-        let a = Approval::v1(&k, dep, &op(), "acct1", Decision::Once, 1_800_000_000_000);
+        let a = v1(&k, dep, &op(), "acct1", Decision::Once, 1_800_000_000_000);
         let v2 = Approval::v2(dep, &op(), "acct1", Decision::Once, 1_800_000_000_000);
         let v3 =
             Approval::v3(dep, &op(), "acct1", 1_800_000_000_000, "2026-11-02T10:05:00.000Z", &chant::tests::gate());
@@ -767,7 +744,7 @@ mod tests {
         }
         let want: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(got, want, "ARUGULA_WRITE_FIXTURE=1 writes it again, if the formats changed on purpose");
-        assert!(a.signed_by(&hex::encode(k.sign_public())));
+        assert!(verify_hex(&hex::encode(k.sign_public()), a.body().as_bytes(), &a.sig));
     }
 
     /// A test passkey (Ed25519) of `account`'s, its id `pk-<n>`.
@@ -981,10 +958,10 @@ mod tests {
         assert_eq!(check(&team, &logs, &origins, &past, pk(&k2, &past), None), Err(ApplyRefusal::Expired));
         // A v1 from before DK4 applies no more (DK8), even with its own
         // passkey's assertion over it.
-        let v1 = Approval::v1(&cli, "dep_1", &op(), "a", Decision::Once, now + 1);
-        assert_eq!(check(&team, &logs, &origins, &v1, pk(&k2, &v1), None), Err(ApplyRefusal::Form));
+        let old = v1(&cli, "dep_1", &op(), "a", Decision::Once, now + 1);
+        assert_eq!(check(&team, &logs, &origins, &old, pk(&k2, &old), None), Err(ApplyRefusal::Form));
         assert_eq!(
-            check(&team, &logs, &origins, &good, pk(&k2, &v1), None),
+            check(&team, &logs, &origins, &good, pk(&k2, &old), None),
             no(Refusal::Challenge),
             "a v1's assertion"
         );

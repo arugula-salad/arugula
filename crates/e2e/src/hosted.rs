@@ -3,23 +3,20 @@
 //! docs/control-e2e.md, "Hosted machines: a project's delegation", and
 //! "Control enrolls hosted machines under a project delegation" (aru-095).
 //!
-//! An unattended box has no device present to sign its join, so an owner's
-//! device signs once, per project, that control may enroll hosted machines
-//! into it ([`Delegation`]): it names control's hosted key. Control then
-//! signs each box's certificate with that key ([`HostedCert`]), scoped to
-//! the project and the workspace. Clients accept such a machine only for
-//! that project ([`accept`]): it's never one of an account's devices
-//! (its body is its own domain, and [`crate::Trust::evaluate`] never
-//! counts it), it approves nothing, and a device outside the project
-//! refuses it. Revoking the delegation ([`DelegationRevoke`]) stops
-//! everything control signs under it from then on; what it signed before
-//! stays, as with a revoked device's approvals.
+//! A project's [`Delegation`] says control may enroll hosted machines into
+//! it: it names control's hosted key. An owner's device signed it once;
+//! since aru-141 control may make one itself ([`Delegation::made_by_control`]),
+//! and a box takes either on control's word (Arugula #2308): nothing checks
+//! a device's signature on one now (#2334). Control signs each box's
+//! certificate with that key ([`HostedCert`]), scoped to the project and the
+//! workspace. An owner's revoke ([`DelegationRevoke`]) is kept as control
+//! stores it.
 //!
 //! **A revoked delegation stays revoked** (aru-095). Control judges a revoke
-//! once, as it arrives, by who's an owner then and by its own clock. From
-//! then on it says the delegation ended ([`DelegationClosed`]), signed with
-//! the key the delegation names: the delegate giving up what it was given,
-//! which needs nobody's authority and only ever makes an answer a refusal.
+//! once, as it arrives. From then on it says the delegation ended
+//! ([`DelegationClosed`]), signed with the key the delegation names: the
+//! delegate giving up what it was given, which needs nobody's authority and
+//! only ever makes an answer a refusal.
 //!
 //! What's signed is a fixed line format, as for certificates:
 //!
@@ -66,7 +63,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    Cert, Kind, Revocation, Trust,
+    Cert, Revocation, Trust,
     cert::verify_hex,
     keys::{device_id, hex32},
     team::{AccountCerts, Roster, TeamRole},
@@ -113,15 +110,8 @@ fn plain(s: &str, max: usize) -> bool {
     !s.is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
 }
 
-/// Only people's own devices sign for a project: a browser, a CLI or the
-/// desktop app; not a machine, and not a recovery code, which signs one
-/// certificate and nothing else.
-fn signs_for_projects(kind: Kind) -> bool {
-    matches!(kind, Kind::Browser | Kind::Cli | Kind::App)
-}
-
-/// An owner's device saying control may enroll hosted machines into
-/// `project` with `key`, until it's revoked.
+/// Control may enroll hosted machines into `project` with `key`, until it's
+/// revoked: an owner's device's word once, or control's own.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Delegation {
@@ -158,16 +148,6 @@ impl Delegation {
         token(&self.project) && self.owner().is_some() && hex32(&self.key).is_ok() && token(&self.by)
     }
 
-    pub fn sign_with(&mut self, keys: &crate::DeviceKeys) {
-        self.by = keys.id();
-        self.sig = hex::encode(keys.signature(self.body().as_bytes()));
-    }
-
-    /// Signed by a device that may sign for its project, as `owners` says.
-    pub fn signed_for(&self, owners: &Owners) -> bool {
-        self.well_formed() && owners.may_sign(&self.owner, &self.by, &self.body(), &self.sig)
-    }
-
     /// Made by control itself, unsigned, for a project with no owner's
     /// live delegation (aru-141): `by` is [`BY_CONTROL`]. A box takes it on
     /// control's word; no owner signed it, so no owner's revoke ends it.
@@ -192,26 +172,11 @@ pub struct DelegationRevoke {
 }
 
 impl DelegationRevoke {
-    pub fn new(d: &Delegation, at: u64, by: &crate::DeviceKeys) -> Self {
-        let mut r = Self { project: d.project.clone(), delegation: d.id(), at, by: by.id(), sig: String::new() };
-        r.sig = hex::encode(by.signature(r.body().as_bytes()));
-        r
-    }
-
     pub fn body(&self) -> String {
         format!(
             "arugula project delegation revoke v1\nproject {}\ndelegation {}\nat {}\nby {}\n",
             self.project, self.delegation, self.at, self.by
         )
-    }
-
-    /// It takes back `d`, signed by a device that may sign for `d`'s
-    /// project (any of its owners, not only the one who delegated).
-    pub fn revokes(&self, d: &Delegation, owners: &Owners) -> bool {
-        self.at <= MAX_TIME
-            && self.project == d.project
-            && self.delegation == d.id()
-            && owners.may_sign(&d.owner, &self.by, &self.body(), &self.sig)
     }
 }
 
@@ -439,10 +404,12 @@ pub fn enroll_proof_body(credential: &str, noise: &str, sign: &str, ms: u64) -> 
     format!("arugula hosted enroll v1\nenrollment {credential}\nnoise {noise}\nsign {sign}\nat {ms}\n")
 }
 
-/// Who may sign for a project, as the client checking knows them: for a
-/// team's, the team's roster it holds (its owners, from the roots it
-/// lists) and its members' certificates; for an account's, that account's
-/// pinned root and certificates.
+/// A project's people, as a box pinned them: for a team's, the team's
+/// roster control sent; for an account's, that account. What a deploy's
+/// approval and a standing grant are checked against (who's an owner), with
+/// the owners' passkey logs ([`crate::deploy::Pinned`]). The certificates
+/// beside them are no longer read: no device signs for a project now
+/// (#1007, #2334).
 pub enum Owners<'a> {
     Team { roster: &'a Roster, certs: &'a AccountCerts },
     Account { trust: &'a Trust, certs: &'a [Cert], revocations: &'a [Revocation] },
@@ -457,27 +424,6 @@ impl Owners<'_> {
         }
     }
 
-    /// `sig` is `device`'s over `body`, and `device` is one of a project
-    /// owner's own devices, trusted now: for a team, of an account the
-    /// roster makes an owner; for an account, of that account. The owner
-    /// named must be this one.
-    pub(crate) fn may_sign(&self, owner: &str, device: &str, body: &str, sig: &str) -> bool {
-        if Owner::parse(owner) != Some(self.owner()) {
-            return false;
-        }
-        let ok = |c: &Cert| signs_for_projects(c.kind) && verify_hex(&c.sign, body.as_bytes(), sig);
-        match self {
-            Owners::Team { roster, certs } => roster
-                .members
-                .iter()
-                .filter(|m| m.role == TeamRole::Owner)
-                .any(|m| roster.devices(&m.account, certs).get(device).is_some_and(ok)),
-            Owners::Account { trust, certs, revocations } => {
-                trust.evaluate(certs, revocations).get(device).is_some_and(ok)
-            }
-        }
-    }
-
     /// `account`'s place in the project: its team role, or owner of its
     /// own account's project. `None` when it isn't in the project.
     pub fn role_of(&self, account: &str) -> Option<TeamRole> {
@@ -488,425 +434,70 @@ impl Owners<'_> {
     }
 }
 
-/// A hosted machine a client accepted: for this project only.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Accepted {
-    pub project: String,
-    pub owner: Owner,
-    pub workspace: String,
-    /// The client's account's role in the project.
-    pub role: TeamRole,
-}
-
-/// Why a client refused a hosted machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostedRefusal {
-    /// The certificate or delegation isn't well formed, or they don't name
-    /// each other.
-    Form,
-    /// What the client knows of the project's owner isn't the owner the
-    /// delegation names.
-    WrongProject,
-    /// The client's account isn't in the project: a device outside it
-    /// never trusts its hosted machines.
-    NotInProject,
-    /// No owner's device signed the delegation (or that device isn't
-    /// trusted now).
-    Unsigned,
-    /// The certificate isn't signed with the key the delegation names.
-    BadSignature,
-    /// Made before the delegation, or after it was revoked.
-    Revoked,
-}
-
-impl HostedRefusal {
-    pub fn code(self) -> &'static str {
-        match self {
-            HostedRefusal::Form => "form",
-            HostedRefusal::WrongProject => "wrong_project",
-            HostedRefusal::NotInProject => "not_in_project",
-            HostedRefusal::Unsigned => "unsigned",
-            HostedRefusal::BadSignature => "bad_signature",
-            HostedRefusal::Revoked => "revoked",
-        }
-    }
-}
-
-/// Whether the client of `me` (an account) accepts `cert` as a hosted
-/// machine of its project: the delegation is signed by one of the
-/// project's owners (as `owners` says, which the client got from its own
-/// checks, not control's word for the machine), the certificate is signed
-/// with the key it names, made while it stood, and `me` is in the project.
-/// It ended at the earliest of a revoke an owner signed, as `owners` says
-/// now, and `closed`, control's word ([`DelegationClosed`]). Either that
-/// doesn't check out is ignored, as everywhere: control may send junk, and it
-/// can only make the answer a refusal.
-pub fn accept(
-    me: &str,
-    cert: &HostedCert,
-    d: &Delegation,
-    revokes: &[DelegationRevoke],
-    closed: &[DelegationClosed],
-    owners: &Owners,
-) -> Result<Accepted, HostedRefusal> {
-    let owner = d.owner().ok_or(HostedRefusal::Form)?;
-    if cert.check_form().is_err()
-        || !d.well_formed()
-        || cert.created > MAX_TIME
-        || d.at > MAX_TIME
-        || cert.project != d.project
-        || cert.owner != d.owner
-        || cert.delegation != d.id()
-    {
-        return Err(HostedRefusal::Form);
-    }
-    if owners.owner() != owner {
-        return Err(HostedRefusal::WrongProject);
-    }
-    let role = owners.role_of(me).ok_or(HostedRefusal::NotInProject)?;
-    if !d.signed_for(owners) {
-        return Err(HostedRefusal::Unsigned);
-    }
-    if !verify_hex(&d.key, cert.body().as_bytes(), &cert.sig) {
-        return Err(HostedRefusal::BadSignature);
-    }
-    let by_owner = revokes.iter().filter(|r| r.revokes(d, owners)).map(|r| r.at);
-    let revoked = by_owner.chain(closed.iter().filter(|c| c.closes(d)).map(|c| c.at)).min();
-    if cert.created < d.at || revoked.is_some_and(|at| at <= cert.created) {
-        return Err(HostedRefusal::Revoked);
-    }
-    Ok(Accepted { project: d.project.clone(), owner, workspace: cert.workspace.clone(), role })
-}
-
-/// Whether control may enroll under `d` now: it checks out for `owners`
-/// and nothing revokes it. What control checks before it signs (clients
-/// check again, with what they hold).
-pub fn live(d: &Delegation, revokes: &[DelegationRevoke], owners: &Owners) -> bool {
-    d.signed_for(owners) && !revokes.iter().any(|r| r.revokes(d, owners))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        DeviceKeys,
-        team::{Member, Roster},
-    };
+    use crate::DeviceKeys;
 
-    struct Person {
-        account: String,
-        keys: DeviceKeys,
-        cert: Cert,
-    }
-
-    fn person(account: &str) -> Person {
-        let keys = DeviceKeys::generate();
-        let mut cert = Cert::new(&keys, account, Kind::Browser, "laptop");
-        cert.sign_with(&keys);
-        Person { account: account.into(), keys, cert }
-    }
-
-    fn member(p: &Person, role: TeamRole) -> Member {
-        Member { account: p.account.clone(), root: p.cert.device.clone(), role, name: p.account.clone() }
-    }
-
-    fn roster(members: Vec<Member>, by: &Person) -> Roster {
-        let mut r = Roster {
-            v: 1,
-            team: "t1".into(),
-            name: "Acme".into(),
-            version: 1,
-            at: 1,
-            members,
-            spent: vec![],
-            redeem: None,
-            by: String::new(),
-            sig: String::new(),
-        };
-        r.sign_with(&by.keys);
-        r
-    }
-
-    fn certs(people: &[&Person]) -> AccountCerts {
-        people.iter().map(|p| (p.account.clone(), (vec![p.cert.clone()], vec![]))).collect()
-    }
-
+    /// `owner`'s project's delegation to `key`, named as `by`'s (no device's
+    /// signature is read now).
     fn delegation(owner: &str, key: &HostedKey, by: &DeviceKeys, at: u64) -> Delegation {
-        let mut d = Delegation {
+        Delegation {
             project: "prj_1".into(),
             owner: owner.into(),
             key: key.public(),
             at,
-            by: String::new(),
+            by: by.id(),
             sig: String::new(),
-        };
-        d.sign_with(by);
-        d
-    }
-
-    fn machine(d: &Delegation, key: &HostedKey, created: u64) -> (DeviceKeys, HostedCert) {
-        let k = DeviceKeys::generate();
-        let mut c =
-            HostedCert::new(d, "hw_1", "box", &hex::encode(k.noise_public), &hex::encode(k.sign_public()), created);
-        key.sign(&mut c);
-        (k, c)
-    }
-
-    /// A team with an owner, an editor and a viewer; and someone outside.
-    struct World {
-        owner: Person,
-        editor: Person,
-        viewer: Person,
-        outsider: Person,
-        roster: Roster,
-        certs: AccountCerts,
-        key: HostedKey,
-    }
-
-    fn world() -> World {
-        let (owner, editor, viewer, outsider) = (person("own"), person("ed"), person("view"), person("out"));
-        let roster = roster(
-            vec![member(&owner, TeamRole::Owner), member(&editor, TeamRole::Editor), member(&viewer, TeamRole::Viewer)],
-            &owner,
-        );
-        let certs = certs(&[&owner, &editor, &viewer, &outsider]);
-        World { owner, editor, viewer, outsider, roster, certs, key: HostedKey::generate() }
-    }
-
-    #[test]
-    fn teammates_accept_a_machine_for_their_project() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (_, c) = machine(&d, &w.key, 20);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        for (p, role) in [(&w.owner, TeamRole::Owner), (&w.editor, TeamRole::Editor), (&w.viewer, TeamRole::Viewer)] {
-            let a = accept(&p.account, &c, &d, &[], &[], &owners).unwrap();
-            assert_eq!(
-                a,
-                Accepted { project: "prj_1".into(), owner: Owner::Team("t1".into()), workspace: "hw_1".into(), role }
-            );
         }
     }
 
-    #[test]
-    fn a_device_outside_the_project_refuses_it() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (_, c) = machine(&d, &w.key, 20);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        assert_eq!(accept(&w.outsider.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::NotInProject));
-        // Nor as a machine of the outsider's own account's project.
-        let t = Trust { account: w.outsider.account.clone(), root: w.outsider.cert.device.clone() };
-        let theirs = Owners::Account { trust: &t, certs: std::slice::from_ref(&w.outsider.cert), revocations: &[] };
-        assert_eq!(accept(&w.outsider.account, &c, &d, &[], &[], &theirs), Err(HostedRefusal::WrongProject));
-    }
-
-    #[test]
-    fn only_owners_devices_delegate() {
-        let w = world();
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        // An editor, a viewer, an outsider, control's own key: none.
-        for by in [&w.editor.keys, &w.viewer.keys, &w.outsider.keys] {
-            let d = delegation("team:t1", &w.key, by, 10);
-            let (_, c) = machine(&d, &w.key, 20);
-            assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Unsigned));
-        }
-        // An owner's machine, or a recovery code of theirs, doesn't either.
-        for kind in [Kind::Daemon, Kind::Recovery] {
-            let k = DeviceKeys::generate();
-            let mut kc = Cert::new(&k, &w.owner.account, kind, "x");
-            kc.sign_with(&w.owner.keys);
-            let mut certs = w.certs.clone();
-            certs.get_mut(&w.owner.account).unwrap().0.push(kc);
-            let owners = Owners::Team { roster: &w.roster, certs: &certs };
-            let d = delegation("team:t1", &w.key, &k, 10);
-            let (_, c) = machine(&d, &w.key, 20);
-            assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Unsigned), "{kind:?}");
-        }
-        // A delegation for another team, signed by this team's owner,
-        // isn't this team's.
-        let d = delegation("team:t2", &w.key, &w.owner.keys, 10);
-        let (_, c) = machine(&d, &w.key, 20);
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::WrongProject));
-    }
-
-    #[test]
-    fn an_owner_who_leaves_takes_their_delegation_with_them() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (_, c) = machine(&d, &w.key, 20);
-        // The owner is now an editor, and the editor the owner.
-        let later = roster(vec![member(&w.owner, TeamRole::Editor), member(&w.editor, TeamRole::Owner)], &w.owner);
-        let owners = Owners::Team { roster: &later, certs: &w.certs };
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Unsigned));
-        // So does a device of theirs that signed it and is removed since.
-        let pk = DeviceKeys::generate();
-        let mut pc = Cert::new(&pk, &w.owner.account, Kind::Browser, "phone");
-        pc.sign_with(&w.owner.keys);
-        let d = delegation("team:t1", &w.key, &pk, 10);
-        let (_, c) = machine(&d, &w.key, 20);
-        let mut certs = w.certs.clone();
-        certs.get_mut(&w.owner.account).unwrap().0.push(pc.clone());
-        let owners = Owners::Team { roster: &w.roster, certs: &certs };
-        assert!(accept(&w.editor.account, &c, &d, &[], &[], &owners).is_ok());
-        certs.get_mut(&w.owner.account).unwrap().1.push(Revocation::new(&w.owner.account, &pc.device, &w.owner.keys));
-        let owners = Owners::Team { roster: &w.roster, certs: &certs };
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Unsigned));
-    }
-
-    #[test]
-    fn signed_with_the_delegated_key_only() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let (_, c) = machine(&d, &HostedKey::generate(), 20);
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::BadSignature));
-        // Tampered after signing: another workspace, another key.
-        let (_, mut c) = machine(&d, &w.key, 20);
-        c.workspace = "hw_2".into();
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::BadSignature));
-        let (_, mut c) = machine(&d, &w.key, 20);
-        c.noise = hex::encode(DeviceKeys::generate().noise_public);
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Form));
-        // Moved to another project, or under another delegation.
-        let (_, mut c) = machine(&d, &w.key, 20);
-        c.project = "prj_2".into();
-        w.key.sign(&mut c);
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Form));
-        let other = delegation("team:t1", &w.key, &w.owner.keys, 11);
-        let (_, c) = machine(&other, &w.key, 20);
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[], &owners), Err(HostedRefusal::Form));
-    }
-
-    #[test]
-    fn revoking_stops_what_comes_after() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let (_, before) = machine(&d, &w.key, 20);
-        let (_, after) = machine(&d, &w.key, 40);
-        let r = DelegationRevoke::new(&d, 30, &w.owner.keys);
-        assert!(live(&d, &[], &owners));
-        assert!(!live(&d, std::slice::from_ref(&r), &owners));
-        assert!(accept(&w.editor.account, &before, &d, std::slice::from_ref(&r), &[], &owners).is_ok());
-        assert_eq!(accept(&w.editor.account, &after, &d, &[r], &[], &owners), Err(HostedRefusal::Revoked));
-        // Before the delegation was made: not under it.
-        let (_, early) = machine(&d, &w.key, 5);
-        assert_eq!(accept(&w.editor.account, &early, &d, &[], &[], &owners), Err(HostedRefusal::Revoked));
-        // A revocation by someone who isn't an owner counts for nothing.
-        let spite = DelegationRevoke::new(&d, 30, &w.editor.keys);
-        assert!(live(&d, std::slice::from_ref(&spite), &owners));
-        assert!(accept(&w.editor.account, &after, &d, &[spite], &[], &owners).is_ok());
-    }
-
-    /// A revoke counts by whether its signer is an owner now. Control's word
-    /// counts whoever that was: an owner who left, one made an editor, a
-    /// device taken off an account.
-    #[test]
-    fn controls_word_holds_when_a_revokes_signer_is_gone() {
-        let w = world();
-        let other = person("other");
-        let team = |members| roster(members, &w.owner);
-        let both = team(vec![
-            member(&w.owner, TeamRole::Owner),
-            member(&other, TeamRole::Owner),
-            member(&w.editor, TeamRole::Editor),
-        ]);
-        let mut certs = w.certs.clone();
-        certs.insert(other.account.clone(), (vec![other.cert.clone()], vec![]));
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (_, before) = machine(&d, &w.key, 20);
-        let (_, after) = machine(&d, &w.key, 40);
-        let r = DelegationRevoke::new(&d, 30, &other.keys);
-        let closed = w.key.close(&d, 30);
-        assert!(closed.closes(&d));
-        let revs = std::slice::from_ref(&r);
-        let word = std::slice::from_ref(&closed);
-
-        // Still an owner: the same answer with or without control's word.
-        let owners = Owners::Team { roster: &both, certs: &certs };
-        for c in [&[][..], word] {
-            assert!(accept(&w.editor.account, &before, &d, revs, c, &owners).is_ok());
-            assert_eq!(accept(&w.editor.account, &after, &d, revs, c, &owners), Err(HostedRefusal::Revoked));
-        }
-
-        // Gone from the team, or an editor now.
-        let gone = team(vec![member(&w.owner, TeamRole::Owner), member(&w.editor, TeamRole::Editor)]);
-        let editor = team(vec![
-            member(&w.owner, TeamRole::Owner),
-            member(&other, TeamRole::Editor),
-            member(&w.editor, TeamRole::Editor),
-        ]);
-        for later in [&gone, &editor] {
-            let owners = Owners::Team { roster: later, certs: &certs };
-            assert!(!r.revokes(&d, &owners));
-            assert!(accept(&w.editor.account, &after, &d, revs, &[], &owners).is_ok());
-            assert!(accept(&w.editor.account, &before, &d, revs, word, &owners).is_ok(), "what came before stays");
-            assert_eq!(accept(&w.editor.account, &after, &d, revs, word, &owners), Err(HostedRefusal::Revoked));
-        }
-
-        // A device taken off an account.
-        let me = person("me");
-        let t = Trust { account: "me".into(), root: me.cert.device.clone() };
-        let d = delegation("account:me", &w.key, &me.keys, 10);
-        let (_, before) = machine(&d, &w.key, 20);
-        let (_, after) = machine(&d, &w.key, 40);
-        let pk = DeviceKeys::generate();
-        let mut pc = Cert::new(&pk, "me", Kind::Browser, "phone");
-        pc.sign_with(&me.keys);
-        let all = [me.cert.clone(), pc.clone()];
-        let removed = [Revocation::new("me", &pc.device, &me.keys)];
-        let r = DelegationRevoke::new(&d, 30, &pk);
-        let closed = w.key.close(&d, 30);
-        let owners = Owners::Account { trust: &t, certs: &all, revocations: &removed };
-        assert!(!r.revokes(&d, &owners));
-        let (revs, word) = (std::slice::from_ref(&r), std::slice::from_ref(&closed));
-        assert!(accept("me", &after, &d, revs, &[], &owners).is_ok());
-        assert!(accept("me", &before, &d, revs, word, &owners).is_ok());
-        assert_eq!(accept("me", &after, &d, revs, word, &owners), Err(HostedRefusal::Revoked));
+    /// An owner's revoke of `d` at `at`, as `by`'s device signed one before
+    /// device keys went.
+    pub(super) fn revoke(d: &Delegation, at: u64, by: &DeviceKeys) -> DelegationRevoke {
+        let mut r =
+            DelegationRevoke { project: d.project.clone(), delegation: d.id(), at, by: by.id(), sig: String::new() };
+        r.sig = hex::encode(by.signature(r.body().as_bytes()));
+        r
     }
 
     /// Only the key the delegation names says it ended, of that delegation,
     /// for that time. Nobody else's word counts, a former owner's included.
     #[test]
     fn only_the_delegated_key_closes_it() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let other = delegation("team:t1", &w.key, &w.owner.keys, 11);
-        let (_, c) = machine(&d, &w.key, 40);
-        let owners = Owners::Team { roster: &w.roster, certs: &w.certs };
-        let good = w.key.close(&d, 30);
+        let (key, owner, outsider) = (HostedKey::generate(), DeviceKeys::generate(), DeviceKeys::generate());
+        let d = delegation("team:t1", &key, &owner, 10);
+        let other = delegation("team:t1", &key, &owner, 11);
+        let good = key.close(&d, 30);
         let mut moved = good.clone();
         moved.at = 50;
         let mut elsewhere = good.clone();
         elsewhere.project = "prj_2".into();
         // A device of an owner's, or of anyone's, signing in control's place.
         let signed_by = |by: &DeviceKeys| {
-            let mut x = w.key.close(&d, 30);
+            let mut x = key.close(&d, 30);
             x.sig = hex::encode(by.signature(x.body().as_bytes()));
             x
         };
         for no in [
             HostedKey::generate().close(&d, 30),
-            w.key.close(&other, 30),
+            key.close(&other, 30),
             moved,
             elsewhere,
-            signed_by(&w.owner.keys),
-            signed_by(&w.outsider.keys),
+            signed_by(&owner),
+            signed_by(&outsider),
         ] {
             assert!(!no.closes(&d), "{no:?}");
-            assert!(accept(&w.editor.account, &c, &d, &[], &[no], &owners).is_ok());
         }
         assert!(good.closes(&d));
-        assert_eq!(accept(&w.editor.account, &c, &d, &[], &[good], &owners), Err(HostedRefusal::Revoked));
     }
 
     /// Each entry of a list reads on its own.
     #[test]
     fn one_bad_entry_takes_nothing_else_with_it() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (word, r) = (w.key.close(&d, 30), DelegationRevoke::new(&d, 30, &w.owner.keys));
+        let (key, owner) = (HostedKey::generate(), DeviceKeys::generate());
+        let d = delegation("team:t1", &key, &owner, 10);
+        let (word, r) = (key.close(&d, 30), revoke(&d, 30, &owner));
         let (revokes, closed) = ends_listed(&serde_json::json!({
             "revocations": [{}, r, null, 7], "closed": [word, {}, "x"],
         }));
@@ -937,9 +528,9 @@ mod tests {
         ] {
             assert_eq!(read_time(&serde_json::from_str(text).unwrap()), want, "{text}");
         }
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let word = w.key.close(&d, 30);
+        let key = HostedKey::generate();
+        let d = delegation("team:t1", &key, &DeviceKeys::generate(), 10);
+        let word = key.close(&d, 30);
         let spelled = format!(
             r#"{{"closed":[{{"project":"{}","delegation":"{}","at":3e1,"sig":"{}"}}]}}"#,
             word.project, word.delegation, word.sig
@@ -947,16 +538,16 @@ mod tests {
         let (_, closed) = ends_listed(&serde_json::from_str(&spelled).unwrap());
         assert_eq!(closed, std::slice::from_ref(&word));
         assert!(closed[0].closes(&d));
-        assert!(!w.key.close(&d, MAX_TIME + 1).closes(&d));
+        assert!(!key.close(&d, MAX_TIME + 1).closes(&d));
     }
 
     /// Hex reads in either case on these papers, as everywhere in Rust. What's
     /// signed is the text as given.
     #[test]
     fn hex_reads_in_either_case() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let mut upper = w.key.close(&d, 30);
+        let key = HostedKey::generate();
+        let d = delegation("team:t1", &key, &DeviceKeys::generate(), 10);
+        let mut upper = key.close(&d, 30);
         upper.sig = upper.sig.to_uppercase();
         assert!(upper.closes(&d));
         let mut named = d.clone();
@@ -964,55 +555,19 @@ mod tests {
         assert!(named.well_formed());
     }
 
+    /// A machine's certificate is its own domain: its signature is no
+    /// device certificate's.
     #[test]
-    fn a_personal_project() {
-        let me = person("me");
+    fn a_machines_certificate_is_its_own_domain() {
         let key = HostedKey::generate();
-        let d = delegation("account:me", &key, &me.keys, 10);
-        let (_, c) = machine(&d, &key, 20);
-        let t = Trust { account: "me".into(), root: me.cert.device.clone() };
-        let owners = Owners::Account { trust: &t, certs: std::slice::from_ref(&me.cert), revocations: &[] };
-        assert_eq!(accept("me", &c, &d, &[], &[], &owners).unwrap().role, TeamRole::Owner);
-        assert_eq!(accept("you", &c, &d, &[], &[], &owners), Err(HostedRefusal::NotInProject));
-        // Control's own "root" for the account: the delegation's signer
-        // isn't in the chain this client pinned.
-        let fake = person("me");
-        let d2 = delegation("account:me", &key, &fake.keys, 10);
-        let (_, c2) = machine(&d2, &key, 20);
-        let both = [me.cert.clone(), fake.cert.clone()];
-        let owners = Owners::Account { trust: &t, certs: &both, revocations: &[] };
-        assert_eq!(accept("me", &c2, &d2, &[], &[], &owners), Err(HostedRefusal::Unsigned));
-    }
-
-    /// Personal devices never trust a hosted machine for anything else:
-    /// it's no device of any account, approves nothing, and its key can't
-    /// stand for a daemon there.
-    #[test]
-    fn never_one_of_an_accounts_devices() {
-        let w = world();
-        let d = delegation("team:t1", &w.key, &w.owner.keys, 10);
-        let (mk, c) = machine(&d, &w.key, 20);
-        let t = Trust { account: w.owner.account.clone(), root: w.owner.cert.device.clone() };
-        // Its keys as a daemon certificate of the owner's account, approved
-        // by nobody the account trusts (control holds no device key), or
-        // "signed" by the hosted key in its place.
-        let mut as_daemon = Cert::new(&mk, &w.owner.account, Kind::Daemon, "box");
-        as_daemon.approver = c.delegation.clone();
-        as_daemon.sig = c.sig.clone();
-        let mut by_itself = Cert::new(&mk, &w.owner.account, Kind::Browser, "box");
-        by_itself.sign_with(&mk);
-        let all = [w.owner.cert.clone(), as_daemon.clone(), by_itself.clone()];
-        let trusted = t.evaluate(&all, &[]);
-        assert_eq!(trusted.devices.len(), 1);
-        assert!(trusted.get(&c.device).is_none());
-        // What it signs (a device it "approves") doesn't chain either.
-        let (_, mut sneaky) =
-            (DeviceKeys::generate(), Cert::new(&DeviceKeys::generate(), &w.owner.account, Kind::Browser, "x"));
-        sneaky.sign_with(&mk);
-        assert_eq!(t.evaluate(&[w.owner.cert.clone(), sneaky], &[]).devices.len(), 1);
-        // And its certificate's signature is no device certificate's: the
-        // domains differ, so neither verifies as the other.
-        assert!(!verify_hex(&w.key.public(), as_daemon.body().as_bytes(), &c.sig));
+        let d = delegation("team:t1", &key, &DeviceKeys::generate(), 10);
+        let mk = DeviceKeys::generate();
+        let mut c =
+            HostedCert::new(&d, "hw_1", "box", &hex::encode(mk.noise_public), &hex::encode(mk.sign_public()), 20);
+        key.sign(&mut c);
+        assert!(c.check_form().is_ok() && verify_hex(&key.public(), c.body().as_bytes(), &c.sig));
+        let as_daemon = Cert::new(&mk, "acct", crate::Kind::Daemon, "box");
+        assert!(!verify_hex(&key.public(), as_daemon.body().as_bytes(), &c.sig));
         assert!(c.body().starts_with("arugula hosted machine v1\n"));
     }
 }
@@ -1020,7 +575,7 @@ mod tests {
 #[cfg(test)]
 mod fixed {
     use super::*;
-    use crate::DeviceKeys;
+    use crate::{DeviceKeys, Kind};
 
     /// Fixed keys, so the page's copy (`web/scripts/hosted.test.mjs`)
     /// checks the same bytes: an owner's root device, control's hosted
@@ -1030,7 +585,9 @@ mod fixed {
     }
 
     /// The page checks the same fixture (`web/scripts/hosted.fixture.json`):
-    /// the same bodies, ids and signatures, from the same keys.
+    /// the same bodies, ids and signatures, from the same keys. The
+    /// delegations and the revoke are signed as an owner's device signed
+    /// them before device keys went.
     #[test]
     fn the_pages_fixture_is_these_bytes() {
         let owner = keys(2, 3);
@@ -1038,25 +595,28 @@ mod fixed {
         root.created = 1000;
         root.sign_with(&owner);
         let key = HostedKey::from_seed(&[1; 32]);
-        let mut d = Delegation {
+        let signed = |mut d: Delegation| {
+            d.by = owner.id();
+            d.sig = hex::encode(owner.signature(d.body().as_bytes()));
+            d
+        };
+        let d = signed(Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 2000,
             by: String::new(),
             sig: String::new(),
-        };
-        d.sign_with(&owner);
+        });
         let boxk = keys(4, 5);
         let mut c =
             HostedCert::new(&d, "hw_1", "box", &hex::encode(boxk.noise_public), &hex::encode(boxk.sign_public()), 3000);
         key.sign(&mut c);
-        let r = DelegationRevoke::new(&d, 4000, &owner);
+        let r = super::tests::revoke(&d, 4000, &owner);
         // Control's word that it ended, after the box was made and before.
         let (closed, closed_early) = (key.close(&d, 4000), key.close(&d, 2500));
         // The same owner's team's project.
-        let mut td = Delegation { owner: "team:t1".into(), ..d.clone() };
-        td.sign_with(&owner);
+        let td = signed(Delegation { owner: "team:t1".into(), ..d.clone() });
         let mut tc = HostedCert::new(
             &td,
             "hw_2",
@@ -1077,10 +637,6 @@ mod fixed {
         }
         let want: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(got, want, "ARUGULA_WRITE_FIXTURE=1 writes it again, if the formats changed on purpose");
-        let t = Trust { account: "acct1".into(), root: root.device.clone() };
-        let owners = Owners::Account { trust: &t, certs: std::slice::from_ref(&root), revocations: &[] };
-        assert!(accept("acct1", &c, &d, std::slice::from_ref(&r), &[], &owners).is_ok());
-        assert!(accept("acct1", &c, &d, &[], &[closed], &owners).is_ok());
-        assert_eq!(accept("acct1", &c, &d, &[], &[closed_early], &owners), Err(HostedRefusal::Revoked));
+        assert!(closed.closes(&d) && closed_early.closes(&d));
     }
 }

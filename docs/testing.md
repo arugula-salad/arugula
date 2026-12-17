@@ -627,7 +627,7 @@ Recorded from real systems and checked in, so tests see real shapes:
 | `crates/daemon/tests/fixtures/chant/audit-agents.json` | `chant audit --agents --scope system,user --format json` (chant 0.95.0), with only Claude Code configured | `chant audit --agents` with `HOME` a scratch dir holding only `.claude/CLAUDE.md` and `.claude/settings.json` |
 | `crates/proto/fixtures/` | client fixtures: what a client and the daemon said to each other ([below](#client-fixtures)) | `just record-fixtures [names]` |
 | `crates/proto/fixtures/releases/<version>/` | the client fixtures as each release shipped them | `just release` commits them to main after the tag; by hand, `just release-fixtures X.Y.Z` |
-| `crates/e2e/fixtures/certs.json` | device certificates, a revocation and what Rust makes of them (`interop fixtures`), for implementations without a Rust toolchain | `just e2e-vectors` |
+| `crates/e2e/fixtures/certs.json` | a machine's certificate and its join code (`interop fixtures`), for implementations without a Rust toolchain | `just e2e-vectors` |
 
 Scrub anything personal or secret before checking a recording in;
 `gitleaks` runs in CI.
@@ -755,10 +755,10 @@ ships. Until the first release with fixtures, it says there are none.
 
 ### Crypto vectors
 
-`crates/e2e/fixtures/certs.json` is one run of `interop fixtures`:
-certificates for five devices (one self-signed impostor, one approved after
-its approver was revoked), a revocation, the devices Rust trusts and a
-daemon's join code. `crates/e2e/tests/vectors.rs` checks Rust still agrees
+`crates/e2e/fixtures/certs.json` is one run of `interop fixtures`: a
+machine's certificate and its join code (the device certificates and the
+trust Rust made of them went with device keys, #2334).
+`crates/e2e/tests/vectors.rs` checks Rust still agrees
 with it and `web/e2e-interop.ts` checks the browser's code does; another
 implementation can check itself against the file alone. `just e2e-vectors`
 makes a new set.

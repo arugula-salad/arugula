@@ -334,15 +334,14 @@ mod tests {
         let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
         root_cert.sign_with(&root);
         let key = HostedKey::generate();
-        let mut d = Delegation {
+        let d = Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        d.sign_with(&root);
         let keys = DeviceKeys::generate();
         let (noise, sign) = (hex::encode(keys.noise_public), hex::encode(keys.sign_public()));
         let mut cert = HostedCert::new(&d, "hw_1", "box", &noise, &sign, 2);

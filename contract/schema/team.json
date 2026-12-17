@@ -165,12 +165,12 @@
         },
         {
           "const": "recovery",
-          "description": "A recovery code: approves a new device when every other is lost.",
+          "description": "A recovery code: approved a new device when every other was lost.",
           "type": "string"
         },
         {
           "const": "app",
-          "description": "The desktop app's window. Its keys reach it through whatever\nlistens on the computer's loopback port, so, like a CLI's, they may\nbe a program's on that computer, not the person's. It connects and\napproves machines, CLIs and other apps, but never a browser (see\n[`Kind::certifies`]). Older readers don't know this word: control\nleaves `app` certificates out of what it answers a client that\ndoesn't say it knows them (`app-devices`, see control's `compat.rs`).",
+          "description": "The desktop app's window. Older readers don't know this word:\ncontrol left `app` certificates out of what it answered a client\nthat didn't say it knew them (`app-devices`).",
           "type": "string"
         }
       ]
@@ -201,7 +201,7 @@
       "type": "object"
     },
     "Move": {
-      "description": "A joined machine moved into a team, between teams, or back to its\naccount, after it joined: a device of its own account signs it, or\n(aru-141, Arugula #1004) it's control's word ([`Move::on_controls_word`]),\nand the daemon applies only a move newer than the last it took, so\ncontrol can't replay an old one.",
+      "description": "A joined machine moved into a team, between teams, or back to its\naccount, after it joined: a device of its own account signed it once;\nsince aru-141 (Arugula #1004) it's control's word\n([`Move::on_controls_word`]), and the daemon applies only a move newer\nthan the last it took.",
       "properties": {
         "at": {
           "description": "When it was made (ms); a daemon takes only newer ones.",
@@ -559,7 +559,7 @@
       "type": "object"
     },
     "TeamLock": {
-      "description": "Whether a team is locked (only its owners get in while it is), signed\nby a device of one of its owners. Control keeps the latest and hands it\nout; a machine takes one only if an owner in the roster it holds signed\nit and it's newer than the one it holds\n([`crate::checkpoint::take_lock`]), so control can't unlock a team or\nbring back an older state.\n\n```text\narugula team lock v1\nteam <id>\nlocked yes|no\nversion <the roster version it was signed against>\nat <ms>\nby <device id>\n```",
+      "description": "Whether a team is locked (only its owners get in while it is), as an\nowner's device signed it once. Control keeps the latest and hands it\nout, and a machine takes control's word for it (Arugula #3645).\n\n```text\narugula team lock v1\nteam <id>\nlocked yes|no\nversion <the roster version it was signed against>\nat <ms>\nby <device id>\n```",
       "properties": {
         "at": {
           "format": "uint64",

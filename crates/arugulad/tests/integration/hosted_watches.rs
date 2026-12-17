@@ -55,15 +55,14 @@ impl Fake {
         let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
         root_cert.sign_with(&root);
         let key = HostedKey::generate();
-        let mut delegation = Delegation {
+        let delegation = Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        delegation.sign_with(&root);
         Fake {
             url: Default::default(),
             root: Arc::new(root),

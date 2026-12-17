@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use arugula_e2e::{
-    Kind,
+    DeviceKeys, Kind,
     deploy::{
         ApplyRefusal, Approval, Decision, Operation, Pinned, apps_platform, check_apply, driver_secrets, driver_takes,
         planter, secret_name_ok,
@@ -110,18 +110,24 @@ fn operation() -> Example {
 #[serde(deny_unknown_fields)]
 struct ApprovalIn {
     approval: String,
-    sign: String,
 }
 
 fn run_approval(ctx: &Ctx, v: &Value) -> anyhow::Result<Value> {
     let i: ApprovalIn = input(v)?;
     let a: Approval = ctx.get(&i.approval)?;
-    Ok(json!({
-        "body": a.body(),
-        "well_formed": a.well_formed(),
-        "signed_by": a.signed_by(&i.sign),
-        "passkey_challenge": a.passkey_challenge(),
-    }))
+    Ok(json!({ "body": a.body(), "well_formed": a.well_formed(), "passkey_challenge": a.passkey_challenge() }))
+}
+
+/// A v1 approval (or deny) of `deploy`'s `op` by `account`, signed by
+/// `signer`'s device as the platform took one before DK4.
+fn v1(signer: &DeviceKeys, deploy: &str, op: &Operation, account: &str, decision: Decision, expires: u64) -> Approval {
+    let mut a = Approval {
+        by: signer.id(),
+        v: arugula_e2e::deploy::V1,
+        ..Approval::v2(deploy, op, account, decision, expires)
+    };
+    a.sig = hex::encode(signer.signature(a.body().as_bytes()));
+    a
 }
 
 fn approval() -> Example {
@@ -140,21 +146,16 @@ fn approval() -> Example {
          <ms>`; LF-joined, no final newline. well_formed: no field is empty, longer than 200 bytes, or holds \
          anything but printable ASCII without spaces, so the body reads one way only; a v2 has no by and no \
          sig; a v3 neither, approves once, and has its chant gate and a time no earlier than the gate's; no \
-         other version is one. signed_by: a v1, well formed, and the signature is the given key's; never a v2 \
-         or a v3.",
+         other version is one. A v1 is read for history only: nothing checks its device's signature now \
+         (#2334).",
         &[
             "arugula_e2e::deploy::Approval::body",
             "arugula_e2e::deploy::Approval::well_formed",
-            "arugula_e2e::deploy::Approval::signed_by",
             "arugula_e2e::deploy::Approval::passkey_challenge",
         ],
     )
-    .shapes(
-        "approval: an approval's label; sign: an Ed25519 public key, hex, to check a v1's signature against",
-        "body; well_formed; signed_by: whether sign signed it; passkey_challenge",
-    );
+    .shapes("approval: an approval's label", "body; well_formed; passkey_challenge");
     let alice = person(&mut ex, "alice", 1);
-    let other = ex.key("someone-else", 2);
     let o = op(&plan('a'), "production");
     ex.object("op", &o);
     let v2 = Approval::v2("dep_1", &o, "alice", Decision::Once, 90_000);
@@ -174,16 +175,9 @@ fn approval() -> Example {
     };
     let v3_chant = Approval::v3("dep_1", &o, "alice", 90_000, "2026-11-02T10:05:00.000Z", &gate);
     let v3_deny = Approval { decision: Decision::Deny, ..v3_chant.clone() };
-    let once = Approval::v1(&alice.keys, "dep_1", &o, "alice", Decision::Once, 90_000);
-    let deny = Approval::v1(&alice.keys, "dep_1", &o, "alice", Decision::Deny, 90_000);
-    let pk = hex::encode(alice.keys.sign_public());
-    let them = hex::encode(other.sign_public());
-    let mut later = once.clone();
-    later.expires = 99_000;
-    let mut spaced = Approval::v1(&alice.keys, "dep_1 dep_2", &o, "alice", Decision::Once, 90_000);
-    spaced.account = "alice".into();
-    let mut moved = once.clone();
-    moved.deploy = "dep_2".into();
+    let once = v1(&alice.keys, "dep_1", &o, "alice", Decision::Once, 90_000);
+    let deny = v1(&alice.keys, "dep_1", &o, "alice", Decision::Deny, 90_000);
+    let spaced = v1(&alice.keys, "dep_1 dep_2", &o, "alice", Decision::Once, 90_000);
     for (l, a) in [
         ("v2", &v2),
         ("v2-deny", &v2_deny),
@@ -194,35 +188,24 @@ fn approval() -> Example {
         ("v3-deny", &v3_deny),
         ("once", &once),
         ("deny", &deny),
-        ("expires-changed", &later),
         ("space-in-deploy", &spaced),
-        ("other-deploy", &moved),
     ] {
         ex.object(l, a);
     }
-    let mut case = |about: &str, l: &str, sign: &str, ok: bool, form: bool| {
-        let got = ex.computed(about, json!({ "approval": l, "sign": sign }));
-        assert_eq!((got["signed_by"].as_bool(), got["well_formed"].as_bool()), (Some(ok), Some(form)), "{about}");
+    let mut case = |about: &str, l: &str, form: bool| {
+        let got = ex.computed(about, json!({ "approval": l }));
+        assert_eq!(got["well_formed"].as_bool(), Some(form), "{about}");
     };
-    case("alice approves the deploy once, v2: her passkey's assertion is its signature", "v2", &pk, false, true);
-    case("alice denies it, v2", "v2-deny", &pk, false, true);
-    case("a v2 naming a device: not well formed", "v2-naming-a-device", &pk, false, false);
-    case("a v2 carrying a device's signature: not well formed", "v2-with-a-signature", &pk, false, false);
-    case("version 3 without its chant gate: not one", "v3", &pk, false, false);
-    case("v3: alice approves a chant-fly deploy once, over chant's statement", "v3-chant", &pk, false, true);
-    case("a v3 deny: a deny stays v2", "v3-deny", &pk, false, false);
-    case("v1: alice approves the deploy once, from her device", "once", &pk, true, true);
-    case("v1: alice denies it: a deny is signed too", "deny", &pk, true, true);
-    case("v1, checked against another key", "once", &them, false, true);
-    case("v1, its expiry pushed out after she signed", "expires-changed", &pk, false, true);
-    case("v1, moved to another deploy after she signed", "other-deploy", &pk, false, true);
-    case(
-        "v1, a space in a field: not well formed, so never signed_by, whoever signed it",
-        "space-in-deploy",
-        &pk,
-        false,
-        false,
-    );
+    case("alice approves the deploy once, v2: her passkey's assertion is its signature", "v2", true);
+    case("alice denies it, v2", "v2-deny", true);
+    case("a v2 naming a device: not well formed", "v2-naming-a-device", false);
+    case("a v2 carrying a device's signature: not well formed", "v2-with-a-signature", false);
+    case("version 3 without its chant gate: not one", "v3", false);
+    case("v3: alice approves a chant-fly deploy once, over chant's statement", "v3-chant", true);
+    case("a v3 deny: a deny stays v2", "v3-deny", false);
+    case("v1, as stored: alice approved the deploy once, from her device", "once", true);
+    case("v1, as stored: alice denied it", "deny", true);
+    case("v1, a space in a field: not well formed", "space-in-deploy", false);
     ex
 }
 
@@ -586,7 +569,7 @@ fn check_apply_cases() -> Example {
     let forged = assertion(&mut ex, "k2-forged", forged);
     add("a signature that isn't the passkey's", "by-alice", &account, &forged, json!({}), pk_no("signature"));
     // A v1 from before DK4, by alice's CLI, applies no more (DK8).
-    let v1 = Approval::v1(&cli, "dep_1", &o, "alice", Decision::Once, 90_000);
+    let v1 = v1(&cli, "dep_1", &o, "alice", Decision::Once, 90_000);
     ex.object("v1-by-alice-cli", &v1);
     let pv1 = assertion(&mut ex, "k2-over-v1-by-alice-cli", k2.over(&v1));
     add(
