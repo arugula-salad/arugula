@@ -34,7 +34,7 @@
 
 import "./overview.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { BoardRow, BoardView, InboxItem, LayoutPane, ProjectBoard } from "../shared/proto";
+import type { BoardRow, BoardView, InboxItem, LayoutNewPane, LayoutPane, ProjectBoard } from "../shared/proto";
 import { panelKey, type PanelTarget } from "../shared/kit/panel";
 import { boards, BoardError } from "../shared/boards/store";
 import { Drawer } from "../shared/boards/card";
@@ -58,6 +58,7 @@ import { openOnChannel } from "../shared/boards/phone-channel";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
 import { roomChoices } from "../shared/chat/room-pane";
 import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../shared/place-layout";
+import { ReviewHere } from "../shared/review-open";
 import { fillComposer } from "../shared/chat/room";
 import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
@@ -1003,51 +1004,58 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       placed={layout.tabs.slice(1).map((t) => ({ id: t.id, title: tabTitle(t, "Overview"), open: () => showPhone(t.id) }))}
     />
   );
+  // A review opened here (a Needs you row, a board's PR) is a pane of the Overview's, beside the one you're in, not a jump to Machines (Arugula #2368).
+  const showHere = async (pane: LayoutNewPane) => {
+    const r = await arranged.change({ op: "show", pane, intent: "beside", tab: tabNow.id, in_place_of: null });
+    if (r?.pane) (setFocused(r.pane), setTab(tabNow.id));
+  };
   const panel = (above?: typeof needs) => (
     <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
   );
   return (
-    <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
-      {phone ? (
-        <>
-          <InViewsRow fallback={pagerHead}>{pagerHead}</InViewsRow>
-          <div class="ov-pager" ref={pager} style={pagerHeight ? { height: `${pagerHeight}px` } : undefined} data-ov-pager={shownId}>
-            {phoneView === HOME_VIEW ? (
-              home
-            ) : phoneView === NEEDS_VIEW ? (
-              <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} only={needsOnly && { kind: needsOnly, clear: () => setNeedsOnly(null) }} />
-            ) : phoneView === IDEAS_VIEW ? (
-              <div class="ov-main" data-ideas-page>
-                <Ideas project={project} ideas={ideas} />
-              </div>
-            ) : phoneView === CHIEF_VIEW ? (
-              panel()
-            ) : (
-              main
-            )}
-          </div>
-          {phoneSheet}
-        </>
-      ) : (
-        <>
-          {main}
-          <div class="ov-side" data-ov-side>
-            {panel(needs)}
-          </div>
-        </>
-      )}
-      {cardOpen && shownView && (
-        <Drawer
-          r={cardOpen}
-          platform={(path) => path}
-          close={() => go(pathOf({ page: "project", project }, names))}
-          project={project}
-          others={shownView.zones.flatMap((z) => z.rows)}
-          write={!!p && mayWrite(p)}
-          act={act}
-          id={shownView.board.id}
-        />
-      )}
-    </div>
+    <ReviewHere.Provider value={showHere}>
+      <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
+        {phone ? (
+          <>
+            <InViewsRow fallback={pagerHead}>{pagerHead}</InViewsRow>
+            <div class="ov-pager" ref={pager} style={pagerHeight ? { height: `${pagerHeight}px` } : undefined} data-ov-pager={shownId}>
+              {phoneView === HOME_VIEW ? (
+                home
+              ) : phoneView === NEEDS_VIEW ? (
+                <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} only={needsOnly && { kind: needsOnly, clear: () => setNeedsOnly(null) }} />
+              ) : phoneView === IDEAS_VIEW ? (
+                <div class="ov-main" data-ideas-page>
+                  <Ideas project={project} ideas={ideas} />
+                </div>
+              ) : phoneView === CHIEF_VIEW ? (
+                panel()
+              ) : (
+                main
+              )}
+            </div>
+            {phoneSheet}
+          </>
+        ) : (
+          <>
+            {main}
+            <div class="ov-side" data-ov-side>
+              {panel(needs)}
+            </div>
+          </>
+        )}
+        {cardOpen && shownView && (
+          <Drawer
+            r={cardOpen}
+            platform={(path) => path}
+            close={() => go(pathOf({ page: "project", project }, names))}
+            project={project}
+            others={shownView.zones.flatMap((z) => z.rows)}
+            write={!!p && mayWrite(p)}
+            act={act}
+            id={shownView.board.id}
+          />
+        )}
+      </div>
+    </ReviewHere.Provider>
   );
 }

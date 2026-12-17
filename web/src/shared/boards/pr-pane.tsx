@@ -11,7 +11,7 @@
 // It opens on its Files, beside its row's agent when a board knows one on
 // your machine, else alone: a coworker's PR has none (Arugula #1789).
 
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import type { DraftSent, ForgeDraft } from "../proto";
 import { CheckList, type Check } from "../kit/check-list";
 import { Button } from "../kit/button";
@@ -22,7 +22,7 @@ import { platformFetch } from "../maintenance";
 import { boards, type ForgeChecks } from "./store";
 import { issueRef } from "./issue-pane";
 import { usePlatformApi } from "../platform-api";
-import { openReview } from "../review-open";
+import { openReview, ReviewHere } from "../review-open";
 
 /** `GET /api/forge/items/{id}`: what the pane reads of control-wire's `ForgeItem` (not generated yet). */
 export interface ForgeItemRead {
@@ -112,6 +112,7 @@ function nextOf(r: Read, href: string): NextStep | null {
 
 export function PrPane({ project, item: at, title, id, agent }: { project: string; item: string; title: string; /** Its `fi_…`, when the place knows it (a board's open PR). */ id?: string; /** Its row's agent block, when a board knows one (Arugula #1789). */ agent?: { machine: string; pane: number } }) {
   const api = usePlatformApi();
+  const here = useContext(ReviewHere);
   const [read, setRead] = useState<Read | null | undefined>(undefined);
   const [said, setSaid] = useState<string | null>(null);
   const [n, setN] = useState(0);
@@ -165,7 +166,7 @@ export function PrPane({ project, item: at, title, id, agent }: { project: strin
   const review = async () => {
     setSaid("Opening it on your machine…");
     try {
-      await openReview(api, `${ref.repo}#${ref.number}`, agent);
+      await openReview(api, `${ref.repo}#${ref.number}`, agent, here);
       setSaid(null);
     } catch (e) {
       setSaid(`Not opened: ${(e as Error).message}`);

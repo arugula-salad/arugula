@@ -57,6 +57,7 @@ import { AlertStrip, BoardNeedsYou, BoardSide, DeskTabs, PrFold, workerOf, RowIt
 import { addPane, boardPlace, ChangedLine, PromptAsk, LANES, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, prOf, rowOf, tabTitle, useNextMorningTidy, usePlaceDesk } from "./arranged";
 import { AddPaneSheet, type Own } from "./add-pane";
 import { busyNow, HOME, seenTab, useNamedTab, usePlaceLayout } from "../place-layout";
+import { ReviewHere } from "../review-open";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../kit/panes/tree";
 import { AgentsPaneKey, roomChoices } from "../chat/room-pane";
 import { control } from "../controls";
@@ -822,57 +823,60 @@ export function BoardPanel({
   return (
     <CardSessions.Provider value={byCard}>
       <RowItems.Provider value={itemWords}>
-        <div class={beside ? "board-desk is-beside" : "board-desk"} data-board-desk={id} data-board-beside={beside ? "" : undefined}>
-          <section class="board-desk-main" aria-label={view.board.title} style={channel ? { display: "none" } : undefined}>
-            <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))}>
-              <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
-                <PlusIcon size="sm" />
-              </IconButton>
-              {tidy.overnight.length > 0 && (
-                <button type="button" class="link m-meta" data-board-overnight onClick={(e) => menuAt(e, tidy.overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => tidy.reopen(x.id), attrs: { "data-board-reopen-overnight": x.id } })))}>
-                  ↺ {tidy.overnight.length} closed overnight
-                </button>
+        {/* A review opened here is a pane of the board's, not a jump to Machines (Arugula #2368). */}
+        <ReviewHere.Provider value={show}>
+          <div class={beside ? "board-desk is-beside" : "board-desk"} data-board-desk={id} data-board-beside={beside ? "" : undefined}>
+            <section class="board-desk-main" aria-label={view.board.title} style={channel ? { display: "none" } : undefined}>
+              <DeskTabs tabs={tabs} current={tabNow.id} pick={setTab} close={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))}>
+                <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
+                  <PlusIcon size="sm" />
+                </IconButton>
+                {tidy.overnight.length > 0 && (
+                  <button type="button" class="link m-meta" data-board-overnight onClick={(e) => menuAt(e, tidy.overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => tidy.reopen(x.id), attrs: { "data-board-reopen-overnight": x.id } })))}>
+                    ↺ {tidy.overnight.length} closed overnight
+                  </button>
+                )}
+              </DeskTabs>
+              {placeDesk.root ? (
+                <TreePanes
+                  label={tabNow.id === HOME ? view.board.title : tabTitle(tabNow, view.board.title)}
+                  root={placeDesk.root}
+                  items={items}
+                  focused={focused}
+                  max={max}
+                  min={PANE_MIN}
+                  onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
+                  onWeights={placeDesk.onWeights}
+                  onDrop={placeDesk.onDrop}
+                  onSplit={openSheet}
+                />
+              ) : (
+                <EmptyLine data-board-tab-empty>
+                  Nothing here.{" "}
+                  <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
+                    Add a pane
+                  </button>
+                  , or Reset puts the board back.
+                </EmptyLine>
               )}
-            </DeskTabs>
-            {placeDesk.root ? (
-              <TreePanes
-                label={tabNow.id === HOME ? view.board.title : tabTitle(tabNow, view.board.title)}
-                root={placeDesk.root}
-                items={items}
-                focused={focused}
-                max={max}
-                min={PANE_MIN}
-                onFocus={(pane) => (pane !== focused && setFocused(pane), arranged.seen(pane))}
-                onWeights={placeDesk.onWeights}
-                onDrop={placeDesk.onDrop}
-                onSplit={openSheet}
-              />
-            ) : (
-              <EmptyLine data-board-tab-empty>
-                Nothing here.{" "}
-                <button type="button" class="link" data-place-add-empty onClick={() => openSheet(null)}>
-                  Add a pane
-                </button>
-                , or Reset puts the board back.
-              </EmptyLine>
-            )}
-            <PlaceDragGhost />
-            {paneSheet && (
-              <AddPaneSheet
-                project={view.board.project}
-                own={paneOwn}
-                here={id}
-                place={boardPlace(id)}
-                near={near}
-                close={() => setPaneSheet(false)}
-                add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}
-              />
-            )}
-          </section>
-          <div class="board-desk-side">
-            <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+              <PlaceDragGhost />
+              {paneSheet && (
+                <AddPaneSheet
+                  project={view.board.project}
+                  own={paneOwn}
+                  here={id}
+                  place={boardPlace(id)}
+                  near={near}
+                  close={() => setPaneSheet(false)}
+                  add={(p, where) => void addPane(arranged, tabNow, p, where).then((pane) => pane && setFocused(pane))}
+                />
+              )}
+            </section>
+            <div class="board-desk-side">
+              <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+            </div>
           </div>
-        </div>
+        </ReviewHere.Provider>
       </RowItems.Provider>
     </CardSessions.Provider>
   );

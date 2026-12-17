@@ -21,7 +21,7 @@
 // the back stack: `esc` comes back).
 
 import type { ComponentChildren, JSX } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, ChatAsk, InboxItem } from "../shared/proto";
 import { askNeed } from "../shared/boards/text";
 import { boards } from "../shared/boards/store";
@@ -48,7 +48,7 @@ import { names } from "../platform/links";
 import { go, pathOf } from "../platform/router";
 import { atTab, seenTab } from "../shared/place-layout";
 import { usePlatformApi, type PlatformApi } from "../shared/platform-api";
-import { openReview, REVIEW_KINDS } from "../shared/review-open";
+import { openReview, REVIEW_KINDS, ReviewHere, type ShowHere } from "../shared/review-open";
 
 /** Kinds that are alerts, not asks (#1393): the Inbox lists them, uncounted; Needs you doesn't. */
 export const ALERTS = new Set(["checks_failed", "run_failed", "agent_failed"]);
@@ -308,16 +308,17 @@ const markOf = (i: InboxItem): State | JSX.Element | undefined => {
 /** Opens what an item is about, where it lives: a path here (through the
  * back stack, so `esc` comes back), else its page on GitHub. What only
  * names you is seen once opened. */
-export function openItem(i: InboxItem, api?: Pick<PlatformApi, "openForge" | "goToPane">) {
+export function openItem(i: InboxItem, api?: Pick<PlatformApi, "openForge" | "goToPane">, here?: ShowHere | null) {
   looked(i);
   const url = whereOf(i);
   // A teammate's card has no address (Arugula #1469): nothing opens.
   if (!url) return;
   if (!decides(i) && !i.seen_at) void markItem(i.id, { seen: true }).catch(() => {});
   const github = () => window.open(url, "_blank", "noopener,noreferrer");
-  // A PR that wants your review opens to review it here (Arugula #1789);
-  // with no machine of yours to open it on, its page on GitHub.
-  if (reviews(i) && api?.openForge) return void openReview(api, url).catch(github);
+  // A PR that wants your review opens to review it here (Arugula #1789), on
+  // the place you're on (Arugula #2368); with no machine of yours to open it
+  // on, its page on GitHub.
+  if (reviews(i) && api?.openForge) return void openReview(api, url, undefined, here).catch(github);
   if (url.startsWith("/")) go(url);
   else github();
 }
@@ -377,6 +378,7 @@ const RECEIPT_MS = 3000;
  * they're drawn, every render. */
 export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined }) {
   const api = usePlatformApi();
+  const here = useContext(ReviewHere);
   // Answered rows stay where they were, as receipts, for a few seconds, then leave (Arugula #1827).
   const [receipts, setReceipts] = useState<ReadonlyMap<string, { item: InboxItem; receipt: Receipt }>>(new Map());
   const [open, setOpen] = useState<string | null>(null);
@@ -492,7 +494,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   const goTo = (i: InboxItem) => {
     const t = now.current.tabOf?.(i);
     if (t) (looked(i), t.go());
-    else openItem(i, api);
+    else openItem(i, api, here);
   };
   const find = (id: string | null) => now.current.rows.find((i) => i.id === id);
   const at = () => now.current.rows.findIndex((i) => i.id === now.current.selected);
@@ -655,6 +657,6 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     /** The rows the keys move through, in the order they're drawn. */
     order: (rows: InboxItem[]) => void (now.current.rows = rows),
     /** Open an item where it lives: a PR to review, here (Arugula #1789). */
-    open: (i: InboxItem) => openItem(i, api),
+    open: (i: InboxItem) => openItem(i, api, here),
   };
 }
