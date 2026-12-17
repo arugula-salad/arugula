@@ -389,7 +389,7 @@ test("an agent's dot in a DM says what it's doing (Arugula #2185): read when dra
   expect(await reads()).toBe(before + 2);
 });
 
-test("a thread's strip says what its agent is doing on its machine's `agents` events, never on a 15 s poll (Arugula #2286): working, then it needs you, then it's idle", async ({ page }) => {
+test("a thread's strip says what its agent is doing on its machine's `agents` events, not a 15 s poll (Arugula #2286): working, then it needs you, then it's idle; a slow fallback a minute", async ({ page }) => {
   const doing = (state: string) => [{ name: "Design lift", id: "m_dust", machine_name: "dust", owner: "acct_a", owner_name: "Sam", hosted: false, state, waiting: 0, lead: true }];
   await page.clock.install();
   await page.addInitScript(
@@ -412,13 +412,17 @@ test("a thread's strip says what its agent is doing on its machine's `agents` ev
   // The stream says which machines the strip shows, so control tells it of them.
   await page.evaluate(() => window.__fx.live({ type: "hello", stream: "st_2286" }));
   await expect.poll(() => page.evaluate(() => window.__fxLive!.opened.at(-1)?.agents)).toContainEqual({ room: AGENTS, machine: "m_dust" });
-  // No timer: a minute with no event reads nothing, and another machine's change is nothing to it.
+  // No 15 s poll: most of a minute with no event reads nothing, and another
+  // machine's change is nothing to it. The fallback reads once a minute.
   await page.clock.runFor(1_100);
-  const before = await reads();
-  await page.clock.runFor(60_000);
+  const start = await reads();
+  await page.clock.runFor(45_000);
   await page.evaluate(() => window.__fx.live({ type: "agents", machine: "m_other", at: 1 }));
   await page.clock.runFor(1_100);
-  expect(await reads()).toBe(before);
+  expect(await reads()).toBe(start);
+  await page.clock.runFor(15_000);
+  await expect.poll(reads).toBe(start + 1);
+  const before = await reads();
 
   await changed("needs_you", 2286);
   await expect(strip.locator(".thread-agent-state")).toHaveText("Needs you");
@@ -442,7 +446,7 @@ test("a thread's strip says what its agent is doing on its machine's `agents` ev
   await page.evaluate(() => window.__fx.live({ type: "resync" }));
   await page.clock.runFor(1_100);
   await expect.poll(reads).toBe(before + 4);
-  await page.clock.runFor(60_000);
+  await page.clock.runFor(30_000);
   expect(await reads()).toBe(before + 4);
 });
 
