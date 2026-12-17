@@ -709,10 +709,9 @@ fn lasted(secs: u64) -> String {
 
 /// Before a join (Arugula #1194): `--remote-input` (or
 /// `ARUGULA_REMOTE_INPUT`) says whether people may type into this machine
-/// through Arugula cloud. Not told, nothing is asked: the join settles it
-/// (Arugula issue iss_d8ce0c357cf0902c51dec39378ef7a1b), on for the
-/// account's own machine and off for a team's, and whatever was said
-/// before stands (`sharing::joined_sets`).
+/// through Arugula cloud. Not told, nothing is asked: the join settles it,
+/// off for the account's own machine as for a team's (Arugula #2320), and
+/// whatever was said before stands (`sharing::joined_sets`).
 fn join_remote_input(dir: &std::path::Path, given: Option<&str>) -> anyhow::Result<()> {
     if let Some(word) = given {
         arugula_proto::sharing::set_remote_input(dir, word == "on").map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -728,8 +727,8 @@ fn say_remote_input(dir: &std::path::Path) {
         println!("  Turn it off here with `arugulad sharing remote-input off`.");
     } else {
         println!("  Typing through Arugula cloud: off. Nobody types here through it, you included;");
-        println!("  you can still watch from your other devices. To allow it, run");
-        println!("  `arugulad sharing remote-input on` here.");
+        println!("  you can still watch from your phone and other devices. To type from them, run");
+        println!("  `arugulad sharing remote-input on` here; Settings › Machines shows which way it is.");
     }
     println!();
 }

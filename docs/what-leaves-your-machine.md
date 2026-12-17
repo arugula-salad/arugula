@@ -192,9 +192,9 @@ signed-in session.
   included, and other people's devices too
   (`crates/proto/src/sharing.rs`, `remote_input`). Its owner still watches
   every session on it from other devices, and types into none. Nothing through control
-  can turn it back on. A machine joining your own account is on, so you can
-  type into your panes from your phone; one joining a team, or moved into
-  one later, is off until you turn it on there. `arugulad join --remote-input on|off` picks either way,
+  can turn it back on. A machine that joins, your own account's or a
+  team's, or is moved into a team later, is off until you turn it on there,
+  so you watch from your phone until then. `arugulad join --remote-input on|off` picks either way,
   one set before keeps what it has, and the machine menu says which it is.
 - **A CLI's sign-in is a file on its machine:** `arugula login` keeps a
   session of your account in `cli-session.json` in the config dir

@@ -2,8 +2,8 @@
 // 4b): the one-click cloud join Getting started does (#2626), in a tab of
 // its own where they click Add, and this page carries on by itself: once
 // the daemon says joined, a QR code for the app, to open it on the phone.
-// Joined to their own account, the phone can answer and type (#2826); a
-// team's only watches.
+// The phone watches until the owner turns remote typing on here (Arugula
+// #2320); the card says how.
 
 import { opPath } from "../ops";
 import type { Client } from "../client";
@@ -154,9 +154,14 @@ export function PhoneOfferLayer() {
       }
     >
       <p class="start-dim">
-        {s.team
-          ? "Scan this, then sign in with the same account. This pane is there to watch, and your phone tells you when the next one waits."
-          : "Scan this, then sign in with the same account. This pane and its prompt are there: you can answer and type from your phone, and it tells you when the next one waits."}
+        {s.team ? (
+          "Scan this, then sign in with the same account. This pane is there to watch, and your phone tells you when the next one waits."
+        ) : (
+          <>
+            Scan this, then sign in with the same account. This pane and its prompt are there, and your phone tells you when the next one waits. To
+            answer and type from it, run <code>arugulad sharing remote-input on</code> here; Settings › Machines shows which way it is.
+          </>
+        )}
       </p>
       <Qr text={s.url} />
       <p class="phone-offer-url">{new URL(s.url).host}</p>

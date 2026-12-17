@@ -248,10 +248,10 @@ fn a_guest_doesnt_see_the_control_state() {
 /// Arugula #1194: an answer to whether people may type here through
 /// Arugula cloud is taken at the machine (its socket here) and refused
 /// from the owner over the tailnet or from an agent; `arugulad join
-/// --remote-input` sets it before it joins. Nothing asks otherwise (Arugula
-/// issue iss_d8ce0c357cf0902c51dec39378ef7a1b): a join nobody answered
-/// changes nothing until it lands, where the account's own machine is on
-/// and a team's off (`control`'s unit tests).
+/// --remote-input` sets it before it joins. Nothing asks otherwise: a join
+/// nobody answered changes nothing until it lands, where it turns off, on
+/// the account's own machine as on a team's (Arugula #2320, `control`'s
+/// unit tests).
 #[test]
 fn joining_sets_whether_people_may_type_here() {
     let d = arugulad!("ctltyping")

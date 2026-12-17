@@ -461,8 +461,8 @@ function Cloud({
   const connect = async () => {
     setBusy(true);
     setError(null);
-    // Nothing asked about typing: the join settles it, on for your account
-    // and off for a team (Arugula issue iss_d8ce0c357cf0902c51dec39378ef7a1b).
+    // Nothing asked about typing: the join settles it, off for your account
+    // as for a team, until you turn it on here (Arugula #2320).
     const r = await post(opPath("setup.control"), { url: control });
     if (r.error) setError(r.error);
     else if (r.pending) setSetup((s) => (s ? { ...s, control: { ...s.control, pending: r.pending as NonNullable<Setup["control"]["pending"]> } } : s));
@@ -488,8 +488,8 @@ function Cloud({
       <h2 data-start-cloud-title>{joined ? "Use it from anywhere" : dropped ? `Put ${name} back in your account or team` : `Add ${name} to your account or team`}</h2>
       <p class="start-lede">Arugula cloud reaches it from any browser or phone, and lets your team in on what you share.</p>
       <p class="start-dim" data-start-remote-input>
-        In your account, you can type into {name}'s panes from your phone and other devices. In a team, people only watch until you run{" "}
-        <code>arugulad sharing remote-input on</code> here; <code>off</code> makes everyone watch.
+        Through Arugula cloud, people watch {name}'s panes, you included from your phone, until you run{" "}
+        <code>arugulad sharing remote-input on</code> here to let them type; Settings › Machines shows which way it is.
       </p>
       {manual ? null : joined ? (
         <>
