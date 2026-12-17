@@ -514,6 +514,8 @@ export class Client {
   clientId: number | null = null;
   connected = false;
   error: string | null = null;
+  /** The pill's message says something went through, not wrong (Arugula #2370). */
+  errorOk = false;
   session: SessionId | null = null;
   tab: TabId | null = null;
   /** The project the selection was made in (Arugula #1164). */
@@ -1491,13 +1493,21 @@ export class Client {
     return out;
   }
 
-  /** Show a short message in the status pill. */
-  toast(message: string) {
-    this.showError(message);
+  /** Show a short message in the status pill; `ok`: something went through. */
+  toast(message: string, ok = false) {
+    this.showError(message, ok);
   }
 
-  private showError(message: string) {
+  /** Put the pill's message away now (a click on it). */
+  dismissToast() {
+    clearTimeout(this.errorTimer);
+    this.error = null;
+    this.emit();
+  }
+
+  private showError(message: string, ok = false) {
     this.error = message;
+    this.errorOk = ok;
     clearTimeout(this.errorTimer);
     this.errorTimer = window.setTimeout(() => {
       this.error = null;

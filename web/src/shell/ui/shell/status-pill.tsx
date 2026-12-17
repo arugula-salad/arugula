@@ -11,8 +11,9 @@ export function StatusPill({ client, errorsOnly }: { client: Client; errorsOnly?
   if (client.box && (!client.connected || client.box.state === "awake")) return <WakePill client={client} />;
   const text = client.error ?? (client.connected || errorsOnly ? null : client.state ? "reconnecting…" : "connecting…");
   if (!text) return null;
+  // Arugula #2370: a toast goes on a click too.
   return (
-    <div id="status" role="status" class={client.error ? "error" : ""}>
+    <div id="status" role="status" class={client.error ? (client.errorOk ? "said" : "error") : ""} onClick={client.error ? () => client.dismissToast() : undefined}>
       {text}
     </div>
   );

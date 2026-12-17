@@ -25,6 +25,9 @@ let origin = "";
 let server: Server;
 let item: Record<string, any>;
 let reviews: Record<string, unknown>[] = [];
+// Arugula #2369: reads leave out the reviews sent here, as a mirror that
+// hasn't heard of them yet does.
+let lagging = false;
 let timeline: Record<string, unknown>[] = [];
 const writes: { route: string; body: any; auth: string }[] = [];
 let n = 0;
@@ -47,6 +50,7 @@ function fresh() {
   reviews = [{ id: 1, state: "REQUEST_REVIEW", user: { login: "jhgaylor" }, submitted_at: "2026-10-02T23:40:00Z" }];
   timeline = fixture("timeline.json").slice(0, 1);
   writes.length = 0;
+  lagging = false;
   touch();
 }
 
@@ -64,7 +68,7 @@ test.beforeAll(async () => {
         if (u.pathname === "/api/v1/user") return json(res, 200, { id: 1, login: "jhgaylor" });
         if (u.pathname === "/api/v1/user/teams") return json(res, 200, []);
         if (p === "/pulls/84") return json(res, 200, item);
-        if (p === "/pulls/84/reviews") return json(res, 200, reviews);
+        if (p === "/pulls/84/reviews") return json(res, 200, lagging ? reviews.filter((r) => (r.id as number) < 100) : reviews);
         if (p.startsWith("/commits/") && p.endsWith("/status")) return json(res, 200, { state: "success", total_count: 2, statuses: fixture("statuses.json").statuses });
         if (p === "/issues/84/timeline") return json(res, 200, timeline, { "x-total-count": String(timeline.length) });
         return json(res, 404, { message: "not here" });
@@ -125,6 +129,13 @@ test("a pull request opens from the menu; the review asked of you is approved th
   await el.locator("[data-approve-review]").click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({ route: "/pulls/84/reviews", body: { event: "APPROVED", body: "" }, auth: `token ${TOKEN}` });
+  // Arugula #2370: what it did is the page's toast, not a line in the
+  // block, and a click puts it away.
+  const toast = page.locator("#status.said");
+  await expect(toast).toContainText("#84: approved");
+  await expect(el.locator("[data-forge-said]")).toHaveCount(0);
+  await toast.click();
+  await expect(page.locator("#status")).toHaveCount(0);
   // Read back: approved, and no longer asked.
   await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("title", "jhgaylor approved");
   await expect(el.locator('[data-item-avatar][data-ring]')).toHaveCount(0);
@@ -132,6 +143,30 @@ test("a pull request opens from the menu; the review asked of you is approved th
   await el.locator('[data-item-tab="reviews"]').click();
   await expect(el.locator('[data-review="approved"]')).toBeVisible();
   await expect.poll(() => page.evaluate((b) => window.__arugula.client.info(b)?.reason ?? null, block)).toBeNull();
+});
+
+test("your approval shows at once, before the forge's read has it (Arugula #2369)", async ({ page }) => {
+  fresh();
+  lagging = true;
+  const block = await openPr(page);
+  const el = page.locator(`[data-forge-block="${block}"]`);
+  await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("data-ring", /.*/);
+  await el.locator("[data-approve-review]").click();
+  await expect.poll(() => writes.length).toBe(1);
+  // The read after the send lacks it, and the block draws it anyway.
+  await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("title", "jhgaylor approved");
+  await expect(el.locator("[data-item-avatar][data-ring]")).toHaveCount(0);
+  await expect(el.locator("[data-item-next=warn]")).toHaveCount(0);
+  // The toast goes by itself.
+  await expect(page.locator("#status.said")).toContainText("#84: approved");
+  await expect(page.locator("#status")).toHaveCount(0, { timeout: 10_000 });
+  // The forge catches up: one approval, the read's.
+  lagging = false;
+  touch();
+  await el.locator("[data-item-refresh]").click();
+  await el.locator('[data-item-tab="reviews"]').click();
+  await expect(el.locator('[data-review="approved"]')).toHaveCount(1);
+  await expect(el.locator('[data-item-avatar][data-name="jhgaylor"]')).toHaveAttribute("title", "jhgaylor approved");
 });
 
 test("a description is drawn as Markdown, with the status chips and the actions held at the foot", async ({ page }) => {

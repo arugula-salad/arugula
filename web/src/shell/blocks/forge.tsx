@@ -18,11 +18,12 @@
 // text), and says where it's read.
 
 import { render, type ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { CheckState, Draft, Event as ForgeEvent, ForgeState, PaneId, Pr, PrFiles, ReviewEvent, ReviewThreads } from "../../shared/proto";
 import { gateWords, needsWords, yoursWords } from "./merge-gate";
 import { mergeSays } from "./merge-says";
+import { confirmed, sentReview, withMyReview, type MyReview } from "./my-review";
 import { Markdown } from "../../shared/ui/markdown";
 import { askText } from "../../shared/ui/menu";
 import { isNativeIssue, NativeIssueBlock, nativeIssueText, nativeIssueTitle, type NativeIssueState } from "./native-issue";
@@ -193,6 +194,7 @@ const mergeWord = (style: string) => MERGE_WORDS[style] ?? style;
 /** M37: an issue, the agent on it, and a new issue's draft. */
 function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState }) {
   const [busy, setBusy] = useState<string | null>(null);
+  useSaid(client, s);
   const session = client.sessionOfTab(client.tabOfPane(id)?.id ?? -1) ?? null;
   const role = client.role(session);
   const mayWrite = role !== "viewer";
@@ -283,7 +285,6 @@ function IssueBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeSta
             )}
           </BlockError>
         )}
-        {s.said && <p class="ws-said" data-forge-said>{s.said}</p>}
         {issue && it && (
           <ItemBlock
             kind="issue"
@@ -638,13 +639,38 @@ function Drafts({ s }: { s: ForgeState }) {
   );
 }
 
+/** What a write just did (the block's `said`), once, as a toast (Arugula
+ * #2370): every page drawing the block hears it, not what it said before
+ * the page drew it. */
+function useSaid(client: Client, s: ForgeState | null) {
+  const last = useRef<string | null | undefined>(undefined);
+  const said = s?.said ?? null;
+  useEffect(() => {
+    if (!s) return;
+    // After this render: the toast redraws the block (`draw` is a client
+    // subscriber), and a render from inside its effects draws it twice.
+    if (last.current !== undefined && said && said !== last.current) {
+      const text = `#${s.number}: ${said}`;
+      setTimeout(() => client.toast(text, true));
+    }
+    last.current = said;
+  }, [said, !!s]);
+}
+
 function ForgeBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState | null }) {
   if (s?.kind === "issue") return <IssueBlock client={client} id={id} s={s} />;
   return <PrBlock client={client} id={id} s={s} />;
 }
 
-function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState | null }) {
+function PrBlock({ client, id, s: read }: { client: Client; id: PaneId; s: ForgeState | null }) {
   const [busy, setBusy] = useState<string | null>(null);
+  useSaid(client, read);
+  // Arugula #2369: the review you sent, drawn until a read has it.
+  const [sent, setSent] = useState<MyReview | null>(null);
+  useEffect(() => {
+    if (sent && confirmed(read, sent)) setSent(null);
+  }, [read, sent]);
+  const s = withMyReview(read, sent);
   const session = client.sessionOfTab(client.tabOfPane(id)?.id ?? -1) ?? null;
   const role = client.role(session);
   // Writes are the owner's and editors' (they go out with the owner's
@@ -666,12 +692,18 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
   // comments held for it. The strip's Approve and Request changes, for a
   // review asked of you, open it with theirs.
   const [reviewing, setReviewing] = useState<ReviewEvent | null>(null);
+  const sendIt = async (event: ReviewEvent, body?: string) => {
+    const mine = sentReview(read, event);
+    const ok = await call("review", { event, body }, "couldn't review");
+    if (ok) setSent(mine);
+    return ok;
+  };
   const review = async (event: ReviewEvent) => {
     if (event !== "approve") return setReviewing(event);
-    await call("review", { event }, "couldn't review");
+    await sendIt(event);
   };
   const sendReview = async (event: ReviewEvent, body: string) => {
-    if (await call("review", { event, body: body.trim() || undefined }, "couldn't review")) setReviewing(null);
+    if (await sendIt(event, body.trim() || undefined)) setReviewing(null);
   };
   const files: ReviewSource = {
     files: async (since) => {
@@ -778,7 +810,6 @@ function PrBlock({ client, id, s }: { client: Client; id: PaneId; s: ForgeState 
           {s.read_only}
         </p>
       )}
-      {s.said && <p class="ws-said" data-forge-said>{s.said}</p>}
       {pr && it && state && (
         <div class="review-body">
           <ItemBlock

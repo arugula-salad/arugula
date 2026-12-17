@@ -893,6 +893,13 @@ html[data-native-tabs][data-desktop="macos"] .bar {
   color: var(--on-needs);
 }
 
+/* Arugula #2370: a toast, an error's or what went through, goes on a click. */
+#status.error,
+#status.said {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 /* M182: a hosted machine's box waking, asleep, or why it didn't wake:
    its buttons take clicks. */
 #status.wake {
