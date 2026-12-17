@@ -3,7 +3,8 @@
 // pane that waited 5 minutes or more while the page was idle brings a
 // toast when they come back, "This waited N min for you. Get this on your
 // phone", whose Sign in is the one-click cloud join, then a QR code for the
-// phone. Once a day at most, and never on a joined machine, where
+// phone; asked for at the machine, it turns typing from the phone on, and
+// a page the daemon refuses that from says how (Arugula #2320). Once a day at most, and never on a joined machine, where
 // push-device's toast keeps quiet too. Time is the page's clock, moved on
 // (Playwright's `clock`): the pane's wait is the daemon's own. The cloud's
 // answers are stood in for, as welcome.spec.ts does. Signed in, the first
@@ -123,12 +124,15 @@ test("a pane waited while the page was idle: the offer on return wraps at 360px,
   const code = "ABCDE-FGHJK.MNPQ-RSTV-WXYZ-0123";
   const pending = { code, approve: `${url}/#join=${code}`, expires_ms: t + 60 * MIN };
   let state: "none" | "pending" | "joined" = "none";
-  let asked: unknown = null;
+  const asked: unknown[] = [];
   const control = () => ({ url, ...(state === "pending" ? { pending } : state === "joined" ? { joined: url } : {}) });
   await page.route(/\/api\/setup(\/control)?(\?.*)?$/, async (r) => {
     const u = new URL(r.request().url());
     if (u.pathname === "/api/setup/control") {
-      asked = r.request().postDataJSON();
+      const body = r.request().postDataJSON() as { remote_input?: boolean };
+      asked.push(body);
+      // Joined already, the daemon only sets typing (at the machine).
+      if (body.remote_input !== undefined) return r.fulfill({ json: { url, joined: url } });
       state = "pending";
       return r.fulfill({ json: { pending } });
     }
@@ -137,18 +141,22 @@ test("a pane waited while the page was idle: the offer on return wraps at 360px,
   await context.route(`${url}/**`, (r) => r.fulfill({ body: "Arugula cloud" }));
   const tab = context.waitForEvent("page");
   await offer(page).locator("[data-hint-act]").click();
-  await expect.poll(() => asked).toEqual({ url });
+  await expect.poll(() => asked).toEqual([{ url }]);
   await expect.poll(async () => (await tab).url()).toBe(pending.approve);
   const signing = page.locator("[data-phone-signin]");
   await expect(signing).toContainText("Signing in");
   await expect(signing).toContainText("Finish in your browser. This page carries on by itself.");
   await expect(offer(page)).toHaveCount(0);
 
-  // Added there: the phone's QR code, for the app, and what the phone can do.
+  // Added there: the phone's QR code, for the app, and what the phone can
+  // do. Asked for at the machine, it's the owner's yes: it turns typing
+  // from the phone on (Arugula #2320).
   state = "joined";
   const qr = page.locator("[data-phone-qr]");
   await expect(qr).toContainText("Open Arugula on your phone", { timeout: 10_000 });
-  await expect(qr).toContainText("To answer and type from it, run arugulad sharing remote-input on here");
+  expect(asked).toEqual([{ url }, { remote_input: true }]);
+  await expect(qr).toContainText("This turned on typing from your phone: you can answer this pane's prompt there");
+  await expect(qr).toContainText("arugulad sharing remote-input off here turns it off");
   await expect(qr.getByRole("img", { name: "QR code for https://app.arugula.io" })).toBeVisible();
   await expect(qr).toContainText("app.arugula.io");
   await qr.locator("[data-phone-done]").click();
@@ -193,6 +201,13 @@ test("signed in, a prompt already waiting as the page opens gets the phone's QR 
   await openFresh(page, true);
   const url = "https://control.arugula.io";
   await page.route(/\/api\/setup(\?.*)?$/, (r) => r.fulfill({ json: { control: { url, joined: url } } }));
+  // A page the daemon doesn't take typing from (not at the machine): it
+  // refuses, and the card says the phone watches, and how to type.
+  let typing: unknown = null;
+  await page.route(/\/api\/setup\/control$/, (r) => {
+    typing = r.request().postDataJSON();
+    return r.fulfill({ status: 403, json: { error: "whether people may type here through Arugula cloud is set on the machine itself" } });
+  });
   await expect(joinedOffer(page)).toContainText("Answer these from your phone too");
   await expect(page.locator('[data-hint="push-device"]')).toHaveCount(0);
 
@@ -206,6 +221,9 @@ test("signed in, a prompt already waiting as the page opens gets the phone's QR 
   const qr = page.locator("[data-phone-qr]");
   await expect(qr).toContainText("Open Arugula on your phone");
   await expect(qr.getByRole("img", { name: "QR code for https://app.arugula.io" })).toBeVisible();
+  expect(typing).toEqual({ remote_input: true });
+  await expect(qr).toContainText("there to watch");
+  await expect(qr).toContainText("To answer and type from it, turn typing on at the machine: arugulad sharing remote-input on.");
   await expect(page.locator("[data-phone-signin]")).toHaveCount(0);
   await qr.locator("[data-phone-done]").click();
   await expect(qr).toHaveCount(0);

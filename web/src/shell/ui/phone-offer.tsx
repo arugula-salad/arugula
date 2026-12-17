@@ -2,8 +2,11 @@
 // 4b): the one-click cloud join Getting started does (#2626), in a tab of
 // its own where they click Add, and this page carries on by itself: once
 // the daemon says joined, a QR code for the app, to open it on the phone.
-// The phone watches until the owner turns remote typing on here (Arugula
-// #2320); the card says how.
+// Asked for at the machine, it's the owner's yes to typing from the phone:
+// once joined to their own account, it turns remote typing on (Arugula
+// #2320), which the daemon takes only from someone at the machine, and the
+// card says so. A team's machine, or a page that isn't at the machine,
+// stays as it was: the phone watches, and the card says how to type.
 
 import { opPath } from "../ops";
 import type { Client } from "../client";
@@ -18,7 +21,7 @@ const CONTROL = "https://control.arugula.io";
 const APP = "https://app.arugula.io";
 const POLL_MS = 2000;
 
-type Step = { at: "signing"; approve?: string; error?: string } | { at: "phone"; url: string; team: boolean };
+type Step = { at: "signing"; approve?: string; error?: string } | { at: "phone"; url: string; team: boolean; typing: boolean };
 
 let step: Step | null = null;
 let polling = 0;
@@ -38,12 +41,26 @@ async function control(): Promise<Control | null> {
   return r?.ok ? (((await r.json().catch(() => null)) as { control?: Control } | null)?.control ?? null) : null;
 }
 
-function joined(c: Control) {
+/** Turns typing through Arugula cloud on, as the machine's owner said by
+ * asking for the phone here: refused (false) unless this page is at the
+ * machine. */
+async function typeFromPhone(): Promise<boolean> {
+  const r = await fetch(opPath("setup.control"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ remote_input: true }),
+  }).catch(() => null);
+  return !!r?.ok;
+}
+
+async function joined(c: Control) {
   clearInterval(polling);
   refreshControlState();
   if (!forPhone) return set(null);
   const url = !c.url || c.url === CONTROL ? APP : new URL(c.joined ?? c.url).origin;
-  set({ at: "phone", url, team: !!c.team });
+  const team = !!c.team;
+  const typing = !team && (await typeFromPhone());
+  set({ at: "phone", url, team, typing });
 }
 
 /** Sign in: join this machine, in a tab where they click Add. The tab is
@@ -105,7 +122,7 @@ export function signupLink(approve: string): string {
 export async function showPhone(client: Client) {
   clearInterval(polling);
   forPhone = true;
-  if (client.e2e) return set({ at: "phone", url: location.origin, team: false });
+  if (client.e2e) return set({ at: "phone", url: location.origin, team: false, typing: false });
   const c = await control();
   if (c?.joined) joined(c);
 }
@@ -156,10 +173,16 @@ export function PhoneOfferLayer() {
       <p class="start-dim">
         {s.team ? (
           "Scan this, then sign in with the same account. This pane is there to watch, and your phone tells you when the next one waits."
+        ) : s.typing ? (
+          <>
+            Scan this, then sign in with the same account. This turned on typing from your phone: you can answer this pane's prompt there, and
+            your phone tells you when the next one waits. <code>arugulad sharing remote-input off</code> here turns it off.
+          </>
         ) : (
           <>
-            Scan this, then sign in with the same account. This pane and its prompt are there, and your phone tells you when the next one waits. To
-            answer and type from it, run <code>arugulad sharing remote-input on</code> here; Settings › Machines shows which way it is.
+            Scan this, then sign in with the same account. This pane and its prompt are there to watch, and your phone tells you when the next one
+            waits. To answer and type from it, turn typing on at the machine: <code>arugulad sharing remote-input on</code>. Settings › Machines shows
+            which way it is.
           </>
         )}
       </p>
