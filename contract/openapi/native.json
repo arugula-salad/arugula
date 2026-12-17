@@ -9094,7 +9094,7 @@
               }
             ],
             "default": null,
-            "description": "What an agent session proposes (`ask:prp_…`, Arugula #1278): its\nchoices are [`APPROVE`] and [`DENY`]. None for any other ask."
+            "description": "What an agent session proposes (`ask:prp_…`, Arugula #1278): its\nchoices are [`APPROVE`] and [`DENY`], and a guided session's card's\n[`DISMISS`] too. None for any other ask."
           },
           "question": {
             "type": "string"
