@@ -386,8 +386,9 @@ impl Person {
 }
 
 /// Alex (account `a1`) owns the machine; Bea, Cy and Dee are in Alex's
-/// team `t1` (Bea and Dee with phones); `t2` claims Alex founded it, but
-/// someone else signed its roster.
+/// team `t1` (Bea and Dee with phones); `t2`'s roster, as control sends
+/// it, has no owner, so it isn't well formed (a machine takes a roster on
+/// control's word, Arugula #2334, but not one of those).
 struct World {
     fake: Shared,
     url: String,
@@ -431,10 +432,9 @@ fn world_where(dee_role: TeamRole) -> World {
     for p in [&bea, &cy, &dee] {
         certs.insert(p.account.into(), (vec![p.root.clone()], vec![]));
     }
-    let (mallory, _) = device("m1");
     let mut forged = roster.clone();
     forged.team = "t2".into();
-    forged.sign_with(&mallory);
+    forged.members.retain(|m| m.role != TeamRole::Owner);
 
     let fake: Shared = Arc::new(Mutex::new(Fake {
         own: vec![alex_root.clone(), daemon_cert.clone()],
@@ -508,7 +508,7 @@ fn team_pins_make_members_nameable_and_delivery_is_what_control_did() {
     let (status, r) = invite(&d, json!({ "session": session, "who": "bea" }));
     assert_eq!(status, 404, "{r}");
 
-    // A pin whose roster doesn't check out: still nobody.
+    // A pin whose roster isn't well formed: still nobody.
     let r = d.post("/api/team-pins", json!({ "pins": { "t2": w.pin() } }));
     assert_eq!(r["checked"], json!([]), "{r}");
     let (status, _) = invite(&d, json!({ "session": session, "who": "bea" }));

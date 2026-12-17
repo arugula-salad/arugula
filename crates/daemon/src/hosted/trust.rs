@@ -87,15 +87,7 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
             let r = roster.context("a team's project came without its roster")?;
             ensure!(r.team == pin.team && r.well_formed(), "the team's roster isn't well formed");
             let trust = Trust { account: pin.founder.clone(), root: pin.founder_root.clone() };
-            let team = InTeam {
-                pin,
-                roster: Some(r),
-                certs: Default::default(),
-                former: Default::default(),
-                names: Default::default(),
-                locked,
-                lock: None,
-            };
+            let team = InTeam { pin, roster: Some(r), names: Default::default(), locked };
             (team.pin.founder.clone(), trust, Some(team))
         }
         Some(Owner::Account(id)) => {
@@ -135,7 +127,6 @@ pub fn saved_from(got: hosted::Enrollment, keys: &DeviceKeys, prev: Option<&Save
         certs: vec![],
         revocations: vec![],
         kind: MachineKind::Hosted(HostedPin { cert, delegation, closed, purpose, team, passkey_logs, passkey_origins }),
-        seen: Default::default(),
         peers: Default::default(),
         shared_teams: Default::default(),
         held_teams: Default::default(),
