@@ -35,7 +35,7 @@ import { platformFetch } from "../shared/maintenance";
 import { needAge } from "../shared/needs-you";
 import type { Ask } from "../shared/ask";
 import { clock, todoReceipt } from "../shared/chat/ask-card";
-import { GuidedCardBody } from "../shared/chat/guided-card";
+import { GuidedCardBody, type GuidedChoice } from "../shared/chat/guided-card";
 import type { GuidedFile } from "../shared/proto";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { act, kindOf, readableCommand, reasonOf, whatItDoes } from "../shell/fleet-model";
@@ -447,10 +447,10 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
 
   /** A guided session's card (Arugula #2243), filed or put off from its
    * row's body: what's refused stays on the card, in its words. */
-  async function fileGuided(i: InboxItem, choice: "Approve" | "Deny", file?: GuidedFile) {
+  async function fileGuided(i: InboxItem, choice: GuidedChoice, file?: GuidedFile) {
     await answerItem(i.id, choice, undefined, file);
     reloadInbox();
-    answered(i, await receiptOf(i, choice === "Approve" ? "Filed" : "Put off"));
+    answered(i, await receiptOf(i, choice === "Approve" ? "Filed" : choice === "Dismiss" ? "Dismissed" : "Put off"));
     setOpen(null);
   }
 
@@ -612,7 +612,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
         actions={form && p ? { answer: (content) => void answerForm(i, p, form, "answer", content), decline: () => void answerForm(i, p, form, "deny") } : undefined}
         keyed={keyed}
         data-inbox-item={i.id}
-        children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
+        children={guided ? <GuidedCardBody c={guided} state="open" mine={!forTeammate(i, me)} dismiss={!!i.answer?.options.includes("Dismiss")} answer={(choice, file) => fileGuided(i, choice, file)} /> : undefined}
         data-inbox-kind={i.kind}
         extra={
           guided ? undefined : extra ? (

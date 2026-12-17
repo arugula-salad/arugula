@@ -123,6 +123,7 @@ export function filedWords(c: GuidedCard, state: string): string {
   const failed = c.rows.filter((r) => r.filed?.error);
   const on = c.filed_on?.title ?? c.board?.title;
   if (state === "denied") return "Not filed: the summary is on its issue";
+  if (state === "dismissed") return "Dismissed: nothing filed or posted";
   if (!made.length && !failed.length) return "Nothing filed";
   const filed = `Filed ${made.length === 1 ? "1 row" : `${made.length} rows`}${on ? ` on ${on}` : ""}`;
   return failed.length ? `${filed}; ${failed.length} not filed` : filed;

@@ -1748,7 +1748,8 @@ mine: boolean,
 session: string | null, 
 /**
  * What an agent session proposes (`ask:prp_…`, Arugula #1278): its
- * choices are [`APPROVE`] and [`DENY`]. None for any other ask.
+ * choices are [`APPROVE`] and [`DENY`], and a guided session's card's
+ * [`DISMISS`] too. None for any other ask.
  */
 proposal: ChatProposal | null, };
 
@@ -4661,7 +4662,8 @@ room: string, seq: number,
  */
 rows: number, 
 /**
- * `open`, `approved` (rows filed), `denied` or `failed`.
+ * `open`, `approved` (rows filed), `denied`, `dismissed` (nothing filed
+ * or posted, Arugula #2355) or `failed`.
  */
 state: string, };
 
