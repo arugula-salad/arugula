@@ -92,7 +92,12 @@ terminal traffic is TLS to the relay.
   #2320). Hosted workspaces enroll another way and aren't touched by
   either. `POST /api/setup/control`
   takes `remote_input` only at the machine and refuses it through control
-  or the tailnet (`Cx::at_the_machine`).
+  or the tailnet (`Cx::at_the_machine`), joined or not. The phone offer
+  (*Get this on your phone*) sends `remote_input: true` once a join to the
+  owner's own account lands: asked for at the machine, it's the owner's
+  yes to typing from their phone, and its card says it turned it on. A
+  team's machine, or a page the daemon refuses it from, stays as it was,
+  and the card says how to turn it on (`web/src/shell/ui/phone-offer.tsx`).
   The machine menu says which way it is (`/api/host`'s
   `features.remote_input`), and so does Settings, under Remote sessions.
 - **A team's members, roles, invites and lock are control's** (#1005). An

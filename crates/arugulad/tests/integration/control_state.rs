@@ -329,3 +329,63 @@ fn joining_sets_whether_people_may_type_here() {
     assert_eq!(arugula_proto::sharing::remote_input_said(&fresh), None);
     let _ = std::fs::remove_dir_all(&fresh);
 }
+
+/// Arugula #2320: "Get this on your phone", asked for at a machine that
+/// joined its owner's account, is the owner's yes to typing from the
+/// phone. The phone offer sends `remote_input: true` once the join lands,
+/// which turns typing through Arugula cloud on and starts no join; the
+/// same ask from the owner over the tailnet, or from an agent, is refused
+/// and leaves it off.
+#[test]
+fn the_phone_offer_at_a_joined_machine_turns_typing_on() {
+    let fake = Fake::default();
+    let (_rt, url) = serve(fake.clone());
+    let d = arugulad!("ctlphone")
+        .no_provider()
+        .args(["--owner", "me@example.com", "--tailscale-socket", "/nonexistent/sock", "--control", &url])
+        .wait_secs(30)
+        .start();
+    // As a join nobody answered lands.
+    arugula_proto::sharing::set_remote_input(&d.state, false).unwrap();
+    enroll(&d.state, &url, &fake);
+    d.wait_for("joined", || state(&d)["state"] == "joined");
+    let typing = || d.get("/api/host")["features"]["remote_input"].clone();
+    assert_eq!(typing(), false);
+    let ask = json!({ "remote_input": true }).to_string();
+
+    // The owner over the tailnet: refused.
+    let (status, _, body) = d.tcp(
+        "POST",
+        "/api/setup/control",
+        &[("tailscale-user-login", "me@example.com"), ("Content-Type", "application/json")],
+        Some(&ask),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(typing(), false);
+    // An agent on the machine: refused.
+    let bearer = d.bearer();
+    let (status, _, body) = d.tcp(
+        "POST",
+        "/api/setup/control",
+        &[("authorization", bearer.as_str()), ("Content-Type", "application/json"), ("x-arugula-agent", "claude")],
+        Some(&ask),
+    );
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("set on the machine itself"), "{body}");
+    assert_eq!(typing(), false);
+
+    // The owner's own page on loopback: on, and still joined, no new join.
+    let (status, _, body) = d.tcp(
+        "POST",
+        "/api/setup/control",
+        &[("authorization", bearer.as_str()), ("Content-Type", "application/json")],
+        Some(&ask),
+    );
+    assert_eq!(status, 200, "{body}");
+    let v: Value = serde_json::from_str(&body).unwrap();
+    assert!(v["pending"].is_null(), "no join started: {v}");
+    assert_eq!(v["joined"], url.as_str(), "{v}");
+    assert_eq!(typing(), true);
+    assert_eq!(arugula_proto::sharing::remote_input_said(&d.state), Some(true));
+    assert_eq!(state(&d)["state"], "joined");
+}
