@@ -2,7 +2,8 @@
 // (shared/kit/win.ts), and nothing it's in scrolls sideways while it plays.
 // A board's done count going up blooms its ledger row, at a desktop's width
 // and a narrow window's (one column); a phone's Overview draws boards as
-// tiles, which don't bloom, so there Needs you cleared to zero is the win.
+// tiles, which don't bloom, so there Needs you cleared to zero is the win
+// (its list clips sideways, so it never scrolled: a guard, not the bug).
 // On the Overview's fixture (./overview-fixture.ts), with Launch's views
 // read again on a resync.
 import { expect, test, type Page } from "@playwright/test";
@@ -21,14 +22,15 @@ function oneMoreDone() {
   return v;
 }
 
-/** From now on, each frame: every box `won` is in, up to the page, that's wider inside than it shows (`tag.class scrollWidth>clientWidth`). */
+/** From now on, each frame: every box `won` is in, up to the page, that can scroll sideways and is wider inside than it shows (`tag.class scrollWidth>clientWidth`): a scrollbar across. A box that lets what's in it spill, or clips it (Needs you, #2253), shows none of its own. */
 async function watchWidths(page: Page, won: string) {
   await page.evaluate((won) => {
     const w = window as unknown as { __wide: string[] };
     w.__wide = [];
     const frame = () => {
       for (let el = document.querySelector(won)?.parentElement ?? null; el; el = el.parentElement)
-        if (el.scrollWidth > el.clientWidth) w.__wide.push(`${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
+        if ((el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowX)) && el.scrollWidth > el.clientWidth)
+          w.__wide.push(`${el.tagName.toLowerCase()}.${el.className} ${el.scrollWidth}>${el.clientWidth}`);
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
