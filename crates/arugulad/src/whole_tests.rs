@@ -144,7 +144,9 @@ fn every_tool_a_recipe_names_is_granted() {
 /// (#2167), `leave_call` when the call asks to hang up (#2230), a
 /// request for after the call, never done during it (#2239), and a new
 /// lead's `repo` when its board has no rows in one (#2274), and a board
-/// ask raised in `staff` only by its link, when it brings it up (#2192).
+/// ask raised in `staff` only by its link, when it brings it up (#2192),
+/// and a hand-off's reply that needn't repeat a card its talker says
+/// (#2331).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -152,7 +154,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("c27dfd1af26030e22ca3c39e4fe33f0839680a7ee171f4a4a990cd2d853d3425", 51598)
+        ("e6697a8041a3e88489a65d88904f7598daace3d09677c8c86cd2ce85e2cd003c", 51792)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));

@@ -1788,6 +1788,8 @@ pub(crate) async fn deliver(app: &impl Daemon, m: &AgentMention) -> OpAnswer {
             f(app.state_dir(), &w.id);
         }
         app.settled(&w.id).await;
+        // A call its session's character is on says what started (Arugula #2331).
+        crate::calls::cards::answered(app.state_dir(), &w.id, &m.text);
     }
     let key = MentionKey::of(m).text();
     let now = arugula_e2e::now_ms();

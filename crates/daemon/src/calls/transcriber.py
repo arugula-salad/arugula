@@ -52,8 +52,9 @@ the VAD heard little.
 
 In: `join` {url, token, hint, paused, stt}; `stop`; and for a talker,
 `talker.start`, `talker.pack`, `talker.stop`, `talker.read.done`, `talker.act.done`,
-`talker.say`, `talker.voice`, `talker.leave`, `talker.guided` and
-`talker.guided.done` (below).
+`talker.say`, `talker.voice`, `talker.leave`, `talker.guided`,
+`talker.guided.done`, and `talker.cards` and `talker.card` (the cards its
+character's session raised for people on the call, #2331; below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read`,
 `talker.act` (a request handed to the character's session, #2006), whose
@@ -953,6 +954,10 @@ async def main():
                 t.talker.guided_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
                 asyncio.ensure_future(t.talker.relayed(str(msg["text"]), msg.get("seq")))
+            elif kind == "talker.cards" and t.talker:
+                t.talker.cards_told(msg)
+            elif kind == "talker.card" and t.talker:
+                t.talker.card_told(msg)
             elif kind == "talker.leave" and t.talker:
                 asyncio.ensure_future(t.talker.part(bool(msg.get("end"))))
             elif kind == "talker.voice" and msg.get("voice"):

@@ -105,6 +105,11 @@ character (aru-145). This record sets the shape the build follows.
   stops, or goes straight into the spoken reply. Push-to-ask always works
   too. The talker never speaks unprompted and stops when anyone talks over
   it. Speech is untrusted input: it never authorises an action by itself.
+  Amended (Arugula #2331, 2026-12-16): it speaks unprompted for one thing,
+  a card its character's session raised for someone on the call. It says
+  the card at the next gap in the talk, once more after a quiet spell,
+  and what started once it's answered. That came from Jake's call of Dec
+  16, where Jake and the chief of staff each waited on the other.
 - **One talker per call.** Several characters on one call, routed by name,
   come later.
 - **The talker runs on team machines**, so the decrypted audio stays on

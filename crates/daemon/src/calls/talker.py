@@ -110,6 +110,19 @@ the current and next step (`guided_view`), outside the cached pack since
 it moves. Alone with it, a remark that asks nothing gets no answer. Its
 questions and answers go in the session's log (`Talker.logged`).
 
+A card the character's session raised for someone on the call (#2331: an
+approval card, a to-do or a board ask) comes as `talker.card` {id, kind,
+text, for, state: open}: said at the next gap with no lead-in
+(`CARD_SAY`), and again once (`CARD_AGAIN`) if it still waits after
+`CARD_QUIET_S` of nobody talking. Its answer comes as `talker.card`
+{id, state: answered, said} (said: what started) and its withdrawal as
+{id, state: gone}: either drops it, so it's never said again. A talker
+coming on is told the cards already open (`talker.cards` {cards}), and says
+only those raised as it joined (`new`). "What are you waiting on?" is
+answered from the open cards with no LLM call or hand-off
+(`Talker.waiting_on`), and every other turn's prompt lists them, outside
+the cached pack since they change. Only the daemon tells it of cards.
+
 It plays a soft two-note chime (`tone`, made here) when it joins the call
 and when it leaves it (#2058), on its own track, so people hear it come
 and go.
@@ -257,6 +270,27 @@ LATE_SAID = 0.7
 LATE_LEAD = "{name}, on your earlier question:"
 # The hand-offs whose answers it keeps track of, newest.
 ASKS_KEPT = 8
+# A card waiting on someone on the call (#2331), as it's said: `{you}` is
+# "you", or the name of whom it's for; `{your}`, "your" or "Aaron's".
+CARD_SAY = {
+    "approval": "There's a card for {you} in chat: {text}. Approve it there.",
+    "todo": "There's a to-do for {you} in chat: {text}.",
+    "ask": "There's a question for {you} on the board: {text}. Answer it there.",
+}
+# Said once more, short, after `CARD_QUIET_S` with nobody talking.
+CARD_AGAIN = "Still waiting on {your} card: {text}."
+CARD_QUIET_S = 90.0
+# How often it looks for a card to say again.
+CARD_EVERY_S = 5.0
+# Its answer to "what are you waiting on?" while cards are open.
+CARD_WAITING = "I'm waiting on {your} card: {text}."
+CARD_WAITING_MORE = "I'm waiting on {n} cards: {texts}."
+CARDS_SAID = 3
+WAITING_ASK = re.compile(
+    r"\b(?:what are you waiting (?:on|for)|what do you need from me|are you (?:still )?waiting"
+    r"|are you (?:still )?working on (?:it|that|this)|still working on (?:it|that|this)|hows it going|how is it going"
+    r"|im waiting on you|i am waiting on you|is anything waiting on me|whats waiting on me|what is waiting on me)\b"
+)
 # Words too common to say what a line is about (`about`).
 COMMON = {
     "about", "after", "again", "also", "back", "been", "before", "being", "could", "does", "doing", "done", "down",
@@ -2332,6 +2366,11 @@ class Talker:
         self.turn_key, self.turn_ms = "", 0  # the turn being answered's, for its log (`logged`)
         self.turn_speaker = None  # and who said it (#2258)
         self.logging = None  # the last `logged`, going in on its own
+        # The cards waiting on people on the call (#2331), as the daemon
+        # told them, by id: {id, kind, text, for, told, told_at}; and its
+        # look for one to say again, while any is open.
+        self.cards = {}
+        self.reminding = None
 
     # -- its own connection, to speak --
 
@@ -2702,7 +2741,9 @@ class Talker:
         guided = f"\n\nGUIDED SESSION, now:\n{guided_view(self.guided)}" if self.guiding() else ""
         if guided:
             form = f"{form} {GUIDED_FORM}"
-        return f'{self.window.render()}{guided}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}{note}\n\n{form}'
+        # The cards waiting now (#2331): they change, so they're here too.
+        cards = f"\n\nOPEN CARDS, waiting on people on the call:\n{self.cards_view()}" if self.cards else ""
+        return f'{self.window.render()}{guided}{cards}{CURRENT}, from {self.label(who, name)}:\n"{text}"{push}{note}\n\n{form}'
 
     def given(self, read=""):
         """What a fact it says may rest on (#2125), as `plain_words`: the
@@ -2711,7 +2752,7 @@ class Talker:
         mine = f'{self.name} (you): "'
         said = [line for line in self.window.lines if not line.startswith(mine)]
         guided = guided_view(self.guided) if self.guiding() else ""
-        return plain_words("\n".join([self.pack, guided, *said, read]))
+        return plain_words("\n".join([self.pack, guided, self.cards_view(), *said, read]))
 
     def one_on_one(self):
         """Whether the call is one person and the talker (#2094), from its
@@ -2945,8 +2986,10 @@ class Talker:
             self.turn_key, self.turn_ms = f"{who.get('id', '')}:{at or now_ms()}", at or now_ms()
             self.turn_speaker = speaker_of_line(who, name)
             answer = self.where(text) if self.guiding() else None
+            if answer is None:
+                answer = self.waiting_on(text)  # from its open cards (#2331)
             if answer is not None:
-                # From the script, at once: never handed on (#2242).
+                # From the script or its cards, at once: never handed on (#2242).
                 self.window.add(self.label(who, name), text)
                 await self.line(answer)
                 self.gate.answered(who.get("id", ""))
@@ -3133,14 +3176,18 @@ class Talker:
         """Nobody talking, for a while, and the talker not answering."""
         return not self.talking and self.now() - self.last_voice >= GAP_S and not self.replying.locked()
 
-    async def later(self, text, wait=LATER_WAIT_S, poll=0.1, asked=None, news=False):
+    async def later(self, text, wait=LATER_WAIT_S, poll=0.1, asked=None, news=False, card=None):
         """Say `text` (`talker.say`) at the next gap in the talk, as much of
         it as still fits the talk (`fit`, #2218), with any others waiting
         for that gap (`catch_up`); after `wait` without one, leave it to the
         thread. `asked`: the hand-off it's about, when it's known; else the
         one it answers best (`ask_of`). `news`: said however late, as it's
-        in no thread. Whether any of it was said."""
-        mine = {"text": text, "asked": asked or self.ask_of(text), "news": news, "said": None}
+        in no thread. `card`: a card's line (#2331), the card's id, or ""
+        for its answer: said as it is, with no lead-in, and a card's only
+        while it's still open. Whether any of it was said."""
+        if card is not None:
+            asked, news = {"name": "", "said": "", "n": len(self.talk) - 1, "seq": None, "answered": True}, True
+        mine = {"text": text, "asked": asked or self.ask_of(text), "news": news, "said": None, "card": card}
         self.waiting.append(mine)
         until = self.now() + wait
         try:
@@ -3205,6 +3252,13 @@ class Talker:
         (#2319); else none. None of one that's been said since it was
         asked. As (lead, sentences), or None."""
         asked, skip = w["asked"], self.names_said()
+        card = w.get("card")
+        if card is not None:  # a card's line, or its answer (#2331)
+            if card and card not in self.cards:
+                log("a card answered before it was said: not said")
+                return None
+            done, rest = sentences(w["text"].strip() + " ")
+            return "", done + ([rest.strip()] if rest.strip() else [])
         since = self.talk[asked["n"] + 1 :]
         theirs = [t for mine, t in since if not mine]
         news = about(w["text"], skip)
@@ -3645,6 +3699,102 @@ class Talker:
         todo = cur if (cur.get("state") or "open") == "open" else after
         return step_line(todo, see=True) if todo else GUIDED_LAST
 
+    # -- the cards waiting on people on the call (#2331) --
+
+    def cards_told(self, msg):
+        """`talker.cards`: the cards open as it came on. Only those raised
+        as it joined (`new`) are said; the rest wait to be asked about."""
+        for c in msg.get("cards") or []:
+            if c.get("id") and c.get("text"):
+                self.carded(c, say=bool(c.get("new")))
+
+    def card_told(self, msg):
+        """`talker.card`: a card raised (`open`), answered (`answered`,
+        with what to say of it) or withdrawn (`gone`)."""
+        cid, state = msg.get("id"), msg.get("state")
+        if not cid:
+            return
+        if state == "open":
+            if msg.get("text"):
+                self.carded(msg, say=True)
+            return
+        if self.cards.pop(cid, None) is None:
+            return
+        said = msg.get("said") if state == "answered" else None
+        log(f"a card {state}" + (": its answer said" if said else ""))
+        if said:
+            asyncio.ensure_future(self.later(str(said), card=""))
+
+    def carded(self, c, say):
+        kept = self.cards.get(c["id"])
+        if kept is None:
+            kept = self.cards[c["id"]] = {"told": 0, "told_at": 0.0}
+        kept.update(id=c["id"], kind=c.get("kind") or "approval", text=str(c["text"]).strip().rstrip("."),
+                    who=c.get("for") or "")
+        if say and not kept["told"]:
+            asyncio.ensure_future(self.say_card(c["id"]))
+        if self.reminding is None:
+            self.reminding = asyncio.ensure_future(self.remind())
+
+    def card_line(self, form, c, **more):
+        """`form` said of card `c`: "?." is "?"."""
+        who = c["who"]
+        said = form.format(you=who or "you", your=f"{who}'s" if who else "your", text=c["text"], **more)
+        return re.sub(r"([?!])\.", r"\1", said)
+
+    async def say_card(self, cid, again=False):
+        """Say card `cid` at the next gap (`CARD_SAY`), or once more
+        (`CARD_AGAIN`), while it's open."""
+        c = self.cards.get(cid)
+        if c is None:
+            return
+        c["told"] += 1
+        c["told_at"] = self.now()
+        line = self.card_line(CARD_AGAIN if again else CARD_SAY.get(c["kind"], CARD_SAY["approval"]), c)
+        log("a card said again" if again else f"a card ({c['kind']}) for {'its owner' if not c['who'] else 'another'}")
+        if await self.later(line, card=cid) and cid in self.cards:
+            self.cards[cid]["told_at"] = self.now()
+
+    async def remind(self, every=CARD_EVERY_S):
+        """While cards are open, say each one said once again, once, after
+        `CARD_QUIET_S` with nobody talking and since it was said."""
+        try:
+            while self.cards:
+                await asyncio.sleep(every)
+                self.remind_now()
+        finally:
+            self.reminding = None
+
+    def remind_now(self):
+        now = self.now()
+        for c in list(self.cards.values()):
+            quiet = min(now - self.last_voice, now - c["told_at"])
+            if c["told"] == 1 and quiet >= CARD_QUIET_S and self.gap():
+                asyncio.ensure_future(self.say_card(c["id"], again=True))
+
+    def cards_view(self):
+        """The open cards, a line each, for its prompt and what a fact may
+        rest on."""
+        return "\n".join(
+            f"- for {c['who'] or 'the owner'} ({c['kind']}): {c['text']}" for c in self.cards.values()
+        )
+
+    def waiting_on(self, text):
+        """The answer to "what are you waiting on?" or "are you still
+        working on it?" from the open cards, with no LLM call or hand-off
+        (#2331), or None: no card is open, or it's any other turn."""
+        if not self.cards:
+            return None
+        skip = self.names_said()
+        said = " ".join(w for w in words(text.replace("’", "'")) if w not in skip).replace("'", "")
+        if len(said.split()) > ASK_WORDS or not WAITING_ASK.search(said):
+            return None
+        cards = list(self.cards.values())
+        if len(cards) == 1:
+            return self.card_line(CARD_WAITING, cards[0])
+        shown = [c["text"] if not c["who"] else f"{c['text']}, for {c['who']}" for c in cards[-CARDS_SAID:]]
+        return re.sub(r"([?!])\.", r"\1", CARD_WAITING_MORE.format(n=len(cards), texts="; ".join(shown)))
+
     def logged(self, question, answer):
         """A question asked in a guided session and its answer, in its
         log for the after-call card (#2242), named by the turn: left to
@@ -3840,6 +3990,7 @@ def _tests():
     _no_model_tests()
     _handed_out_tests()
     _relayed_tests()
+    _card_tests()
     _fade_tests()
     _voice_tests()
     _text_only_tests()
@@ -5554,6 +5705,113 @@ def _relayed_tests():
 
     asyncio.run(run())
     asyncio.run(twice())
+
+
+def _card_tests():
+    """A card its session raised for someone on the call (#2331: Jake's call
+    of Dec 16, where Chief's card waited while Jake waited on Chief, and he
+    asked three times) is said at the next gap, again once after a quiet
+    spell, dropped when it's answered anywhere, and "what are you waiting
+    on?" is answered from it at once."""
+
+    def items(out):
+        return [m["item"]["text"] for m in out if m.get("type") == "item"]
+
+    def talker(clock):
+        out = []
+        llm = FakeLlm()
+        t = Talker({"name": "Chief", "character": "chr_1", "owner": "acc_j"}, llm, FakeSpeaker(), out.append,
+                   now=lambda: clock[0])
+        return t, out, llm
+
+    card = {"type": "talker.card", "id": "prp_c44e", "kind": "approval", "text": "start an agent on #2330",
+            "for": "", "state": "open"}
+
+    async def said():
+        clock = [0.0]
+        t, out, _ = talker(clock)
+        # People talked since the last line: still said plainly, no lead-in.
+        t.talk += [(False, "Jake: something else"), (False, "Aaron: and more")]
+        clock[0] += GAP_S
+        t.card_told(dict(card))
+        await asyncio.sleep(0.3)
+        assert items(out) == ["There's a card for you in chat: start an agent on #2330. Approve it there."], items(out)
+        # Asked about it: answered from the card, no LLM call, no hand-off.
+        out.clear()
+        jake = {"kind": "account", "id": "acc_j"}
+        clock[0] += GAP_S
+        await t.heard(jake, "Jake", "Chief, what are you waiting on?")
+        assert items(out)[-1] == "I'm waiting on your card: start an agent on #2330.", items(out)
+        assert not [m for m in out if m.get("type") == "talker.act"], out
+        out.clear()
+        clock[0] += GAP_S
+        await t.heard(jake, "Jake", "Chief, are you still working on that?")
+        assert items(out)[-1] == "I'm waiting on your card: start an agent on #2330.", items(out)
+        assert t.waiting_on("Chief, what's on the board today?") is None
+        assert "start an agent on #2330" in t.prompt(jake, "Jake", "Chief, anything else?", "name")
+        # A quiet spell: said once more, short, and never a third time.
+        out.clear()
+        clock[0] += CARD_QUIET_S
+        t.remind_now()
+        await asyncio.sleep(0.3)
+        assert items(out) == ["Still waiting on your card: start an agent on #2330."], items(out)
+        out.clear()
+        clock[0] += CARD_QUIET_S
+        t.reminding = asyncio.ensure_future(t.remind(every=0.01))
+        await asyncio.sleep(0.1)
+        assert items(out) == [], items(out)
+        # Answered: what started is said, and it's no longer open.
+        clock[0] += GAP_S
+        t.card_told({"type": "talker.card", "id": "prp_c44e", "state": "answered",
+                     "said": "Approved. An agent's starting on #2330."})
+        await asyncio.sleep(0.3)
+        assert items(out) == ["Approved. An agent's starting on #2330."], items(out)
+        assert not t.cards and t.waiting_on("Chief, what are you waiting on?") is None
+        await asyncio.sleep(0.05)
+        assert t.reminding is None, "its look ends with the last card"
+
+    async def answered_elsewhere():
+        # Approved on the phone before the talk paused: never said, never
+        # said again, and no longer what it waits on.
+        clock = [0.0]
+        t, out, _ = talker(clock)
+        t.talking.add("acc_a")
+        t.card_told(dict(card))
+        await asyncio.sleep(0.05)
+        t.card_told({"type": "talker.card", "id": "prp_c44e", "state": "gone"})
+        t.talking.clear()
+        clock[0] += GAP_S
+        await asyncio.sleep(0.3)
+        assert items(out) == [], items(out)
+        assert not t.cards and t.waiting_on("what are you waiting on?") is None
+        clock[0] += CARD_QUIET_S
+        t.remind_now()
+        await asyncio.sleep(0.05)
+        assert items(out) == [], items(out)
+
+    async def seeded():
+        # Open as it came on: only one raised as it joined is said; the
+        # others are known, for when it's asked, and never said again.
+        clock = [0.0]
+        t, out, _ = talker(clock)
+        clock[0] += GAP_S
+        t.cards_told({"type": "talker.cards", "cards": [
+            {"id": "prp_old", "kind": "todo", "text": "renew the domain", "for": "", "new": False},
+            {"id": "ask_new", "kind": "ask", "text": "ship it Thursday?", "for": "Aaron", "new": True},
+        ]})
+        await asyncio.sleep(0.3)
+        assert items(out) == ["There's a question for Aaron on the board: ship it Thursday? Answer it there."], items(out)
+        out.clear()
+        clock[0] += CARD_QUIET_S
+        t.remind_now()
+        await asyncio.sleep(0.3)
+        assert items(out) == ["Still waiting on Aaron's card: ship it Thursday?"], items(out)
+        answer = t.waiting_on("What are you waiting on, Chief?")
+        assert answer.startswith("I'm waiting on 2 cards: renew the domain; ship it Thursday?, for Aaron"), answer
+
+    asyncio.run(said())
+    asyncio.run(answered_elsewhere())
+    asyncio.run(seeded())
 
 
 def _fade_tests():

@@ -39,6 +39,7 @@ use arugula_proto::{
     BlockType, PaneId,
     api::{AcpAgent, PaneSummary},
 };
+use arugulad_base::calls::cards::Card;
 use reqwest::Method;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -478,6 +479,31 @@ fn waits_line(p: &Proposal, cards: &[ProposalSession]) -> String {
     }
 }
 
+/// A card as a call says it (Arugula #2331): what it asks, in a few
+/// spoken words with no ids, and what starts once it's approved.
+fn call_words(p: &Proposal, cards: &[ProposalSession]) -> (String, Option<String>) {
+    let item = |item: &Option<String>, number: &u64| item.clone().unwrap_or_else(|| format!("#{number}"));
+    match p {
+        Proposal::Start { item: i, number, .. } => {
+            let on = item(i, number);
+            (format!("start an agent on {on}"), Some(format!("An agent's starting on {on}.")))
+        }
+        Proposal::Task { agent, .. } => {
+            (format!("start a {} task", agent.as_deref().unwrap_or("Claude")), Some("The task's starting.".into()))
+        }
+        Proposal::Close { .. } => match cards.len() {
+            1 => ("close an agent".into(), Some("It's closing.".into())),
+            n => (format!("close {n} agents"), Some("They're closing.".into())),
+        },
+        Proposal::RunBoard { .. } => ("start a board's lead".into(), Some("The board's lead is starting.".into())),
+        Proposal::Todo { what, .. } => (what.clone(), None),
+        Proposal::DismissAsks { asks, .. } => match asks.len() {
+            1 => ("dismiss an old ask".into(), Some("It's dismissed.".into())),
+            n => (format!("dismiss {n} old asks"), Some("They're dismissed.".into())),
+        },
+    }
+}
+
 /// `supersedes`, or `ask` for withdraw, as a card id.
 fn card_id(v: Option<&str>, field: &str) -> Result<Option<String>, String> {
     let Some(v) = v.map(str::trim).filter(|v| !v.is_empty()) else { return Ok(None) };
@@ -541,12 +567,14 @@ async fn withdraw(c: &Call<'_>, a: &AskApprovalArgs) -> Out {
         // Answered, withdrawn or gone: it no longer waits.
         Err(CloudRefused::Said { status: 404 | 409, said, .. }) if !said.starts_with("control answered") => {
             c.app().mux.api(|r| Api::WaitsSettled(ask.clone(), r)).await;
+            arugulad_base::calls::cards::gone(c.app().control.state_dir(), &ask);
             return Err(format!("{ask} wasn't withdrawn: {said}"));
         }
         Err(e) => return Err(card_refused(e)),
     };
     let p: ProposalCancelled = serde_json::from_value(v).map_err(|e| format!("Arugula cloud answered oddly: {e}"))?;
     c.app().mux.api(|r| Api::WaitsSettled(p.ask.clone(), r)).await;
+    arugulad_base::calls::cards::gone(c.app().control.state_dir(), &p.ask);
     done(
         format!("Withdrew card {}: it left your person's Needs you.", p.ask),
         json!({ "ask": p.ask, "state": "cancelled" }),
@@ -596,6 +624,8 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     }
     let conversation = arugulad_base::agent_mentions::asking(c.app(), me).await;
     let what = waits_line(&proposal, &cards);
+    let (said, starts) = call_words(&proposal, &cards);
+    let raiser = session.clone();
     let mut body =
         MachinePropose { proposal, session, pane: me, blocks: cards, conversation, supersedes: supersedes.clone() };
     let mut kept_old = false;
@@ -633,9 +663,14 @@ pub(crate) async fn ask_approval(c: &Call<'_>, a: AskApprovalArgs) -> Out {
     // The cards it replaced no longer hold its block.
     for old in &p.withdrew {
         c.app().mux.api(|r| Api::WaitsSettled(old.clone(), r)).await;
+        arugulad_base::calls::cards::gone(c.app().control.state_dir(), old);
     }
-    // Its block waits on it until it's answered.
+    // Its block waits on it until it's answered, and a call its character
+    // is on says so (Arugula #2331).
     c.app().mux.api(|r| Api::WaitsOn(me, p.ask.clone(), what, r)).await;
+    let kind = if matches!(body.proposal, Proposal::Todo { .. }) { "todo" } else { "approval" };
+    let card = Card::new(&p.ask, kind, &raiser, None, &said, starts);
+    arugulad_base::calls::cards::raised(c.app().control.state_dir(), card);
     done(
         asked_text(&p, supersedes.as_deref(), kept_old),
         json!({ "ask": p.ask, "room": p.room, "seq": p.seq, "project": project, "link": p.link, "withdrew": p.withdrew }),
@@ -648,6 +683,19 @@ mod tests {
 
     fn args(v: serde_json::Value) -> AskApprovalArgs {
         serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn a_call_says_a_card_with_no_ids() {
+        let a = args(json!({ "action": "start", "issue": "#2330", "why": "it's next" }));
+        let p = proposal(&a, vec![], &[], "dust", "chief-of-staff").unwrap();
+        assert_eq!(
+            call_words(&p, &[]),
+            ("start an agent on #2330".to_owned(), Some("An agent's starting on #2330.".to_owned()))
+        );
+        let a = args(json!({ "action": "run_board", "board": "brd_1", "why": "go" }));
+        let p = proposal(&a, vec![], &[], "dust", "chief-of-staff").unwrap();
+        assert!(!call_words(&p, &[]).0.contains("brd_"), "no ids on a call");
     }
 
     #[test]
