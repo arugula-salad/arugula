@@ -410,6 +410,13 @@ window.fetch = async (input, init) => {
       const after = Number(url.searchParams.get("after") ?? 0);
       return json({ room: r, messages: list.filter((x) => x.seq > after), more: false });
     }
+    // A thread's agents as the spec says, each read kept (Arugula #2286).
+    const strip = /^threads\/(\d+)\/agents$/.exec(m[2] ?? "");
+    const told = strip && window.__fxLive?.threads?.[`${r.id}/${strip[1]}`];
+    if (strip && told) {
+      window.__fxLive!.threadReads!.push({ room: r.id, parent: Number(strip[1]), since: Number(url.searchParams.get("since") ?? 0) });
+      return json({ agents: told });
+    }
     // #agents' thread on post 2: Design lift has read Jake's last reply (#646).
     if (m[2] === "threads/2/agents" && r.id === "ob_00000001")
       return json({
@@ -515,7 +522,15 @@ declare global {
     /** Control's answer to a call's characters' routes: GET, POST (its key) or DELETE (its key). */
     __fxCharacters?: (method: string, room: string, key: string | null) => Promise<[number, unknown]>;
     /** What control says a room's agents are doing, and the machines it says are connected (Arugula #2185). */
-    __fxLive?: { online: string[]; rooms: Record<string, ChatThreadAgent[]>; reads: { room: string; since: number }[]; opened: ChatOpen[] };
+    __fxLive?: {
+      online: string[];
+      rooms: Record<string, ChatThreadAgent[]>;
+      reads: { room: string; since: number }[];
+      opened: ChatOpen[];
+      /** A thread's agents, by `room/parent`, and each read of them (Arugula #2286). */
+      threads?: Record<string, ChatThreadAgent[]>;
+      threadReads?: { room: string; parent: number; since: number }[];
+    };
     /** Control's answer to a room's guided session routes, and the project's Docs (Arugula #2241). */
     __fxGuided?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
     /** Control's answer to the Inbox's routes: GET (a project's, or all) and POST (an answer). */

@@ -1,24 +1,34 @@
 // The agents in a thread (#646): who's here, what each is doing, and how far
 // each has read. One agent is a single line, several are a card each, and on a
 // phone they fold into one line. Control asks each machine when this asks it
-// (aru-133), so it's read while the thread is open and in view, and again when
-// a reply comes in. Nothing for a thread with no agents, or one whose only agent
-// is a hosted session: its session card is already in the thread.
+// (aru-133), so it's read when the thread opens and then on events alone,
+// never on a timer (Arugula #2286): its machines' `agents` (the stream hears
+// them for the machines it shows, ./agents-live `hear`), its hosted sessions'
+// `session`, a reply coming in, a resync, and the page shown again; and,
+// with a machine's agent in it, once a minute for now (`FALLBACK_MS`). Nothing
+// for a thread with no agents, or one whose only agent is a hosted session:
+// its session card is already in the thread.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { chat } from "../chat-store";
 import { chatAgentName, type LedBoard } from "../agent-name";
 import { usePlatformApi } from "../platform-api";
 import type { ChatMessage, ChatPostTarget, ChatRoomAgent, ChatThreadAgent, ChatThreadAgentState } from "../proto";
 import { machineHandle, sessionSlug } from "./agents";
+import { agentsLive } from "./agents-live";
 import { useLedBoards } from "./project-boards";
 import "./thread-agents.css";
 import { Chip, ObjectChip } from "../ui/state-chip";
 import { ChevronIcon } from "../ui/icons";
 import { useSubscribe } from "../ui/hooks";
 
-/** How often an open thread asks again. */
-const EVERY_MS = 15_000;
+/** The least time between two reads of one thread. */
+const GAP_MS = 1_000;
+/** How often a strip with a machine's agent reads anyway, for a control
+ * that hears only machines that posted in the room: one told and silent
+ * there sends no `agents` to this page. Goes once control keeps told
+ * machines' pairs too (Arugula #2286's cloud half). */
+const FALLBACK_MS = 60_000;
 
 const STATE: Record<ChatThreadAgentState, string> = {
   working: "Working",
@@ -67,28 +77,84 @@ export function summary(agents: ChatThreadAgent[]): string {
   return parts.join(" · ");
 }
 
-/** A thread's agents, read while it's open. */
+/** A thread's agents, read when it opens and again on events. */
 export function useThreadAgents(room: string, parent: number, newest: number | undefined): ChatThreadAgent[] {
   const [agents, setAgents] = useState<ChatThreadAgent[]>([]);
+  const soon = useRef<(since: number) => void>(() => {});
   useEffect(() => {
     setAgents([]);
-  }, [room, parent]);
-  useEffect(() => {
     let live = true;
-    const read = () => {
-      if (document.visibilityState !== "visible") return;
-      chat.threads
-        .agents(room, parent)
-        .then((r) => live && setAgents(r.agents))
-        .catch(() => {});
+    let at = 0;
+    let asking = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    // The newest change heard that the next read must be from after (ms),
+    // and whether one is owed: a change heard while a read was out, or
+    // while the page was hidden.
+    let since = 0;
+    let owed = false;
+    const read = async () => {
+      if (!live || asking || document.visibilityState !== "visible") return;
+      asking = true;
+      owed = false;
+      at = Date.now();
+      const from = since;
+      try {
+        const r = await chat.threads.agents(room, parent, from);
+        if (live) setAgents(r.agents);
+      } catch {
+        // Kept as it was, for the next event.
+      } finally {
+        asking = false;
+        if (owed || since > from) soon.current(0);
+      }
     };
-    read();
-    const every = setInterval(read, EVERY_MS);
+    soon.current = (heard: number) => {
+      since = Math.max(since, heard);
+      owed = true;
+      if (again || asking) return;
+      again = setTimeout(
+        () => {
+          again = undefined;
+          void read();
+        },
+        Math.max(0, at + GAP_MS - Date.now()),
+      );
+    };
+    void read();
     return () => {
       live = false;
+      clearTimeout(again);
+      soon.current = () => {};
+    };
+  }, [room, parent]);
+  // A reply came in: who's waiting and how far each has read moved.
+  const was = useRef({ key: "", newest });
+  useEffect(() => {
+    const key = `${room} ${parent}`;
+    const w = was.current;
+    was.current = { key, newest };
+    if (w.key === key && w.newest !== undefined && newest !== undefined && w.newest !== newest) soon.current(0);
+  }, [room, parent, newest]);
+  // Its machines' changes, a resync and the page shown again.
+  const machines = [...new Set(agents.filter((a) => !a.hosted).map((a) => a.id))].sort().join(" ");
+  useEffect(() => {
+    const off = agentsLive.hear(room, machines ? machines.split(" ") : [], (at) => soon.current(at));
+    if (!machines) return off;
+    const every = setInterval(() => soon.current(0), FALLBACK_MS);
+    return () => {
+      off();
       clearInterval(every);
     };
-  }, [room, parent, newest]);
+  }, [room, machines]);
+  // Its hosted sessions' moves.
+  const hosted = agents.filter((a) => a.hosted).map((a) => a.id).join(" ");
+  useEffect(() => {
+    if (!hosted) return;
+    const ids = hosted.split(" ");
+    return chat.onLive((ev) => {
+      if (ev.type === "session" && ev.room === room && ids.includes(ev.ses)) soon.current(0);
+    });
+  }, [room, hosted]);
   return agents;
 }
 

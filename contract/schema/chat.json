@@ -2466,7 +2466,7 @@
       "description": "`POST /api/chat/live/open`: the room a page's stream has open (`None`:\nnone, or the page is hidden). Nobody is pushed for a room they have\nopen. A page with several chat blocks (#123) has several: `room` is the\nfirst and `more` the rest.",
       "properties": {
         "agents": {
-          "description": "The agents whose dots the page shows, by room and machine (Arugula\n#2185): the stream hears [`ChatLive::Agents`] for those machines.\nControl keeps a pair only when the machine's agents posted in the\nroom lately; at most [`OPEN_AGENTS_MAX`].",
+          "description": "The agents whose dots or thread strip the page shows, by room and\nmachine (Arugula #2185, #2286): the stream hears [`ChatLive::Agents`]\nfor those machines. Control keeps a pair only when the machine's\nagents posted or were told in the room lately; at most\n[`OPEN_AGENTS_MAX`].",
           "items": {
             "$ref": "#/$defs/ChatOpenAgent"
           },
