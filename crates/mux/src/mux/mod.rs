@@ -86,6 +86,9 @@ const TICK: Duration = Duration::from_secs(1);
 /// How long a new client has to say what it wants before it's sent its
 /// blocks anyway.
 const BLOCKS_WAIT: Duration = Duration::from_secs(1);
+/// How long the mux waits, before it answers anyone, for the panes it
+/// restored to begin (Arugula #2349).
+const RESTORED_BEGIN: Duration = Duration::from_secs(10);
 /// A driver shows as typing this long after their last keystroke (#118).
 const TYPING: Duration = Duration::from_secs(5);
 /// A driver who hasn't typed in a pane this long stops driving it, so the
@@ -906,6 +909,33 @@ pub fn start(
     MuxHandle { tx, events, access, store, provider, daemon_id, fs, shell_env, kinds, inventory }
 }
 
+/// Wait until each restored pane has begun: it replays its history
+/// before it adopts what its shim kept, and until then it says it isn't
+/// running. A client that connects right after an upgrade is answered
+/// once every pane knows (Arugula #2349). The panes replay at once, each
+/// on its own thread; one that hasn't begun by [`RESTORED_BEGIN`] is
+/// left to finish on its own.
+async fn restored_begun(panes: Vec<PaneHandle>) {
+    if panes.is_empty() {
+        return;
+    }
+    let started = Instant::now();
+    let waited = tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + RESTORED_BEGIN;
+        panes
+            .iter()
+            .filter(|h| !h.begun(deadline.saturating_duration_since(std::time::Instant::now())))
+            .map(|h| h.id)
+            .collect::<Vec<_>>()
+    })
+    .await;
+    match waited {
+        Ok(late) if late.is_empty() => info!(took = ?started.elapsed(), "restored panes have begun"),
+        Ok(late) => warn!(?late, "restored panes still replaying; answering without them"),
+        Err(e) => warn!(error = %e, "can't wait for the restored panes"),
+    }
+}
+
 /// The session option that marks the session the daemon made on its first
 /// start, until a line is entered in it (Arugula #2074): while it's the
 /// only session, the owner's page shows Your work instead of its idle shell.
@@ -1315,6 +1345,7 @@ impl Daemon {
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Cmd>, mut notices: mpsc::UnboundedReceiver<Notice>) {
         // The restored sessions' projects say who watches them.
         self.sync_session_teams();
+        restored_begun(self.panes.values().cloned().collect()).await;
         let mut refresh = tokio::time::interval(REFRESH);
         let mut tick = tokio::time::interval(TICK);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1459,6 +1490,8 @@ impl Daemon {
                     self.broadcast();
                 }
             }
+            // Clients told it wasn't running yet hear that it is.
+            What::Adopted => self.mark(pane),
             What::BlockChanged => {
                 // Its summary (an editor's file) goes at the next tick.
                 self.mark(pane);

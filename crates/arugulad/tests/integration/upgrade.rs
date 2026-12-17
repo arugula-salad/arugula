@@ -410,3 +410,36 @@ fn a_shim_keeps_no_descriptor_it_was_handed_by_accident() {
     assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "closed", "the program got the shim's stray");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Arugula #2349: a client that connects right after a restart is told the
+/// truth about adopted panes. Each replays its history before it adopts
+/// what its shim kept; the first answer waits for that, so it doesn't say
+/// a pane whose program carried on isn't running. A crash leaves the most
+/// to replay (no checkpoint at shutdown).
+#[tokio::test]
+async fn the_first_answer_after_a_restart_knows_adopted_panes_run() {
+    use nix::sys::signal::Signal;
+    let mut d = Plain::new();
+    let _ = d.connect().await;
+    let mut panes = vec![];
+    for _ in 0..20 {
+        // Most of the 2 MB between checkpoints, then quiet.
+        let run = api(
+            &d,
+            reqwest::Method::POST,
+            "/api/run",
+            Some(serde_json::json!({ "command": "seq 1 280000; sleep 300" })),
+        )
+        .await;
+        panes.push(run["pane"].as_u64().unwrap());
+    }
+    // Printed (seq is quick), and killed before the idle checkpoint.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    d.signal(Signal::SIGKILL);
+    d.start();
+    let (_ws, state) = d.connect().await;
+    let not_running: Vec<_> =
+        state.panes.iter().filter(|p| panes.contains(&(p.id as u64)) && !p.running).map(|p| p.id).collect();
+    assert_eq!(state.panes.iter().filter(|p| panes.contains(&(p.id as u64))).count(), panes.len());
+    assert!(not_running.is_empty(), "adopted panes said not running: {not_running:?}");
+}

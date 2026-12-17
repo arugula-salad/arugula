@@ -199,6 +199,9 @@ pub enum What {
     Machine(bool),
     /// A process started in a pane that was waiting.
     Started,
+    /// A restored pane adopted the program its shim kept: it's running
+    /// again (Arugula #2349).
+    Adopted,
     /// Structure in the output: prompts, commands, cwd, notifications.
     Signal(Signal),
     /// Output started flowing (true) or has been quiet for a while (false).
@@ -1862,6 +1865,7 @@ impl State {
                         (st.current, st.last) = (current, last);
                         st.cwd = st.cwd.take().or(cwd);
                     }
+                    self.notify(What::Adopted);
                 }
                 Err(e) => {
                     info!(pane = id, error = %e, "can't adopt; treating as ended");
