@@ -1,6 +1,7 @@
 // An owner's voice calls (Arugula #1924, aru-146): whether its rooms have
 // calls, whether they're transcribed, where the speech is turned into text,
-// and how long transcripts are kept. Four of the owner's settings
+// and how long what's said is kept (transcripts, summaries and guided
+// sessions' logs; 90 days unless the owners change it, Arugula #2344). Four of the owner's settings
 // (./calls-settings, `GET/PUT /api/owners/{owner}/settings` as Project
 // defaults reads them), with no project layer; only its owners see and
 // change them. Each change takes effect now, the selects' too: one PUT each.
@@ -11,7 +12,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { LoadFailed, Section } from "../../shared/ui/settings-section";
-import { CALLS, STT, TRANSCRIPT_DAYS, TRANSCRIPTION, callsOf, callsSummary, keepChoices, keepWords, type Calls } from "./calls-settings";
+import { CALLS, STT, TRANSCRIPT_DAYS, TRANSCRIPTION, callsOf, callsSummary, keepChoices, keepNote, keepWords, type Calls } from "./calls-settings";
 import type { EffectiveSetting } from "./overrides";
 import { hubCall } from "./teams";
 
@@ -57,7 +58,7 @@ export function OwnerCalls({ owner, name, role }: { owner: string; name: string;
       title="Calls"
       summary={c ? callsSummary(c) : err ? "Couldn't load" : undefined}
       lede={`Voice calls in ${who}'s channels, direct messages and threads, and what's kept of them.`}
-      more={<p>A call's transcript is posted in its thread as it goes, and everyone on the call is told. Anyone on it can pause it. Audio is never kept. A call's summary stays when its transcript is deleted.</p>}
+      more={<p>A call's transcript is posted in its thread as it goes, and everyone on the call is told. Anyone on it can pause it. Audio is never kept. Its transcript and summary, and a guided session's log, are deleted once they're older than you keep them. A guided session's card keeps its own words.</p>}
       hooks={{ "data-owner-calls": owner }}
     >
       {c && (
@@ -113,7 +114,7 @@ export function OwnerCalls({ owner, name, role }: { owner: string; name: string;
           )}
           <p class="settings-row">
             <label>
-              Keep transcripts{" "}
+              Keep transcripts, summaries and guided logs{" "}
               <select
                 class="field"
                 value={c.days === null ? "" : String(c.days)}
@@ -121,7 +122,7 @@ export function OwnerCalls({ owner, name, role }: { owner: string; name: string;
                 data-calls-keep={owner}
                 onChange={(e) => {
                   const days = e.currentTarget.value ? Number(e.currentTarget.value) : null;
-                  void put(TRANSCRIPT_DAYS, days, { ...c, days });
+                  void put(TRANSCRIPT_DAYS, days, { ...c, days, daysSet: true });
                 }}
               >
                 {keepChoices(c.days).map((d) => (
@@ -131,7 +132,11 @@ export function OwnerCalls({ owner, name, role }: { owner: string; name: string;
                 ))}
               </select>
             </label>{" "}
-            <span class="dim">The summary stays.</span>
+            {keepNote(c) && (
+              <span class="dim" data-calls-keep-note={owner}>
+                {keepNote(c)}
+              </span>
+            )}
           </p>
         </>
       )}
