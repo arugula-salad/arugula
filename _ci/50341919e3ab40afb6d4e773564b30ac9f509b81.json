@@ -2,8 +2,8 @@
   "schema": 1,
   "commit": "50341919e3ab40afb6d4e773564b30ac9f509b81",
   "branch": "main",
-  "state": "pending",
-  "at": "2026-12-17T18:47:42Z",
+  "state": "green",
+  "at": "2026-12-17T18:48:55Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -156,13 +156,13 @@
       ]
     },
     "claims": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
       "runs": [
         {
           "name": "desktop-xvfb",
           "id": 154567593375,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/50127865573/job/154567593375"
         }
       ]
