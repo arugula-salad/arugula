@@ -218,10 +218,26 @@ pub struct ByControl {
     /// When it joined (ms since the epoch): with the key, this enrollment
     /// ([`Saved::enrollment`]).
     pub at: u64,
-    /// The team control said it joined, for what to call it; nothing here
-    /// is checked against it, and it lets nobody in.
+    /// The team control said it joined, for what to call it, and whose
+    /// lock it asks about at each refresh; it lets nobody in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team: Option<wire::JoinedTeam>,
+    /// That team's newest roster, as control's last refresh sent it
+    /// (Arugula #2347): who its owners are while it's locked. It lets
+    /// nobody in: people and machines come with control's tokens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster: Option<Box<Roster>>,
+    /// Control said that team is locked (Arugula #2347): only its owners
+    /// get in here, whatever a token says ([`Enrolled::locked_out`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
+}
+
+impl ByControl {
+    /// Joined on control's word at `at`, into `team` if it said one.
+    pub fn new(at: u64, team: Option<wire::JoinedTeam>) -> Self {
+        Self { at, team, roster: None, locked: false }
+    }
 }
 
 /// What a machine is (#672, docs/data-model.md "Machines and compute"):
@@ -462,6 +478,18 @@ impl Saved {
         }
     }
 
+    /// Whether its team is locked, and the roster held that says who the
+    /// team's owners are (Arugula #2347): the team it checks
+    /// ([`Self::team`]), or, joined into one on control's word with no pin,
+    /// what control's last refresh said of it.
+    pub fn team_lock(&self) -> (bool, Option<&Roster>) {
+        match (self.team(), self.by_control()) {
+            (Some(t), _) => (t.locked, t.roster.as_ref()),
+            (None, Some(b)) if b.team.is_some() => (b.locked, b.roster.as_deref()),
+            _ => (false, None),
+        }
+    }
+
     /// The team's pin, when there is a team.
     pub fn team_pin(&self) -> Option<&TeamPin> {
         self.team().map(|t| &t.pin)
@@ -696,7 +724,7 @@ impl Saved {
         });
         let mut s = Self {
             url: d.url,
-            root: Root::Control(ByControl { at: d.cert.created, team }),
+            root: Root::Control(ByControl::new(d.cert.created, team)),
             cert: d.cert,
             certs: vec![],
             revocations: vec![],
@@ -866,7 +894,7 @@ fn remote_input_as_moved(state_dir: &Path) -> anyhow::Result<()> {
 /// it says (aru-141, Arugula #1005). Nothing in it is checked against a
 /// device: a roster's signature and members' certificates aren't read.
 fn take_team(saved: &mut Saved, t: wire::TeamAnswer) {
-    let Some(team) = saved.kind.team_mut() else { return };
+    let Some(team) = saved.kind.team_mut() else { return take_team_said(saved, t) };
     if t.team.as_ref().is_some_and(|p| p.team != team.pin.team) {
         warn!(team = team.pin.team, "control answered for another team; keeping the one held");
         return;
@@ -881,6 +909,25 @@ fn take_team(saved: &mut Saved, t: wire::TeamAnswer) {
     names.retain(|a, _| team.roster.as_ref().is_some_and(|r| r.member(a).is_some()));
     team.names = names;
     team.locked = t.locked;
+}
+
+/// [`take_team`] for a machine joined into a team on control's word, which
+/// holds no pin (Arugula #2347): the newest roster of the team control said
+/// it joined, and whether it's locked, so the machine keeps the team's lock
+/// itself.
+fn take_team_said(saved: &mut Saved, t: wire::TeamAnswer) {
+    let Root::Control(ByControl { team: Some(joined), roster, locked, .. }) = &mut saved.root else { return };
+    if t.team.as_ref().is_some_and(|p| p.team != joined.id) {
+        warn!(team = joined.id, "control answered for another team; keeping the one held");
+        return;
+    }
+    let newest = t.rosters.into_iter().filter(|r| r.team == joined.id && r.well_formed()).max_by_key(|r| r.version);
+    if let Some(r) = newest
+        && roster.as_ref().is_none_or(|held| r.version > held.version)
+    {
+        *roster = Some(Box::new(r));
+    }
+    *locked = t.locked;
 }
 
 /// Members' certificates as a refresh takes them: `got` over `held`. A
@@ -1211,6 +1258,25 @@ impl Enrolled {
     /// stays theirs in control.
     pub(crate) fn owner_role_owns(&self, account: &str) -> bool {
         account == self.saved.cert.account || self.the_teams() || self.saved.team_id().is_none()
+    }
+
+    /// Whether its team's lock keeps out `account`, come with a token of
+    /// `role` (Arugula #2347): while it's locked only the team's owners get
+    /// in here, whatever control minted. This machine's own account always
+    /// does. A person's token must say owner, and so must the roster held,
+    /// when there is one; another machine's token names no team role, so
+    /// only the roster can let it in.
+    pub(crate) fn locked_out(&self, account: &str, role: arugula_control_wire::machine_token::TokenRole) -> bool {
+        use arugula_control_wire::machine_token::TokenRole;
+        let (locked, roster) = self.saved.team_lock();
+        if !locked || account == self.saved.cert.account {
+            return false;
+        }
+        let says_owner = role.is_machine() || role == TokenRole::Owner;
+        match roster {
+            Some(r) => !says_owner || r.member(account).is_none_or(|m| m.role != TeamRole::Owner),
+            None => role != TokenRole::Owner,
+        }
     }
 
     /// A team's other owner (#386): an owner here as this machine's own
@@ -1889,8 +1955,18 @@ impl Control {
         if self.token_ended(&claims) {
             return Err(crate::machine_token::Refused::Ended);
         }
+        if e.locked_out(&claims.sub, claims.role) {
+            return Err(crate::machine_token::Refused::Locked);
+        }
         self.tokens.take(&claims, now)?;
         Ok(claims)
+    }
+
+    /// Whether its team's lock now keeps out what a token with `claims` let
+    /// in ([`Enrolled::locked_out`]): a channel it opened closes when a
+    /// refresh hears the team was locked (Arugula #2347).
+    pub fn locked_out(&self, claims: &arugula_control_wire::machine_token::MachineClaims) -> bool {
+        self.enrolled().is_some_and(|e| e.locked_out(&claims.sub, claims.role))
     }
 
     /// Control said what these tokens let in has ended (`tokens.ended`):
@@ -2812,9 +2888,11 @@ impl Control {
         // Its team's roster (Arugula #2308): who its members are and their
         // roles, as control says, for whom it lists as reading its panes'
         // threads and whom control routes. A machine joined into a team
-        // with a token holds no pin, and asks for none.
-        if saved.team().is_some() {
-            let since = saved.roster().map_or(0, |r| r.version);
+        // with a token or one click holds no pin, and asks too: for the
+        // team's lock and who its owners are, which it keeps itself
+        // (Arugula #2347).
+        if saved.team().is_some() || saved.by_control().is_some_and(|b| b.team.is_some()) {
+            let since = saved.team_lock().1.map_or(0, |r| r.version);
             match self.get::<wire::TeamAnswer>(e, &wire::TeamQuery::path(since, &self.features())).await {
                 Ok(t) => take_team(&mut saved, t),
                 Err(err) if err.is::<Refused>() || err.is::<Removed>() => return Err(err),
@@ -2887,6 +2965,7 @@ impl Control {
         saved.seen.settle(now);
         let changed = saved.url != e.saved.url
             || saved.moved_at != e.saved.moved_at
+            || saved.root != e.saved.root
             || saved.kind != e.saved.kind
             || saved.login != e.saved.login
             || saved.shared_teams != e.saved.shared_teams
@@ -4541,7 +4620,7 @@ pub async fn join_finish(p: JoinPending) -> anyhow::Result<Approved> {
     let team = got.team.as_ref().map(|t| wire::JoinedTeam { id: t.team.clone(), name: t.name.clone() });
     let saved = Saved {
         url: url.clone(),
-        root: Root::Control(ByControl { at: now_ms(), team }),
+        root: Root::Control(ByControl::new(now_ms(), team)),
         cert: Cert { account: trust.account.clone(), ..ask.clone() },
         certs: vec![],
         revocations: vec![],
@@ -4595,7 +4674,7 @@ fn saved_by_control(url: &str, ask: &Cert, j: &wire::Joined) -> anyhow::Result<(
     }
     let saved = Saved {
         url: url.to_owned(),
-        root: Root::Control(ByControl { at: now_ms(), team: j.team.clone() }),
+        root: Root::Control(ByControl::new(now_ms(), j.team.clone())),
         cert: Cert { account: j.account.clone(), ..ask.clone() },
         certs: vec![],
         revocations: vec![],
@@ -5254,10 +5333,10 @@ pub(crate) mod tests {
         let (_, dcert) = device("a1", Kind::Daemon);
         let mut s = Saved {
             url: "https://c.example".into(),
-            root: Root::Control(ByControl {
-                at: 1,
-                team: Some(wire::JoinedTeam { id: "t_pluto".into(), name: "Pluto".into() }),
-            }),
+            root: Root::Control(ByControl::new(
+                1,
+                Some(wire::JoinedTeam { id: "t_pluto".into(), name: "Pluto".into() }),
+            )),
             cert: dcert,
             certs: vec![],
             revocations: vec![],
@@ -5764,7 +5843,7 @@ pub(crate) mod tests {
         let ov = serde_json::to_value(&old).unwrap();
         assert!(ov.get("by_control").is_none() && ov.get("trust").is_some(), "{ov}");
         let loaded: Saved = serde_json::from_value(ov.clone()).unwrap();
-        assert_eq!(loaded.root, Root::Control(ByControl { at: old.cert.created, team: None }));
+        assert_eq!(loaded.root, Root::Control(ByControl::new(old.cert.created, None)));
         assert_eq!((&loaded.cert, loaded.login.as_str(), &loaded.url), (&old.cert, "lex00", &old.url));
         assert!(loaded.certs.is_empty() && loaded.peers.is_empty());
         let lv = serde_json::to_value(&loaded).unwrap();
@@ -6061,7 +6140,7 @@ pub(crate) mod tests {
         dkeys.save(&dir.join(KEY_FILE)).unwrap();
         let saved = Saved {
             url,
-            root: Root::Control(ByControl { at: 1, team: None }),
+            root: Root::Control(ByControl::new(1, None)),
             cert: dcert,
             certs: vec![],
             revocations: vec![],
@@ -6865,7 +6944,7 @@ pub(crate) mod tests {
             |team: Option<&TeamPin>, at| Move { team: team.cloned(), at, by: String::new(), sig: String::new() };
         for root in [
             Root::Pinned(Trust { account: "a".into(), root: root.device.clone() }),
-            Root::Control(ByControl { at: 1, team: None }),
+            Root::Control(ByControl::new(1, None)),
         ] {
             let mut saved = Saved {
                 url: String::new(),
@@ -6920,7 +6999,7 @@ pub(crate) mod tests {
         };
         let mut saved = Saved {
             url: String::new(),
-            root: Root::Control(ByControl { at: 1, team: None }),
+            root: Root::Control(ByControl::new(1, None)),
             cert: daemon.clone(),
             certs: vec![],
             revocations: vec![],
@@ -7808,6 +7887,69 @@ pub(crate) mod tests {
         let acl = Acl::open(&std::env::temp_dir());
         let e = Enrolled::build(s, Arc::new(DeviceKeys::generate()), &acl, false, false);
         assert_eq!(e.team_roles, [("account:o".to_owned(), Role::Owner)].into(), "locked: owners only");
+
+        // Joined into the team on control's word, with no pin (Arugula
+        // #2347): it keeps the roster and the lock all the same.
+        let (_, mut s) = by_control(Some(wire::JoinedTeam { id: "t1".into(), name: "Acme".into() }));
+        assert_eq!(s.team_lock(), (false, None));
+        take_team(&mut s, answer(vec![unsigned("t1", 1), unsigned("t1", 3)], true));
+        assert_eq!(s.team_lock().1.map(|r| r.version), Some(3), "the newest");
+        assert!(s.team_lock().0, "control locks it");
+        assert!(s.team().is_none(), "still no pin");
+        take_team(&mut s, answer(vec![unsigned("t1", 2), unsigned("t2", 9)], true));
+        assert_eq!(s.team_lock().1.map(|r| r.version), Some(3), "not an older one, nor another team's");
+        take_team(
+            &mut s,
+            wire::TeamAnswer { team: Some(TeamPin { team: "t2".into(), ..pin.clone() }), ..answer(vec![], false) },
+        );
+        assert!(s.team_lock().0, "an answer for another team changes nothing");
+    }
+
+    /// Who a locked team's machine lets in by a token (Arugula #2347): its
+    /// own account, and the team's owners by the roster held, whatever
+    /// role control minted; with no roster held, a person's token that
+    /// says owner, and no other machine. Unlocked, the lock keeps nobody out.
+    #[test]
+    fn a_locked_team_lets_in_its_owners_alone() {
+        use arugula_control_wire::machine_token::TokenRole::*;
+        let (_, mut s) = by_control(Some(wire::JoinedTeam { id: "t1".into(), name: "Acme".into() }));
+        let me = s.cert.account.clone();
+        let roster = Roster {
+            v: 1,
+            team: "t1".into(),
+            name: "Acme".into(),
+            version: 1,
+            at: 1,
+            members: [("o", TeamRole::Owner), ("e", TeamRole::Editor)]
+                .map(|(a, role)| arugula_e2e::team::Member {
+                    account: a.into(),
+                    root: arugula_e2e::team::NO_ROOT.into(),
+                    role,
+                    name: a.into(),
+                })
+                .into(),
+            spent: vec![],
+            redeem: None,
+            by: String::new(),
+            sig: String::new(),
+        };
+        let acl = Acl::open(&std::env::temp_dir());
+        let out = |s: &Saved, account: &str, role| {
+            Enrolled::build(s.clone(), Arc::new(DeviceKeys::generate()), &acl, false, false).locked_out(account, role)
+        };
+        assert!(!out(&s, "e", Editor), "unlocked");
+        let Root::Control(b) = &mut s.root else { unreachable!() };
+        b.locked = true;
+        assert!(out(&s, "e", Editor) && out(&s, "x", Guest), "no roster: a token that says owner only");
+        assert!(!out(&s, "e", Owner));
+        assert!(out(&s, "o", Agents), "no roster: no other machine");
+        assert!(!out(&s, &me, Viewer), "its own account");
+        let Root::Control(b) = &mut s.root else { unreachable!() };
+        b.roster = Some(Box::new(roster));
+        assert!(!out(&s, "o", Owner) && !out(&s, "o", Agents), "an owner, and an owner's machine");
+        assert!(out(&s, "e", Owner) && out(&s, "e", Agents), "the roster's editor, whatever the token says");
+        assert!(out(&s, "o", Editor), "an owner's token must say owner");
+        assert!(out(&s, "x", Owner), "someone not in the roster");
     }
 
     /// A shared team's lock is control's word (aru-141, Arugula #1005): it

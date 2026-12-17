@@ -308,7 +308,12 @@ async fn serve_token(
         };
         let device = claims.from.clone().unwrap_or(id);
         let caller = Caller { account: claims.sub.clone(), device, name: claims.name.clone() };
-        let still = move |app: &App| app.control.token_ended(&claims).then_some(TOKEN_ENDED);
+        let still = move |app: &App| {
+            if app.control.token_ended(&claims) {
+                return Some(TOKEN_ENDED);
+            }
+            app.control.locked_out(&claims).then_some(TEAM_LOCKED)
+        };
         return serve_machine(app, inbound, out, principal, caller, full, changed, still).await;
     }
     let switch = arugula_proto::sharing::remote_input(app.control.state_dir());
@@ -341,10 +346,14 @@ async fn serve_token(
     // editor of a session. The client opens a new channel, held to a
     // viewer's. So does one whose token control ended (Arugula #2311):
     // its sign-in ended, or its role here changed, and a client still let
-    // in opens a new channel with a new token.
+    // in opens a new channel with a new token. And one its team's lock
+    // now keeps out (Arugula #2347): a refresh heard the team was locked.
     let still = move |app: &App| {
         if app.control.token_ended(&claims) {
             return Some(TOKEN_ENDED);
+        }
+        if app.control.locked_out(&claims) {
+            return Some(TEAM_LOCKED);
         }
         (!own && switch && !arugula_proto::sharing::remote_input(app.control.state_dir()))
             .then_some("remote input turned off")
@@ -686,6 +695,9 @@ pub(crate) const UNTRUSTED: &str = "device no longer trusted";
 
 /// Why a token's channel closes when control ends what its token let in.
 const TOKEN_ENDED: &str = "control ended its token";
+
+/// Why a token's channel closed when its team was locked (Arugula #2347).
+const TEAM_LOCKED: &str = "the machine's team was locked";
 
 /// Why a channel opened as `was` closes now that its device resolves to
 /// `now` (None: no longer trusted): it's gone, or it's someone else or has
