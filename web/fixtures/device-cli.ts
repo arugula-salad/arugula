@@ -1,15 +1,15 @@
-// The approving device (device.ts) from a shell, for tests that aren't
-// TypeScript (testnet/test.sh, Rust). The device lives in a state file
+// The signed-in browser (device.ts) from a shell, for tests that aren't
+// TypeScript (testnet/test.sh, Rust). Its session lives in a state file
 // between steps. Each command prints one JSON object on stdout and exits 0,
 // or prints why on stderr and exits 1.
 //
 //   node --experimental-strip-types device-cli.ts --state FILE COMMAND ...
 //
 //   signin --control URL [--via FROM=TO]... [--login L] [--name N]
-//                          sign in and enroll: {account, fingerprint, device, approved}
-//   approve CODE [TEAM]    approve a daemon's join code, into TEAM if given
-//                          (one this account owns): {device, name}
-//   devices                the account's trusted devices: {devices: [{id, kind, name}]}
+//                          sign in: {account, approved}
+//   approve CODE [TEAM]    add a daemon's join code in one click, into TEAM if
+//                          given (one this account owns or edits): {device, name}
+//   devices                the account's own machines: {devices: [{id, kind, name}]}
 //   online NAME [SECS]     wait for a daemon to be online: {id, name, online, urls}
 //   pane NAME MARKER [SECS] round-trip MARKER through its first pane, over
 //                          control's relay: {id, name}
@@ -20,12 +20,10 @@
 //   team-accept TEAM CODE  this account asks to join with it (the seed, or
 //                          the whole #askinvite= link): {}
 //   team-admit TEAM        admit everyone who asked: {admitted}
-//   delegate [TEAM]        as an owner, let control enroll hosted machines into
-//                          the account's project, or TEAM's (M178):
-//                          {project, owner, delegation}
-//   undelegate [TEAM]      take its delegations back: {revoked}
+//   project [TEAM]         the account's project, or TEAM's: {project, owner}
 //   grant-sign [TEAM]      as an owner, sign the project's standing grant for
-//                          runs (M211) under its live delegation: {project, grant}
+//                          runs (M211) under its live delegation, which control
+//                          makes once a box enrolls: {project, grant}
 //   grant-revoke [TEAM] [stop]
 //                          revoke it (`stop`: the runs going stop too):
 //                          {project, grant, told}
@@ -54,14 +52,10 @@
 //                          plan a deploy of commit REF and ask for its
 //                          approval: {deploy, op, state}
 //   deploy-approve DEPLOY [LIFE_MS]
-//                          approve it once, signed by this device and
-//                          confirmed with its passkey: {deploy, state}
+//                          approve it once, with its passkey: {deploy, state}
 //   deploy DEPLOY          a deploy as its members read it
 //   hosted-entry ID        a hosted machine as the directory lists it here,
 //                          proof and all (exit 1 if it isn't listed)
-//   hosted-accept FILE     whether this device accepts the hosted machine whose
-//                          entry (hosted-entry's output) is in FILE:
-//                          {ok, why?, role?}
 //   routed ID              whether control's relay routes this person to ID:
 //                          {routed}
 //   open NAME [SECS] [--no-wake]
@@ -74,16 +68,17 @@
 //                          M186: GET / of a port on ID through its block
 //                          origin, http://b-<site key>.DOMAIN:PORT, as a
 //                          block's frame does. PORT opens a port block over
-//                          this device's channel; BLOCK:SITEKEY tries one
+//                          this browser's channel; BLOCK:SITEKEY tries one
 //                          already open, with the Noise key from FILE
 //                          (hosted-entry's output). With --to, block origins
 //                          on [::1]:PORT (where *.localhost resolves) are
 //                          forwarded to HOST:PORT (control as published):
-//                          {block, site_key, status?, body?, refused?}
+//                          {block, site_key, status?, body?, refused?}: a
+//                          refusal is the daemon's code, or hub:STATUS when
+//                          the hub gives this person no block grant
 
 import { readFileSync } from "node:fs";
 import { createServer, connect as tcp } from "node:net";
-import { fingerprint } from "../src/shell/e2e/cert.ts";
 import { Device } from "./device.ts";
 
 const args = process.argv.slice(2);
@@ -115,7 +110,7 @@ async function main() {
     if (!control) throw new Error("signin needs --control URL");
     const d = await Device.signIn({ control, via, login, name });
     await d.save(state);
-    return out({ account: d.account, fingerprint: fingerprint(d.root), device: d.keys.id, approved: d.approved });
+    return out({ account: d.account, approved: true });
   }
   const d = await Device.load(state);
   const secs = (s: string | undefined, def: number) => (s ? Number(s) : def) * 1000;
@@ -130,8 +125,8 @@ async function main() {
       return out({ device: c.device, name: c.name });
     }
     case "devices": {
-      const t = await d.trusted();
-      return out({ devices: [...t.values()].map((c) => ({ id: c.device, kind: c.kind, name: c.name })) });
+      const t = await d.machines();
+      return out({ devices: [...t.values()].map((m) => ({ id: m.id, kind: "daemon", name: m.name })) });
     }
     case "online":
       return out(await d.waitOnline(rest[0], secs(rest[1], 30)));
@@ -153,10 +148,10 @@ async function main() {
       return out({});
     case "team-admit":
       return out({ admitted: await d.admitAll(rest[0]) });
-    case "delegate":
-      return out(await d.delegate(rest[0]));
-    case "undelegate":
-      return out({ revoked: await d.undelegate(rest[0]) });
+    case "project": {
+      const p = await d.project(rest[0] || undefined);
+      return out({ project: p.id, owner: p.owner });
+    }
     case "grant-sign":
       return out(await d.signRunGrant(rest[0] || undefined));
     case "grant-revoke":
@@ -197,10 +192,6 @@ async function main() {
       if (!e) throw new Error(`control lists no hosted machine ${rest[0]} here`);
       return out(e);
     }
-    case "hosted-accept": {
-      const e = JSON.parse(readFileSync(rest[0], "utf8"));
-      return out(await d.acceptHosted(e.hosted));
-    }
     case "routed":
       return out({ routed: await d.routed(rest[0]) });
     case "open": {
@@ -234,7 +225,7 @@ async function main() {
     }
     default:
       throw new Error(
-        `unknown command ${cmd ?? "(none)"}: signin, approve, devices, online, pane, panes, team-create, team-invite, team-accept, team-admit, delegate, undelegate, grant-sign, grant-revoke, run-start, agent-run, watch, passkey-add, environment, environment-secret, deploy-plan, deploy-approve, deploy, hosted-entry, hosted-accept, routed, open, preview`,
+        `unknown command ${cmd ?? "(none)"}: signin, approve, devices, online, pane, panes, team-create, team-invite, team-accept, team-admit, project, grant-sign, grant-revoke, run-start, agent-run, watch, passkey-add, environment, environment-secret, deploy-plan, deploy-approve, deploy, hosted-entry, routed, open, preview`,
       );
   }
 }

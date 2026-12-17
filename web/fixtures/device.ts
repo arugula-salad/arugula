@@ -1,10 +1,11 @@
-// A headless approving device: what a signed-in browser or phone does on
-// control, without a browser, for tests that need someone to approve
-// something. It signs in through control's GitHub sign-in (against
-// fakes.ts's GitHub), enrolls its device keys, approves join codes, checks
-// the account's devices, and reaches a daemon end to end, through control's
-// relay or directly. It uses the web client's own e2e code (src/e2e), so it
-// is the browser's behaviour, not a copy of it.
+// A headless signed-in browser: what a person's page does on control,
+// without a browser, for tests that need someone to approve something. It
+// signs in through control's GitHub sign-in (against fakes.ts's GitHub),
+// adds machines' joins in one click, and reaches a daemon end to end with
+// machine tokens, through control's relay or directly. It holds no device
+// keys (#1007): control's word decides who reaches what, as for the page.
+// It uses the web client's own e2e code (src/shell/e2e), so it is the
+// browser's behaviour, not a copy of it.
 //
 //   const me = await Device.signIn({ control: "http://127.0.0.1:7690", login: "alice" });
 //   await me.approveJoin("ABCDE-FGHIJ.KLMN-PQRS-TVWX-YZ01");
@@ -15,15 +16,16 @@
 // docs/testing.md describes both.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { certBody, deviceMac, evaluate, joinCode, joinMac, revocationBody, splitJoinCode, unhex, type Cert, type Revocation } from "../src/shell/e2e/cert.ts";
-import { daemonNow, E2ESocket } from "../src/shell/e2e/channel.ts";
+import { joinCode, oneClickMac, splitJoinCode, type Cert } from "../src/shell/e2e/cert.ts";
+import { E2ESocket } from "../src/shell/e2e/channel.ts";
 import type { WakeSaid } from "../src/shell/e2e/relaymux.ts";
-import { mint } from "../src/shell/blocks/through-control.ts";
-import { generateKeys, signText, type DeviceKeys } from "../src/shell/e2e/keys.ts";
-import { acceptHosted, signDelegation, signRevoke, type Delegation, type DelegationRevoke, type HostedProof } from "../src/shell/e2e/hosted.ts";
+import { fromHub } from "../src/shell/blocks/through-control.ts";
+import { controlBlockGrants, controlTokens, NoTokenError, type MachineTokens } from "../src/shell/e2e/machine-token.ts";
+import type { Delegation, DelegationRevoke, HostedProof } from "../src/shell/e2e/hosted.ts";
 import { expiresIn, GRANT_DAYS, grantBody, grantRevokeBody, newGrant, newGrantRevoke, passkeyChallenge, type ProjectGrant } from "../src/shell/e2e/run-grant.ts";
 import { approvalBody, DEFAULT_LIFE_MS } from "../src/shell/e2e/deploy.ts";
-import { askBody, askOk, inviteKey, newInviteKey, signAskInvite, signRoster, teamJoinBody, word, type AccountCerts, type AskInvite, type Roster, type TeamPin, type TeamRole } from "../src/shell/e2e/team.ts";
+import { askBody, askOk, inviteKey, NO_ROOT, word, type AskInvite, type Roster, type TeamPin, type TeamRole } from "../src/shell/e2e/team.ts";
+import { makeInvite, nextRoster } from "../src/shared/team-roster.ts";
 
 const subtle = globalThis.crypto.subtle;
 
@@ -56,23 +58,23 @@ export interface DeviceOptions {
 export interface SignInOptions extends DeviceOptions {
   /** Who the fake GitHub signs in [default: "stranger"]. */
   login?: string;
-  /** This device's name on the account [default: "laptop"]. */
+  /** What this browser calls itself in tests' output [default: "laptop"]. */
   name?: string;
-  /** `browser` (the default) or `cli`. */
-  kind?: Cert["kind"];
 }
 
-/** A daemon as control's directory lists it. */
+/** A daemon as control's directory lists it: its Noise key (#994), or a
+ * hosted machine's in its certificate. */
 export interface Listed {
   id: string;
   name: string;
   online: boolean;
   urls: string[];
+  noise?: string;
+  hosted?: HostedProof;
 }
 
-/** What `save` writes and `load` reads: the keys (private halves as JWK),
- * the session and the pinned account. Test data only: it holds a usable
- * device key. */
+/** What `save` writes and `load` reads: the session and the account. Test
+ * data only: it holds a usable session. */
 interface Saved {
   control: string;
   via: Record<string, string>;
@@ -81,8 +83,6 @@ interface Saved {
   login: string;
   root: string;
   name: string;
-  approved: boolean;
-  keys: { id: string; noisePub: string; signPub: string; noise: JsonWebKey; sign: JsonWebKey };
   /** A software passkey (M219's testnet): its credential id, the RP id it
    * was made for, and its Ed25519 key. */
   passkey?: { id: string; rpId: string; key: JsonWebKey; pub: string };
@@ -112,46 +112,32 @@ function cbor(v: Cbor): Uint8Array {
 export class Device {
   readonly control: string;
   readonly via: Record<string, string>;
-  keys: DeviceKeys;
   /** The session cookie (`ilg_session=…`). */
   cookie = "";
   /** The account's id on control, and the GitHub login it signed in as. */
   account = "";
   login = "";
-  /** The account root this device pinned when it enrolled: what every
-   * certificate it accepts has to chain back to. */
-  root = "";
+  /** The root a roster lists this account with: control's word for it, or
+   * none (`NO_ROOT`, aru-141), as the page's `myRoot` says. */
+  root = NO_ROOT;
   name = "";
   /** A software passkey, once `addPasskey` made one. */
   passkey?: { id: string; rpId: string; key: CryptoKey; pub: string };
-  /** Whether the account trusts this device yet (the first one is trusted
-   * on enrollment; later ones wait for an approval). */
-  approved = false;
 
-  private constructor(opts: DeviceOptions, keys: DeviceKeys) {
+  private constructor(opts: DeviceOptions) {
     this.control = opts.control.replace(/\/$/, "");
     this.via = opts.via ?? {};
-    this.keys = keys;
   }
 
-  /** Sign in, make device keys and enroll them. The account's first device
-   * signs itself and is trusted at once; a later one is left waiting for
-   * `approveDevice` from a trusted one. */
+  /** Sign in, as a browser does: nothing more to enroll or approve. */
   static async signIn(opts: SignInOptions): Promise<Device> {
-    const d = new Device(opts, await generateKeys(true));
+    const d = new Device(opts);
     await d.session(opts.login ?? "stranger");
     d.name = opts.name ?? "laptop";
-    const me = await d.api<{ account: string; login: string }>("/api/me");
+    const me = await d.api<{ account: string; login: string; root?: string | null }>("/api/me");
     d.account = me.account;
     d.login = me.login;
-    const first = await d.api<{ trust: { root: string } | null }>("/api/devices");
-    const kind = opts.kind ?? "browser";
-    // The first device signs its own certificate; any other asks.
-    const own = !first.trust;
-    const c = own ? await d.sign(d.keys, kind, d.name) : { ...(await d.sign(d.keys, kind, d.name)), approver: "", sig: "" };
-    const r = await d.api<{ approved: boolean }>("/api/devices", { cert: c });
-    d.approved = r.approved;
-    d.root = own ? d.keys.id : first.trust!.root;
+    d.root = me.root ?? NO_ROOT;
     return d;
   }
 
@@ -190,12 +176,20 @@ export class Device {
     return url;
   }
 
-  /** Control's API as this device's session: GET without a body, POST with
-   * one. Throws with control's status and error on anything but 2xx. */
+  /** `fetch`, as this browser's session: its cookie and Origin, through
+   * `via`. */
+  send(path: string, init: RequestInit = {}): Promise<Response> {
+    const url = path.startsWith("http") ? path : this.control + path;
+    const headers = { cookie: this.cookie, origin: this.control, ...(init.headers as Record<string, string> | undefined) };
+    return fetch(this.reach(url), { ...init, headers });
+  }
+
+  /** Control's API as this browser's session: GET without a body, POST
+   * with one. Throws with control's status and error on anything but 2xx. */
   async api<T>(path: string, body?: unknown, method?: string): Promise<T> {
-    const res = await fetch(this.reach(this.control + path), {
+    const res = await this.send(path, {
       method: method ?? (body === undefined ? "GET" : "POST"),
-      headers: { cookie: this.cookie, origin: this.control, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const j = await res.json().catch(() => ({}));
@@ -203,48 +197,17 @@ export class Device {
     return j as T;
   }
 
-  /** A certificate for `k`, signed by `by` (this device unless given). */
-  async sign(k: DeviceKeys, kind: Cert["kind"], name: string, by: DeviceKeys = this.keys): Promise<Cert> {
-    const c: Cert = { v: 1, account: this.account, device: k.id, kind, name, noise: k.noisePub, sign: k.signPub, created: Date.now(), approver: by.id, sig: "" };
-    c.sig = await signText(by, certBody(c));
-    return c;
+  /** Machine tokens from control (aru-141), as the page asks them. */
+  tokens(): MachineTokens {
+    return controlTokens(this.control, (i, o) => this.send(String(i), o));
   }
 
-  /** Approve another device waiting on the account (one that signed in
-   * and enrolled after the first). */
-  async approveDevice(other: Device): Promise<void> {
-    await this.api(`/api/devices/${other.keys.id}/approve`, { cert: await this.sign(other.keys, "browser", other.name) });
-    other.approved = true;
-  }
-
-  /** Approve a browser waiting on the account, from the certificate it
-   * asked with (its page's `control.request`), as the "New device?"
-   * prompt does. With the code it shows (#761, its page's
-   * `control.deviceCode`, `LOOKUP.SECRET`), the lookup must be its keys'
-   * code and the approval carries the MAC under the secret, as the prompt
-   * sends it; without one, it's an approval from a page from before codes,
-   * and the browser asks its person to check the account instead. */
-  async approveRequest(asked: Cert, code?: string | null): Promise<void> {
-    const k = { id: asked.device, noisePub: asked.noise, signPub: asked.sign } as DeviceKeys;
-    let mac: string | undefined;
-    if (code) {
-      const parts = splitJoinCode(code);
-      if (!parts?.secret) throw new Error(`${code} isn't a device's code`);
-      const want = await joinCode(asked);
-      if (want !== parts.code) throw new Error(`the browser waiting has a key whose code is ${want}, not ${parts.code}`);
-      mac = await deviceMac(parts.secret, { account: this.account, root: this.root }, asked);
-    }
-    await this.api(`/api/devices/${asked.device}/approve`, { cert: await this.sign(k, asked.kind, asked.name), ...(mac ? { mac } : {}) });
-  }
-
-  /** Approve a daemon's join code (what `arugulad join` prints after
-   * `#join=`, the whole of it) into this account, as the approve page does:
-   * the code must be the one the waiting daemon's key gives. With the join
-   * secret after it (#760, `CODE.SECRET`), the approval carries the MAC
-   * under it, and the daemon needs nothing else; with the code alone, the
-   * daemon is an older one, or joins with `--account`. Returns its
-   * certificate. With `team` (one this account owns), into that team,
-   * signed as the page signs it. */
+  /** Add a daemon's join code (what `arugulad join` prints after `#join=`,
+   * the whole of it) in one click, as the page's Add does (#1003): the code
+   * must be the one the waiting daemon's key gives. With the join secret
+   * after it (#760, `CODE.SECRET`), the Add carries the MAC under it, which
+   * the daemon checks. With `team` (one this account owns or edits), into
+   * that team. Returns the daemon's certificate as it asked. */
   async approveJoin(whole: string, team?: string): Promise<Cert> {
     const parts = splitJoinCode(whole);
     if (!parts) throw new Error(`${whole} isn't a join code`);
@@ -252,21 +215,15 @@ export class Device {
     const shown = await this.api<{ cert: Cert }>(`/api/joins/${code}`);
     const want = await joinCode(shown.cert);
     if (want !== code) throw new Error(`the daemon waiting on ${code} has a key whose code is ${want}`);
-    const c: Cert = { ...shown.cert, account: this.account, approver: this.keys.id, sig: "" };
-    c.sig = await signText(this.keys, certBody(c));
-    let team_sig: string | null = null;
-    if (team) team_sig = await signText(this.keys, teamJoinBody(c.device, (await this.team(team)).pin));
-    const mac = secret ? await joinMac(secret, { account: this.account, root: this.root }, shown.cert) : null;
-    await this.api(`/api/joins/${code}/approve`, { cert: c, team: team ?? null, team_sig, ...(mac ? { mac } : {}) });
-    return c;
+    const mac = secret ? await oneClickMac(secret, this.account, shown.cert) : null;
+    await this.api(`/api/joins/${code}/approve`, { team: team ?? null, ...(mac ? { mac } : {}) });
+    return shown.cert;
   }
 
-  /** Remove a device or machine from the account, as the page's Remove
-   * button does: a revocation this device signs. */
+  /** Remove a machine from the account, as the page's Remove does: on
+   * control's word (Arugula #1017). */
   async revoke(id: string): Promise<void> {
-    const r: Revocation = { v: 1, account: this.account, device: id, at: Date.now(), by: this.keys.id, sig: "" };
-    r.sig = await signText(this.keys, revocationBody(r));
-    await this.api("/api/revocations", { revocation: r });
+    await this.api(`/api/daemons/${encodeURIComponent(id)}`, undefined, "DELETE");
   }
 
   // ---- teams (M19), as the page's owner does them
@@ -276,7 +233,6 @@ export class Device {
     team: string;
     pin: TeamPin;
     roster: Roster;
-    certs: AccountCerts;
     requests: { account: string; root: string; name: string; role: TeamRole; invite?: AskInvite; proof?: string }[];
   }> {
     const { teams } = await this.api<{ teams: Awaited<ReturnType<Device["team"]>>[] }>("/api/teams");
@@ -285,23 +241,19 @@ export class Device {
     return t;
   }
 
-  /** A new team with this account its owner. Returns its id. */
+  /** A new team with this account its owner, on control's word (aru-141),
+   * as the page's Make a team… does. Returns its id. */
   async createTeam(name: string): Promise<string> {
-    const team = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const me = { account: this.account, root: this.root, name: word(this.login || this.name), role: "owner" as const };
-    const roster = await signRoster({ v: 1, team, name, version: 1, at: Date.now(), members: [me] }, this.keys);
-    await this.api("/api/teams", { roster });
+    const { team } = await this.api<{ team: string }>("/api/teams", { name });
     return team;
   }
 
-  /** An Ask me first invite (the owner admits whoever accepts it): the
-   * seed of its one-time key, what `#askinvite=TEAM.SEED` carries (#762). */
+  /** An Ask me first invite (the owner admits whoever accepts it), on
+   * control's word: the seed of its one-time key, what
+   * `#askinvite=TEAM.SEED` carries (#762). */
   async invite(team: string, role: TeamRole = "editor"): Promise<string> {
-    const { seed, key } = await newInviteKey();
-    const made = Date.now();
-    const ask = await signAskInvite({ team, role, made, expires: made + 7 * 86_400_000, key }, this.keys);
-    await this.api(`/api/teams/${team}/invites`, { role, ask });
-    return seed;
+    const made = await makeInvite({ team, role, askFirst: true, origin: this.control, post: (path, body) => this.api(path, body) });
+    return /#askinvite=[0-9a-f]+\.([0-9a-f]+)/.exec(made.link)![1];
   }
 
   /** Accept an invite by its seed (or a whole `#askinvite=` link): this
@@ -312,28 +264,28 @@ export class Device {
     await this.api(`/api/invites/${team}/${k.key}/accept`, { proof });
   }
 
-  /** Admit everyone who asked: the next roster, signed by this owner. */
+  /** Admit everyone who asked: the next roster, on control's word, as an
+   * owner's page sends it. Not one that makes someone an owner (that takes
+   * a passkey over its bytes, DK7). */
   async admitAll(team: string): Promise<number> {
     const t = await this.team(team);
     // As an owner's page does (#762): only those the link vouches for.
     const ok: (typeof t.requests[number] & { invite: AskInvite })[] = [];
-    for (const r of t.requests) if (r.invite && (await askOk(t.roster, t.certs, r))) ok.push({ ...r, invite: r.invite });
+    for (const r of t.requests) if (r.invite && (await askOk(t.roster, r))) ok.push({ ...r, invite: r.invite });
     if (!ok.length) return 0;
     const asked = new Set(ok.map((r) => r.account));
-    const members = [
-      ...t.roster.members.filter((m) => !asked.has(m.account)),
+    const next = nextRoster(t.roster, (ms) => [
+      ...ms.filter((m) => !asked.has(m.account)),
       ...ok.map((r) => ({ account: r.account, root: r.root, role: r.invite.role, name: word(r.name) })),
-    ];
-    const next = await signRoster({ v: 1, team, name: t.roster.name, version: t.roster.version + 1, at: Date.now(), members }, this.keys);
-    await this.api(`/api/teams/${team}/roster`, { roster: next });
+    ]);
+    await this.api(`/api/teams/${team}/roster`, { roster: { ...next, by: "", sig: "" } });
     return ok.length;
   }
 
-  /** The account's devices and machines that chain back to the root this
-   * device pinned, by device id. */
-  async trusted(): Promise<Map<string, Cert>> {
-    const all = await this.api<{ trust: { account: string; root: string }; certs: Cert[]; revocations?: Revocation[] }>("/api/devices");
-    return evaluate({ account: this.account, root: this.root }, all.certs, all.revocations ?? []);
+  /** The account's own machines, as the directory lists them, by id. */
+  async machines(): Promise<Map<string, Listed>> {
+    const mine = (await this.directory()).filter((d) => !d.hosted && d.noise);
+    return new Map(mine.map((d) => [d.id, d]));
   }
 
   // ---- hosted machines (M178), as an owner's page and a member's do
@@ -362,13 +314,12 @@ export class Device {
     const clientData = JSON.stringify({ type: "webauthn.create", challenge: opts.challenge, origin: this.control });
     const att = cbor([["fmt", "none"], ["attStmt", []], ["authData", authData]]);
     const id = b64url(cred);
-    // This browser device signs for the new passkey, as the page does.
-    const body = `arugula add passkey device v1\naccount ${this.account}\ncredential ${id}\nchallenge ${opts.challenge}\n`;
+    // The account's first passkey, as the page adds it (#2306): no device
+    // signs for it.
     await this.api("/auth/passkey/register/finish", {
       id,
       clientDataJSON: b64url(new TextEncoder().encode(clientData)),
       attestationObject: b64url(att),
-      device: { id: this.keys.id, sig: await signText(this.keys, body) },
     });
     this.passkey = { id, rpId: opts.rp.id, key: pair.privateKey, pub: Buffer.from(pub).toString("hex") };
     return { id };
@@ -438,35 +389,16 @@ export class Device {
     return this.api(`/api/deploys/${id}`);
   }
 
-  /** As an owner, let control enroll hosted machines into the project. */
-  async delegate(team?: string): Promise<{ project: string; owner: string; delegation: string }> {
-    const p = await this.project(team);
-    const { key } = await this.api<{ key: string }>("/api/hosted/delegations");
-    const d = await signDelegation(p.id, p.owner, key, this.keys);
-    const r = await this.api<{ id: string }>("/api/hosted/delegations", { delegation: d });
-    return { project: p.id, owner: p.owner, delegation: r.id };
-  }
-
-  /** As an owner, take back the project's live delegations. How many. */
-  async undelegate(team?: string): Promise<number> {
-    const p = await this.project(team);
-    const { delegations } = await this.api<{ delegations: { delegation: Delegation; revoke: DelegationRevoke | null }[] }>("/api/hosted/delegations");
-    let n = 0;
-    for (const x of delegations) {
-      if (x.delegation.project !== p.id || x.revoke) continue;
-      await this.api("/api/hosted/delegations/revoke", { revoke: await signRevoke(x.delegation, this.keys) });
-      n++;
-    }
-    return n;
-  }
-
   /** As an owner, grant the project's standing grant for runs (M211) under
    * its live delegation, as control's page does: one passkey assertion over
-   * its bytes (grant v2, #1953), for GRANT_DAYS. */
+   * its bytes (grant v2, #1953), for GRANT_DAYS. Control makes the
+   * project's delegation itself once a hosted workspace's box enrolls
+   * (aru-141), and lists it with the owners' (Arugula #2310). */
   async signRunGrant(team?: string): Promise<{ project: string; grant: string }> {
     const p = await this.project(team);
-    const { key, delegations } = await this.api<{ key: string; delegations: { delegation: Delegation; revoke: DelegationRevoke | null }[] }>("/api/hosted/delegations");
-    const live = delegations.find((x) => x.delegation.project === p.id && x.delegation.key === key && !x.revoke);
+    type Listed = { delegation: Delegation; revoke: DelegationRevoke | null; ended?: boolean };
+    const { key, delegations } = await this.api<{ key: string; delegations: Listed[] }>("/api/hosted/delegations");
+    const live = delegations.find((x) => x.delegation.project === p.id && x.delegation.owner === p.owner && x.delegation.key === key && !x.revoke && !x.ended);
     if (!live) throw new Error(`project ${p.id} has no live delegation`);
     const made = Date.now();
     const g = await newGrant(live.delegation, this.account, expiresIn(GRANT_DAYS, made), undefined, made);
@@ -505,23 +437,9 @@ export class Device {
 
   /** A hosted machine as the directory lists it here, with its proof. */
   async hostedEntry(id: string): Promise<(Listed & { team: string | null; hosted: HostedProof }) | undefined> {
-    const all = (await this.api<{ daemons: (Listed & { team: string | null; hosted?: HostedProof })[] }>("/api/directory")).daemons;
+    const all = (await this.api<{ daemons: (Listed & { team: string | null })[] }>("/api/directory")).daemons;
     const d = all.find((x) => x.id === id || x.name === id);
     return d?.hosted ? (d as Listed & { team: string | null; hosted: HostedProof }) : undefined;
-  }
-
-  /** Whether this device accepts a hosted machine (its proof as the
-   * directory lists it, here or to someone else), as the page does:
-   * against its team's roster or its own account's chain. */
-  async acceptHosted(proof: HostedProof): Promise<Awaited<ReturnType<typeof acceptHosted>>> {
-    const owner = proof.delegation.owner;
-    if (owner.startsWith("team:")) {
-      const t = await this.team(owner.slice(5)).catch(() => null);
-      if (!t) return { ok: false, why: "not_in_project" };
-      return acceptHosted(this.account, proof, { team: t.roster, certs: t.certs });
-    }
-    const all = await this.api<{ certs: Cert[]; revocations?: Revocation[] }>("/api/devices");
-    return acceptHosted(this.account, proof, { account: { account: this.account, root: this.root }, certs: all.certs, revocations: all.revocations ?? [] });
   }
 
   /** Whether control's relay routes this device's person to `id`: the
@@ -542,14 +460,15 @@ export class Device {
   }
 
   /** M186: what a browser block shows of a port on daemon `id`, as a
-   * block's frame on control's page loads it. With `port`, this device opens
-   * a port block there over its own channel (learning the daemon's clock and
-   * the block's site key); with `block`, it uses one already open (an
-   * outsider's try: the daemon's Noise key from `noise`, the expiry by this
-   * clock). Then it signs a grant for a one-off key, opens the block's
-   * channel through control's relay on the block's own origin
-   * (`origin(siteKey)`, reached as `reach` says), and fetches `path`.
-   * Returns the block, the status and body, or the daemon's refusal. */
+   * block's frame on control's page loads it. With `port`, this browser
+   * opens a port block there over its own channel (learning the block's
+   * site key); with `block`, it uses one already open (an outsider's try:
+   * the daemon's Noise key from `noise`). Then it asks the hub for a block
+   * grant for a one-off key (#1001), opens the block's channel through
+   * control's relay on the block's own origin (`origin(siteKey)`, reached
+   * as `reach` says), and fetches `path`. Returns the block, the status and
+   * body, or the refusal: the daemon's code, or `hub:STATUS` when the hub
+   * gives no grant. */
   async preview(
     id: string,
     o: { port?: number; block?: { id: string; siteKey: string }; noise?: string; origin: (siteKey: string) => string; path?: string; timeoutMs?: number },
@@ -557,7 +476,6 @@ export class Device {
     const timeoutMs = o.timeoutMs ?? 20_000;
     let block = o.block;
     let noise = o.noise;
-    let now = Date.now();
     if (o.port !== undefined) {
       const sock = await this.connect(id);
       try {
@@ -569,7 +487,6 @@ export class Device {
           if (Date.now() > until) throw new Error("no hello from the daemon");
           await sleep(100);
         }
-        if (!sock.clock) throw new Error("the daemon sent no clock");
         const before = texts.length;
         const r = await sock.request("POST", "/api/blocks", { type: "browser", config: { port: o.port, path: "/" }, split: null }, timeoutMs);
         if (!r.ok) throw new Error(`opening a port block: ${r.status} ${await r.text()}`);
@@ -582,8 +499,7 @@ export class Device {
           else if (Date.now() > until) throw new Error(`no site key for block ${pane}`);
           else await sleep(100);
         }
-        now = daemonNow(sock.clock);
-        noise = (await this.hostedEntry(id))?.hosted.cert.noise ?? (await this.trusted()).get(id)?.noise;
+        noise = await this.noiseOf(id);
       } finally {
         sock.close();
       }
@@ -592,7 +508,14 @@ export class Device {
     const origin = o.origin(block.siteKey);
     blockHeaders.origin = origin;
     const { BlockChannel, Refused } = await import("../src/shell/block/channel.ts");
-    const creds = await mint({ keys: this.keys, daemon: { id, noise }, block: block.id, now, route: "relay" });
+    const grants = controlBlockGrants(this.control, (i, init) => this.send(String(i), init));
+    let creds;
+    try {
+      creds = await fromHub(grants, { id, noise }, block.id, "relay");
+    } catch (e) {
+      if (e instanceof NoTokenError) return { block: block.id, siteKey: block.siteKey, refused: `hub:${e.status}` };
+      throw e;
+    }
     const url = `${origin.replace(/^http/, "ws")}/.arugula/relay?d=${encodeURIComponent(id)}`;
     try {
       const ch = await BlockChannel.connect(url, creds, timeoutMs);
@@ -625,18 +548,20 @@ export class Device {
     }
   }
 
-  /** An end-to-end socket to a daemon the account trusts: through
-   * control's relay, or `direct` (its own `/e2e` URL). Its Noise key comes
-   * from a certificate that chains to this device's root, never from the
-   * directory alone. */
+  /** A daemon's Noise key as the directory gives it to this account
+   * (#994), or a hosted machine's from its certificate: none for one it
+   * doesn't list. */
+  async noiseOf(daemonId: string): Promise<string | undefined> {
+    const d = (await this.directory()).find((x) => x.id === daemonId);
+    return (d?.noise ?? d?.hosted?.cert.noise)?.toLowerCase();
+  }
+
+  /** An end-to-end socket to a daemon control lists for this account:
+   * through control's relay, or `direct` (its own `/e2e` URL), with a
+   * machine token for each try, as the page opens one (aru-141). */
   async connect(daemonId: string, direct?: string, timeoutMs = 5000, how: { mux?: boolean; wake?: boolean; onWake?: (w: WakeSaid) => void } = {}): Promise<E2ESocket> {
-    const cert = (await this.trusted()).get(daemonId);
-    // A hosted machine (M178, M180): its Noise key from its hosted
-    // certificate, once this device accepts it for its project, as the page does.
-    const hosted = cert ? undefined : await this.hostedEntry(daemonId);
-    const accepted = hosted && (await this.acceptHosted(hosted.hosted)).ok;
-    const noise = cert?.kind === "daemon" ? cert.noise : accepted ? hosted.hosted.cert.noise : undefined;
-    if (!noise) throw new Error(`${daemonId} isn't a daemon this account trusts`);
+    const noise = await this.noiseOf(daemonId);
+    if (!noise) throw new Error(`control lists no daemon ${daemonId} for this account`);
     const ws = this.reach(this.control).replace(/^http/, "ws");
     const url = direct ?? `${ws}/api/relay/c/${daemonId}`;
     const headers = direct ? {} : { cookie: this.cookie, origin: this.control };
@@ -653,7 +578,7 @@ export class Device {
     // ask to wake a hosted machine that's asleep.
     const mux = how.mux && !direct ? `${ws}/api/relay/m` : undefined;
     try {
-      return await E2ESocket.connect([{ url, timeoutMs, mux, wake: how.wake, onWake: how.onWake }], { id: daemonId, noise }, this.keys);
+      return await E2ESocket.connect([{ url, timeoutMs, mux, wake: how.wake, onWake: how.onWake }], { id: daemonId, noise }, this.tokens());
     } finally {
       globalThis.WebSocket = orig;
     }
@@ -807,8 +732,8 @@ export class Device {
     }
   }
 
-  /** Keep this device in a file (keys, session, pinned root), for a test
-   * that runs in steps. */
+  /** Keep this browser in a file (session and account), for a test that
+   * runs in steps. */
   async save(file: string): Promise<void> {
     const jwk = (k: CryptoKey) => subtle.exportKey("jwk", k);
     const s: Saved = {
@@ -819,14 +744,6 @@ export class Device {
       login: this.login,
       root: this.root,
       name: this.name,
-      approved: this.approved,
-      keys: {
-        id: this.keys.id,
-        noisePub: this.keys.noisePub,
-        signPub: this.keys.signPub,
-        noise: await jwk(this.keys.noise.privateKey),
-        sign: await jwk(this.keys.sign.privateKey),
-      },
       passkey: this.passkey && { id: this.passkey.id, rpId: this.passkey.rpId, pub: this.passkey.pub, key: await jwk(this.passkey.key) },
     };
     writeFileSync(file, JSON.stringify(s, null, 2), { mode: 0o600 });
@@ -834,19 +751,8 @@ export class Device {
 
   static async load(file: string): Promise<Device> {
     const s = JSON.parse(readFileSync(file, "utf8")) as Saved;
-    const pair = async (alg: string, priv: JsonWebKey, pub: string, use: KeyUsage[], pubUse: KeyUsage[]): Promise<CryptoKeyPair> => ({
-      privateKey: await subtle.importKey("jwk", priv, { name: alg }, true, use),
-      publicKey: await subtle.importKey("raw", unhex(pub), { name: alg }, true, pubUse),
-    });
-    const keys: DeviceKeys = {
-      id: s.keys.id,
-      noisePub: s.keys.noisePub,
-      signPub: s.keys.signPub,
-      noise: await pair("X25519", s.keys.noise, s.keys.noisePub, ["deriveBits"], []),
-      sign: await pair("Ed25519", s.keys.sign, s.keys.signPub, ["sign"], ["verify"]),
-    };
-    const d = new Device({ control: s.control, via: s.via }, keys);
-    Object.assign(d, { cookie: s.cookie, account: s.account, login: s.login, root: s.root, name: s.name, approved: s.approved });
+    const d = new Device({ control: s.control, via: s.via });
+    Object.assign(d, { cookie: s.cookie, account: s.account, login: s.login, root: s.root, name: s.name });
     if (s.passkey) {
       const key = await subtle.importKey("jwk", s.passkey.key, { name: "Ed25519" }, true, ["sign"]);
       d.passkey = { id: s.passkey.id, rpId: s.passkey.rpId, pub: s.passkey.pub, key };

@@ -4372,42 +4372,6 @@
         ]
       }
     },
-    "/api/devices": {
-      "get": {
-        "operationId": "GET_api_devices",
-        "x-arugula-clients": [
-          "page",
-          "cli",
-          "native"
-        ],
-        "security": [
-          {
-            "deviceSignature": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "responses": {
-          "default": {
-            "description": "Refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            }
-          },
-          "2XX": {
-            "description": "OK"
-          }
-        },
-        "x-arugula-untyped": [
-          "response: a JSON object built in place"
-        ]
-      }
-    },
     "/api/directory": {
       "get": {
         "operationId": "GET_api_directory",
@@ -4869,93 +4833,6 @@
               "type": "string"
             }
           }
-        ]
-      }
-    },
-    "/api/join": {
-      "post": {
-        "operationId": "POST_api_join",
-        "x-arugula-clients": [
-          "daemon",
-          "cli",
-          "native"
-        ],
-        "security": [],
-        "responses": {
-          "default": {
-            "description": "Refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            }
-          },
-          "2XX": {
-            "description": "OK"
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JoinRequest"
-              }
-            }
-          }
-        },
-        "x-arugula-untyped": [
-          "response: JoinAnswer or RemovedAnswer"
-        ]
-      }
-    },
-    "/api/join/{code}": {
-      "get": {
-        "operationId": "GET_api_join_code",
-        "x-arugula-clients": [
-          "daemon",
-          "cli",
-          "native"
-        ],
-        "security": [],
-        "responses": {
-          "default": {
-            "description": "Refused",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Refusal"
-                }
-              }
-            }
-          },
-          "2XX": {
-            "description": "OK"
-          }
-        },
-        "parameters": [
-          {
-            "name": "code",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "query",
-            "in": "query",
-            "style": "form",
-            "explode": true,
-            "schema": {
-              "$ref": "#/components/schemas/PollQuery"
-            }
-          }
-        ],
-        "x-arugula-untyped": [
-          "response: JoinPoll, through crate::reply"
         ]
       }
     },
@@ -9131,61 +9008,6 @@
           "canceled"
         ],
         "type": "string"
-      },
-      "Cert": {
-        "properties": {
-          "account": {
-            "type": "string"
-          },
-          "approver": {
-            "description": "The device that signed this; the device itself for the root.",
-            "type": "string"
-          },
-          "created": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "device": {
-            "type": "string"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/Kind"
-          },
-          "name": {
-            "type": "string"
-          },
-          "noise": {
-            "description": "X25519 public key, hex (zeros for a recovery code).",
-            "type": "string"
-          },
-          "sig": {
-            "default": "",
-            "description": "Ed25519 signature by the approver over [`Cert::body`], hex; empty\nuntil approved.",
-            "type": "string"
-          },
-          "sign": {
-            "description": "Ed25519 public key, hex.",
-            "type": "string"
-          },
-          "v": {
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "v",
-          "account",
-          "device",
-          "kind",
-          "name",
-          "noise",
-          "sign",
-          "created",
-          "approver"
-        ],
-        "type": "object"
       },
       "ChatAddMembers": {
         "description": "`POST /api/chat/rooms/{id}/members`: a channel's creator or its team's\nowners add people of the team.",
@@ -14740,67 +14562,6 @@
         },
         "type": "object"
       },
-      "JoinProof": {
-        "properties": {
-          "ms": {
-            "format": "uint64",
-            "minimum": 0,
-            "type": "integer"
-          },
-          "sig": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "ms",
-          "sig"
-        ],
-        "type": "object"
-      },
-      "JoinRequest": {
-        "description": "`POST /api/join`. The CLI joins the same way, with only `cert` and\n`proof`.",
-        "properties": {
-          "cert": {
-            "$ref": "#/components/schemas/Cert"
-          },
-          "features": {
-            "default": "",
-            "description": "What the daemon understands, comma-separated (older ones send none).",
-            "type": "string"
-          },
-          "proof": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/JoinProof"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "description": "Its signature with the key it asks with (0.17 and newer)."
-          },
-          "team": {
-            "default": null,
-            "description": "A machine that belongs to a team (M19), not a person.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "urls": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "required": [
-          "cert"
-        ],
-        "type": "object"
-      },
       "JoinStage": {
         "description": "Where a machine is in starting a call's worker for a character\n(Arugula #2303).",
         "oneOf": [
@@ -14817,28 +14578,6 @@
           {
             "const": "starting",
             "description": "The worker is warm, and only starting.",
-            "type": "string"
-          }
-        ]
-      },
-      "Kind": {
-        "oneOf": [
-          {
-            "enum": [
-              "browser",
-              "cli",
-              "daemon"
-            ],
-            "type": "string"
-          },
-          {
-            "const": "recovery",
-            "description": "A recovery code: approves a new device when every other is lost.",
-            "type": "string"
-          },
-          {
-            "const": "app",
-            "description": "The desktop app's window. Its keys reach it through whatever\nlistens on the computer's loopback port, so, like a CLI's, they may\nbe a program's on that computer, not the person's. It connects and\napproves machines, CLIs and other apps, but never a browser (see\n[`Kind::certifies`]). Older readers don't know this word: control\nleaves `app` certificates out of what it answers a client that\ndoesn't say it knows them (`app-devices`, see control's `compat.rs`).",
             "type": "string"
           }
         ]
@@ -16013,18 +15752,6 @@
             "type": "object"
           }
         ]
-      },
-      "PollQuery": {
-        "description": "The token the daemon polls with: `GET /api/join/{code}?poll=`.",
-        "properties": {
-          "poll": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "poll"
-        ],
-        "type": "object"
       },
       "Project": {
         "properties": {
