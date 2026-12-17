@@ -218,6 +218,17 @@
         "use": {
           "description": "Always [`USE`].",
           "type": "string"
+        },
+        "via": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SignInKind"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How that sign-in, or the signature, came in, to show beside `sid`\nin the machine's record of who reached it. None from a hub before\nit, and for a machine's token."
         }
       },
       "required": [
@@ -255,6 +266,36 @@
         "role"
       ],
       "type": "object"
+    },
+    "SignInKind": {
+      "description": "What a person signed in with, as a machine token says it\n([`MachineClaims::via`]): for the machine's owner to tell one of their\nsign-ins from another in its record.",
+      "oneOf": [
+        {
+          "const": "browser",
+          "description": "A web browser.",
+          "type": "string"
+        },
+        {
+          "const": "cli",
+          "description": "The command line, `arugula`.",
+          "type": "string"
+        },
+        {
+          "const": "app",
+          "description": "The desktop app's window.",
+          "type": "string"
+        },
+        {
+          "const": "phone",
+          "description": "The phone app, or its Settings.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A kind this build doesn't know.",
+          "type": "string"
+        }
+      ]
     },
     "TokenHello": {
       "additionalProperties": false,

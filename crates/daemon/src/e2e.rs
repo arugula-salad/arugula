@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use arugula_control_wire::machine_token::SignInKind;
 use arugula_e2e::channel::{
     Channel, MAX_MSG, MAX_WIRE, Msg, Refusal, RequestHead, Responder, ResponseHead, Welcome, prologue,
 };
@@ -246,7 +247,15 @@ async fn serve_link(
         crate::acl::Principal::Owner => String::new(),
     };
     let caller = Caller { account: String::new(), device: id.clone(), name: name.clone() };
-    let log = Opened { account: String::new(), name: name.clone(), role: "viewer".into(), by: "link", held: None };
+    let log = Opened {
+        account: String::new(),
+        name: name.clone(),
+        role: "viewer".into(),
+        by: "link",
+        sid: None,
+        via: None,
+        held: None,
+    };
     let was = principal.clone();
     let still = move |app: &App| no_longer(app.control.link(&who), &was);
     run_client(app, inbound, out, principal, caller, (id, name), log, relayed, changed, false, still).await
@@ -322,6 +331,8 @@ async fn serve_token(
         name: claims.name.clone(),
         role: grant.shown.into(),
         by: if own { "window" } else { "token" },
+        sid: claims.sid.clone(),
+        via: claims.via.map(SignInKind::as_str),
         held: Some((id.clone(), hold)),
     };
     let name = claims.name.clone();
@@ -425,6 +436,10 @@ struct Opened {
     name: String,
     role: String,
     by: &'static str,
+    /// The sign-in a token came from, and how it signed in (Arugula
+    /// #2312), so its owner can match a line with their sign-ins.
+    sid: Option<String>,
+    via: Option<&'static str>,
     held: Option<(String, crate::acl::Hold)>,
 }
 
@@ -477,6 +492,8 @@ async fn run_client(
             role: &log.role,
             path,
             by: log.by,
+            sid: log.sid.as_deref(),
+            via: log.via,
             secs: None,
         },
     );
@@ -715,6 +732,8 @@ impl Drop for Leave {
                 role: &self.log.role,
                 path: self.path,
                 by: self.log.by,
+                sid: self.log.sid.as_deref(),
+                via: self.log.via,
                 secs: Some(lasted_ms / 1000),
             },
         );
@@ -1052,6 +1071,7 @@ mod token_grants {
             jti: "j".into(),
             from: None,
             sid: None,
+            via: None,
         }
     }
 

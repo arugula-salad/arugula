@@ -10,6 +10,7 @@
 // sharing of its own, read-only: only the machine changes it.
 
 import { useEffect, useState } from "preact/hooks";
+import { signInLine } from "../../shared/account";
 import type { RemoteSession, RemoteSessions } from "../../shared/proto.gen";
 import { Section } from "../../shared/ui/settings-section";
 import { Chip, StateChip } from "../../shared/ui/state-chip";
@@ -28,11 +29,22 @@ function lasted(ms: number): string {
 
 function RemoteLine({ s }: { s: RemoteSession }) {
   const role = s.role === "device" ? "device key" : s.role;
+  // Which of its person's sign-ins it came from (Arugula #2312), as Sign-in
+  // and security lists them.
+  const signIn = signInLine(s.via, s.sid);
   return (
     <li data-remote-session={s.open ? "open" : "closed"}>
       <b>{s.name || s.account}</b>
       <span class="dim">
         {role} · {s.path === "relay" ? "relayed" : s.path}
+        {signIn ? (
+          <>
+            {" · "}
+            <span data-remote-sign-in={s.sid ?? ""} title={s.sid ? `Sign-in ${s.sid}` : undefined}>
+              {signIn}
+            </span>
+          </>
+        ) : null}
       </span>
       <span class="dim remote-session-when">
         <Time at={s.opened_ms} title="Opened" />

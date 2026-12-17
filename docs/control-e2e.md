@@ -54,7 +54,13 @@ terminal traffic is TLS to the relay.
   token or device key, through the relay or a direct path, is a line in
   `remote-sessions.jsonl` in its state directory: the account and login,
   the role, the path, when it opened, and how long it lasted
-  (`crates/daemon/src/remote_log.rs`). Its owner reads it on the machine's
+  (`crates/daemon/src/remote_log.rs`). A token also names the sign-in it
+  came from, by the short id the account's list of sign-ins shows
+  (`sid`), and how that signed in (`via`: `browser`, `cli`, `app` for the
+  desktop app's window, or `phone`), and the line keeps both: its owner
+  can tell a session of a copied sign-in from their own and end that
+  sign-in. The machine has only control's word for them, as for the rest
+  of the token. Its owner reads it on the machine's
   Settings page, under Remote sessions (`GET /api/remote-sessions`, which
   refuses anyone but the owner), or with `arugulad sharing log` on the
   machine. A daemon that starts where the log has lines writes a `start`
@@ -908,6 +914,14 @@ The desktop app's window signs in through the person's browser
   neither sends `x-arugula-features: app-devices` nor has a cookie, as a
   page does (`compat.rs`): such a
   daemon doesn't let the app's window in until it's updated.
+- **A limit: anything on that computer can ask.** Since #1004 the window
+  is a page's session (`sessions.via = app`), not a device. A program
+  running as the person can start the app's sign-in, take the grant at its
+  own loopback port and redeem it as the app does, and its session is the
+  window's, not a CLI's. It takes the person's Allow, so the prompt says
+  that it's a program on this computer that says it's the app, and that it
+  gets what the page has. Binding the grant to the signed app would close
+  it, and is left for later.
 - **Older apps and controls:** an app from before #758 sends no keys and
   no `features: ["no-code"]`, so control gives it a code and the page shows
   it, as before. A newer app on an older control gets a code back and shows
@@ -2108,6 +2122,12 @@ where `clients` lists `native`, with `--native-clients` on; the platform
 hears it as a CLI's, so it approves no deploy and signs no standing grant
 whatever its row lists, and it takes none of the page-only actions above.
 Those stay with the page until the app has passkeys of its own (#604).
+The app's Settings, the web's in a web view of its own (#1420), signs in
+from its session with a one-use code (`/api/handoff`). That web session
+(`sessions.via = handoff`) is refused what the desktop app's window is,
+and allowing a sign-in and approving a machine's join or a device as
+well: what the app's own login can't approve, its Settings can't either.
+It says to do those in a browser.
 
 **Adding a passkey** (`passkey.rs`) takes more than a session, since
 attestation is `none` and a passkey made in software can claim to verify

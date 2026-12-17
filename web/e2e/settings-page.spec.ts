@@ -95,7 +95,7 @@ test("Remote sessions lists who came through Arugula cloud, one row each", async
       json: {
         remote_input: false,
         sessions: [
-          { account: "a2", name: "lee", role: "viewer", path: "relay", by: "token", opened_ms: now - 60_000, open: true },
+          { account: "a2", name: "lee", role: "viewer", path: "relay", by: "token", sid: "0123456789abcdef", via: "cli", opened_ms: now - 60_000, open: true },
           { account: "a1", name: "sam", role: "editor", path: "relay", by: "token", opened_ms: now - 7_200_000, closed_ms: now - 6_480_000, open: false },
           { account: "a1", name: "sam", role: "owner", path: "direct", by: "token", opened_ms: now - 90_000_000, open: false },
         ],
@@ -110,6 +110,10 @@ test("Remote sessions lists who came through Arugula cloud, one row each", async
   await expect(rows.nth(0)).toHaveAttribute("data-remote-session", "open");
   await expect(rows.nth(0)).toContainText("lee");
   await expect(rows.nth(0)).toContainText("Open");
+  // Which of lee's sign-ins it was, as their Sign-in and security names it
+  // (Arugula #2312); a token from before says none.
+  await expect(rows.nth(0).locator("[data-remote-sign-in]")).toHaveText("CLI sign-in 01234567");
+  await expect(rows.nth(1).locator("[data-remote-sign-in]")).toHaveCount(0);
   await expect(rows.nth(1)).toContainText("for 12m");
   await expect(rows.nth(2)).toContainText("until the daemon stopped");
   await expect(section.locator("[data-remote-input]")).toHaveAttribute("data-remote-input", "off");

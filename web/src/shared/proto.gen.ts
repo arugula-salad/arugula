@@ -8137,6 +8137,16 @@ path: string,
  */
 by: string, 
 /**
+ * A token's sign-in, by the short id the account's list of sign-ins
+ * shows, when the token named one.
+ */
+sid?: string, 
+/**
+ * How that sign-in came in: `browser`, `cli`, `app` (the desktop
+ * app's window), `phone`, or `other`, when the token said.
+ */
+via?: string, 
+/**
  * When it opened, in ms since the epoch.
  */
 opened_ms: number, 

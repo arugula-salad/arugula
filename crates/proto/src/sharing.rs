@@ -181,6 +181,16 @@ pub struct RemoteSession {
     /// How it got in: `token`, `device`, `window` (a token from one of the
     /// machine's own windows) or `link` (a read-only link's key).
     pub by: String,
+    /// A token's sign-in, by the short id the account's list of sign-ins
+    /// shows, when the token named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub sid: Option<String>,
+    /// How that sign-in came in: `browser`, `cli`, `app` (the desktop
+    /// app's window), `phone`, or `other`, when the token said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub via: Option<String>,
     /// When it opened, in ms since the epoch.
     pub opened_ms: u64,
     /// When it closed, in ms since the epoch. Absent while it's open, and

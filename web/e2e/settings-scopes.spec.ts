@@ -195,6 +195,8 @@ test.describe("on a computer", () => {
     // Where you're signed in: this browser, the phone; the earlier one in the count.
     await expect(sec.locator("[data-session]")).toHaveText([/^Chrome on Mac \(this browser\)/, /^Safari on iPhone/]);
     await expect(sec.getByText("2 other sessions, 1 of them from before Arugula kept which browser.")).toBeVisible();
+    // Each by its short id, as a machine's Remote sessions name the sign-in its tokens came from (Arugula #2312).
+    await expect(sec.locator('[data-session="s_phone"] [data-session-short]')).toHaveText("s_phone");
     await expect(sec.locator('[data-end-session="s_here"]')).toHaveCount(0);
     await sec.locator('[data-end-session="s_phone"]').click();
     await expect(sec.locator('[data-end-session="s_phone"]')).toHaveText("Really sign out?");

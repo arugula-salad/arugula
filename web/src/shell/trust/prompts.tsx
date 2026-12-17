@@ -22,7 +22,10 @@ import { AddedAt, clearHash, dropHash } from "./common";
  * Since aru-141 (#1004) the app's window isn't made a device: it reaches
  * machines with tokens. An app from before #758 still shows a code. The
  * heading says which one asks once control says (#1018): a CLI's session
- * is its own kind, which approves nothing. */
+ * is its own kind, which approves nothing. The desktop app's is said as
+ * what it is (Arugula #2312): whatever listens on that computer's port
+ * gets what this page has, so it's a program there that says it's the
+ * app. */
 export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
   const [a, setA] = useState<AppLogin | null>(null);
   const [err, setErr] = useState("");
@@ -32,9 +35,10 @@ export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
   }, [id]);
   const cli = a?.kind === "cli";
   const native = a?.kind === "native";
+  const desktop = a?.kind === "app";
   return (
     <Modal close={clearHash}>
-      <h2 data-app-login-kind={a?.kind ?? ""}>{cli ? "Sign in the CLI?" : "Sign in the app?"}</h2>
+      <h2 data-app-login-kind={a?.kind ?? ""}>{cli ? "Sign in the CLI?" : desktop ? "Sign in a program on this computer?" : "Sign in the app?"}</h2>
       {err ? <p class="control-error" data-app-login-error>{err}</p> : null}
       {a?.allowed ? (
         <p data-app-login-error>This sign-in was already allowed. Start it again in the {cli ? "terminal" : "app or CLI"} if it didn't finish.</p>
@@ -54,6 +58,13 @@ export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
               It asked from another network ({a.from}) than this browser's. If you didn't start it yourself, on a computer of yours, cancel.
             </p>
           )}
+          {desktop ? (
+            <p data-app-login-app>
+              It's a program on this computer that says it's the Arugula app, and it gets what this page has: your machines, chat and projects,
+              adding machines and allowing other sign-ins. Anything running as you on this computer could ask, so allow it only if you just pressed
+              Sign in in the Arugula app.
+            </p>
+          ) : null}
           {native ? (
             <p data-app-login-native>
               It reaches your machines, chat and projects, as this page does. It can't approve sign-ins or deploys, or add passkeys: do those
