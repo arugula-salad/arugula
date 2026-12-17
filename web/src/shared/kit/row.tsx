@@ -11,9 +11,13 @@
 // its controls). A row that's a place (a chat room) is a link, `href`, so a
 // middle click opens it elsewhere; `line` adds to the line itself (its
 // title, a drag, a menu), and `bold` says it has something unread. `sub`
-// is a line under the title: a need's summary (Arugula #2226).
+// is a line under the title: a need's summary (Arugula #2226). One that
+// `fold`s says it opens before it's opened: a chevron at its end, right
+// while closed and turned down while open (a Settings section, Arugula
+// #2361).
 
 import type { ComponentChildren, JSX } from "preact";
+import { ChevronIcon } from "../ui/icons";
 import { Mark, type State } from "./state-mark";
 import "./kit.css";
 
@@ -30,6 +34,7 @@ export function Row({
   meta,
   open,
   keep,
+  fold,
   onClick,
   href,
   line: lineAttrs,
@@ -59,6 +64,8 @@ export function Row({
   meta?: ComponentChildren[];
   /** Expanded: `children` show under the line. Undefined: it doesn't expand. */
   open?: boolean;
+  /** A chevron at the line's end that turns as it opens: it says the row opens. */
+  fold?: boolean;
   onClick?: (e: MouseEvent) => void;
   /** A link: the line is an `<a>`; `onClick` takes a plain click. */
   href?: string;
@@ -89,10 +96,15 @@ export function Row({
             {sub}
           </span>
         ) : null}
+        {fold ? (
+          <span class="k-row-fold" aria-hidden="true" data-row-fold={open ? "open" : "shut"}>
+            <ChevronIcon dir="right" />
+          </span>
+        ) : null}
     </>
   );
   return (
-    <div id={id} class={`k-row is-${kind}`} data-kit="row" data-sub={sub ? "" : undefined} data-open={open || undefined} data-bold={bold || undefined} inert={inert} {...data}>
+    <div id={id} class={`k-row is-${kind}`} data-kit="row" data-sub={sub ? "" : undefined} data-open={open || undefined} data-fold={fold || undefined} data-bold={bold || undefined} inert={inert} {...data}>
       {href !== undefined ? (
         <a {...lineAttrs} href={href} class="k-row-line" aria-current={kind === "selected" ? "page" : undefined} onClick={onClick}>
           {line}

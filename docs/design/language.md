@@ -63,7 +63,9 @@ draws a box: no `-card` class outside the kit.
 on a section or a card, never a card of its own. `plain`, `need` (the amber
 tick), `selected` (a fill and a bar; `aria-current`) or `done` (dim). The
 whole line is one button; a row that expands says so (`aria-expanded`) and
-holds its body under the line.
+holds its body under the line. One a person opens to find what's in it (a
+Settings section) `fold`s: a chevron at its end, right while closed, turned
+down while open, brighter on hover and focus.
 
 ## NeedRow
 

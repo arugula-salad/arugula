@@ -17,7 +17,10 @@
 // (Arugula #1311), adding or removing a passkey a ↗ row; what every device
 // is pushed about is set in place (Arugula #1310), this device's push a ↗
 // row, and your devices' list (Arugula #1327) is `/api/push/subscriptions`.
-// A read that fails says so, with no ↗ row in its place. On #971's fixture
+// A read that fails says so, with no ↗ row in its place. A closed row says
+// it opens (Arugula #2361): a chevron at its end, right while closed and
+// turned down while open, brighter on hover and focus, and Enter on its line
+// opens it as a click does. On #971's fixture
 // page (move-to-project-page.tsx): the platform's answers are this spec's.
 import { devices, expect, test, type Page, type Route } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
@@ -65,6 +68,15 @@ const line = (page: Page, id: string) => row(page, id).locator(":scope > button[
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
 const tab = (page: Page, id: string) => page.locator(`[data-settings-scopes] [data-tab="${id}"]`);
 const rowIds = (page: Page) => page.locator("[data-settings-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.settingsRow));
+/** A row's chevron: what says it opens. */
+const chevron = (page: Page, id: string) => line(page, id).locator("[data-row-fold]");
+/** How far the chevron is turned, in degrees: 0 right, 90 down. */
+const turned = (page: Page, id: string) =>
+  chevron(page, id).evaluate((el) => {
+    const m = new DOMMatrix(getComputedStyle(el).transform);
+    return Math.round((Math.atan2(m.b, m.a) * 180) / Math.PI);
+  });
+const colour = (page: Page, id: string) => chevron(page, id).evaluate((el) => getComputedStyle(el).color);
 
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
@@ -505,6 +517,63 @@ test.describe("a project's settings", () => {
     await expect(secrets.locator("[data-project-secret]")).toHaveText(/API_KEY/);
   });
 
+  test("a closed row says it opens: a chevron at its end that turns as it opens, a hover and focus state, and Enter opens it (Arugula #2361)", async ({ page }) => {
+    await open(page, `/settings/project/${SITE}`, () => project(page));
+    await expect.poll(() => rowIds(page)).toEqual(["general", "access", "repos", "issues", "agents", "runs", "secrets"]);
+    // Every row has its chevron, closed, at the line's end, after what's set.
+    for (const id of await rowIds(page)) {
+      await expect(chevron(page, id as string)).toBeVisible();
+      await expect(chevron(page, id as string)).toHaveAttribute("data-row-fold", "shut");
+    }
+    await expect.poll(() => turned(page, "general")).toBe(0);
+    const [metaRight, foldLeft, lineRight] = await line(page, "general").evaluate((el) => [
+      el.querySelector(".k-row-meta")!.getBoundingClientRect().right,
+      el.querySelector("[data-row-fold]")!.getBoundingClientRect().left,
+      el.getBoundingClientRect().right,
+    ]);
+    expect(foldLeft).toBeGreaterThanOrEqual(metaRight);
+    expect(lineRight - foldLeft).toBeLessThan(40);
+    // Hovered, the row lights up and its chevron brightens.
+    const quiet = await colour(page, "general");
+    const bg = () => row(page, "general").evaluate((el) => getComputedStyle(el).backgroundColor);
+    const still = await bg();
+    await line(page, "general").hover();
+    await expect.poll(bg).not.toBe(still);
+    await expect.poll(() => colour(page, "general")).not.toBe(quiet);
+    await page.mouse.move(0, 0);
+    await expect.poll(() => colour(page, "general")).toBe(quiet);
+    // The keyboard reaches it: focused, its ring shows and its chevron brightens; Enter opens it at its address.
+    await line(page, "general").focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await expect(line(page, "general")).toBeFocused();
+    await expect.poll(() => line(page, "general").evaluate((el) => getComputedStyle(el).outlineStyle)).toBe("solid");
+    await expect.poll(() => colour(page, "general")).not.toBe(quiet);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/settings/project/${SITE}[^/]*/general$`));
+    await expect(line(page, "general")).toHaveAttribute("aria-expanded", "true");
+    await expect(section(page, "general")).toBeVisible();
+    // Its help names what's in it, Delete too.
+    await expect(section(page, "general").locator(".settings-lede")).toHaveText("Rename, archive, move or delete it.");
+    await expect(section(page, "general").getByRole("button", { name: "Delete…" })).toBeVisible();
+    // Open, it reads as open: its chevron turned down; the rest stay right.
+    await expect(chevron(page, "general")).toHaveAttribute("data-row-fold", "open");
+    await expect.poll(() => turned(page, "general")).toBe(90);
+    await expect(chevron(page, "access")).toHaveAttribute("data-row-fold", "shut");
+    // A click anywhere on the line opens another, and the first closes, its chevron back.
+    await row(page, "access").locator("[data-row-title]").click();
+    await expect(section(page, "access")).toBeVisible();
+    await expect(chevron(page, "access")).toHaveAttribute("data-row-fold", "open");
+    await expect(chevron(page, "general")).toHaveAttribute("data-row-fold", "shut");
+    await expect.poll(() => turned(page, "general")).toBe(0);
+    // Enter on the open one's line closes it.
+    await line(page, "access").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/settings/project/${SITE}[^/]*$`));
+    await expect(section(page, "access")).toBeHidden();
+    await expect(chevron(page, "access")).toHaveAttribute("data-row-fold", "shut");
+  });
+
   test("a project owner revokes a character's reach here in one click, as an agent token's (Arugula #1929)", async ({ page }) => {
     const revoked: string[] = [];
     await open(page, `/settings/project/${SITE}/agents`, async () => {
@@ -611,5 +680,26 @@ test.describe("on a phone", () => {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(section(page, "connected")).toBeHidden();
     await expect(page.locator('[data-settings-row] > button[aria-expanded="true"]')).toHaveCount(0);
+  });
+
+  test("a closed row's chevron sits beside its name, what's set under them, and a tap on the name opens it (Arugula #2361)", async ({ page }) => {
+    await open(page, "/settings");
+    await expect(row(page, "notifications")).toBeVisible();
+    for (const id of await rowIds(page)) await expect(chevron(page, id as string)).toHaveAttribute("data-row-fold", "shut");
+    // On the title's line, at its end; what's set on the line under it.
+    const [title, fold, meta, edge] = await line(page, "notifications").evaluate((el) =>
+      [el.querySelector("[data-row-title]")!, el.querySelector("[data-row-fold]")!, el.querySelector(".k-row-meta")!, el].map((e) => {
+        const r = e.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, right: r.right };
+      }),
+    );
+    expect(Math.abs((fold.top + fold.bottom) / 2 - (title.top + title.bottom) / 2)).toBeLessThan(4);
+    expect(edge.right - fold.right).toBeLessThan(16);
+    expect(meta.top).toBeGreaterThanOrEqual(title.bottom - 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await row(page, "notifications").locator("[data-row-title]").tap();
+    await expect(section(page, "notifications")).toBeVisible();
+    await expect(chevron(page, "notifications")).toHaveAttribute("data-row-fold", "open");
+    await expect.poll(() => turned(page, "notifications")).toBe(90);
   });
 });

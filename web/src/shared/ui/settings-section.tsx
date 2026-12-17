@@ -7,7 +7,8 @@
 //
 // Inside a scope's list (./settings-list.tsx, Lift 7) a section is a kit
 // Row: its title and what's set on the line, its help and controls under
-// it, open when the address names it. Closed, it stays drawn, hidden, so
+// it, open when the address names it. Its chevron says it opens (Arugula
+// #2361). Closed, it stays drawn, hidden, so
 // what it reads keeps its summary current. Anywhere else (a page that
 // borrows one) it's drawn in place, under a heading.
 //
@@ -120,6 +121,7 @@ export function Section({
         }
         meta={said ? [said] : undefined}
         open={list.asked === id}
+        fold
         keep
         onClick={() => list.toggle(id)}
         data-settings-row={id}
