@@ -137,7 +137,7 @@ async fn a_request_that_ends_the_call_is_posted_for_after_it() {
 async fn a_confirmed_request_says_what_was_said_back() {
     let f = Fake::default();
     let acts = Acts::new("dust", "m_dust");
-    let back = "That starts an agent on issue 2239. Say yes to go.";
+    let back = "That starts an agent on issue 2239. Say yes and I'll do it.";
     let ask = ActAsk { confirmed: true, said_back: back.into(), ..act("account", "acct_aaron", "Aaron") };
     acts.answer_with(&f, &pack(), ask, Running::Idle).await;
     let t = text(&f, 0);

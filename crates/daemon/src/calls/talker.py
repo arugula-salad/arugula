@@ -63,7 +63,8 @@ the daemon hands it to the character's session in the call's thread;
 first (`Talker.handing_off`, #2239): one that restarts or updates the
 talker's own machine or daemon would end the call, so it goes up
 `after_call`, for a card after it, and the call hears `NOT_DURING`; one
-that starts, stops or restarts anything else is said back (`SAY_BACK`)
+that starts, stops or restarts anything else is said back (`SAY_BACK`,
+saying what a yes does and naming no card, #2357)
 and goes up `confirmed` only on its asker's plain yes, so a vague "do it"
 is what it proposed. One tool call a turn: any more aren't made. What it can't handle live (those, a read that didn't answer
 it, a question its LLM says it'll put in the thread: `PROMISE`) it leaves
@@ -237,8 +238,13 @@ GOODBYE = "Bye for now."
 # How long a goodbye its session asked for waits for a gap in the talk.
 GOODBYE_WAIT_S = 10.0
 # A hand-off that starts, stops or restarts something (#2239), said back
-# before it goes: what will happen, then this. Handed on only after a yes.
-SAY_BACK = "{effect} Say yes to go."
+# before it goes: what will happen, then this. Handed on only after a yes,
+# which approves no card, so it says what a yes does and names none
+# (#2357): for its owner, the session acts; for anyone else's, it's put to
+# the owner, by the name the call has them, else just passed on.
+SAY_BACK = "{effect} Say yes and I'll do it."
+SAY_BACK_OTHER = "{effect} Say yes and I'll put it to {owner}."
+SAY_BACK_PASS = "{effect} Say yes and I'll pass it on."
 # One with no words for what will happen: the request itself.
 SAY_BACK_ASKED = "To be sure: {request}."
 # A request to restart or update its own machine or its daemon, which ends
@@ -1450,16 +1456,20 @@ def ours(request, machine):
     return OWN.search(request) is not None and not elsewhere
 
 
-def say_back(args):
+def say_back(args, mine=True, owner=""):
     """A hand-off said back (#2239): what will happen (the LLM's
-    `effect`), else what was asked, then `SAY_BACK`'s ask for a yes."""
+    `effect`), else what was asked, then what a yes does (#2357): `mine`,
+    its owner asked (`SAY_BACK`); else it goes to `owner`, their name on
+    the call (`SAY_BACK_OTHER`), or on with none (`SAY_BACK_PASS`)."""
     effect = " ".join(str(args.get("effect") or "").split())
     if not effect:
         request = " ".join(str(args.get("request") or "").split()).rstrip(".!?")
         effect = SAY_BACK_ASKED.format(request=request[:1].lower() + request[1:])
     elif effect[-1] not in ".!?":
         effect += "."
-    return SAY_BACK.format(effect=effect)
+    if mine:
+        return SAY_BACK.format(effect=effect)
+    return SAY_BACK_OTHER.format(effect=effect, owner=owner) if owner else SAY_BACK_PASS.format(effect=effect)
 
 
 def affirms(text, skip=()):
@@ -2544,6 +2554,11 @@ class Talker:
         """Whether `who`, a join's signed `{kind, id}`, is its owner."""
         return who.get("kind") == "account" and who.get("id") == self.owner
 
+    def owner_name(self):
+        """Its owner's name as the call has them, once they've spoken, or
+        "" (#2357)."""
+        return next((n for n, w in self.labels.items() if w == ("account", self.owner)), "")
+
     def depart(self, end, why):
         """Leave the call, once: its goodbye has been said. `end`: its
         owner asked and is alone with it, so their joins are told the call
@@ -3358,7 +3373,7 @@ class Talker:
             return (NOT_DURING.format(machine=self.machine or "this machine") if went else said), went
         if does == STARTS:
             log("a hand-off that starts, stops or restarts something: said back first")
-            words_ = say_back(args)
+            words_ = say_back(args, self.owns(who), self.owner_name())
             self.proposals[who.get("id", "")] = {"args": args, "said": text, "back": words_, "at": self.now()}
             return words_, False
         return await self.handing(args)
@@ -6712,9 +6727,13 @@ def _confirm_tests():
         assert not affirms(no, {"chief"}), no
 
     assert say_back({"request": "Start an agent on #2239", "effect": "That starts an agent on issue 2239"}) == (
-        "That starts an agent on issue 2239. Say yes to go."
+        "That starts an agent on issue 2239. Say yes and I'll do it."
     )
-    assert say_back({"request": "Start an agent on #2239."}) == "To be sure: start an agent on #2239. Say yes to go."
+    assert say_back({"request": "Start an agent on #2239."}) == "To be sure: start an agent on #2239. Say yes and I'll do it."
+    # Someone else's (#2357): put to the owner by name, else passed on.
+    effect = {"effect": "That stops the release."}
+    assert say_back(effect, False, "Aaron") == "That stops the release. Say yes and I'll put it to Aaron."
+    assert say_back(effect, False, "") == "That stops the release. Say yes and I'll pass it on."
 
     class Acting(FakeLlm):
         """Calls `act` with `args` on every turn."""
@@ -6760,7 +6779,7 @@ def _confirm_tests():
         start = {"request": "Start an agent on #2239", "effect": "That starts an agent on issue 2239."}
         t = talker(start)
         assert await turn(t, aaron, "Aaron", "Chief, start an agent on 2239.") == []
-        assert lines()[-1] == "That starts an agent on issue 2239. Say yes to go.", lines()
+        assert lines()[-1] == "That starts an agent on issue 2239. Say yes and I'll do it.", lines()
         # Someone else's yes isn't its asker's: it still waits.
         asked = len(t.llm.prompts)
         assert await turn(t, jake, "Jake", "Chief, yes.") == [] and "acc_a" in t.proposals
@@ -6780,7 +6799,23 @@ def _confirm_tests():
         await turn(t, aaron, "Aaron", "Chief, start an agent on 2239.")
         asked = len(t.llm.prompts)
         assert await turn(t, aaron, "Aaron", "Chief, do it if it's the last step.") == []
-        assert len(t.llm.prompts) == asked + 1 and lines()[-1].endswith("Say yes to go."), lines()
+        assert len(t.llm.prompts) == asked + 1 and lines()[-1].endswith("Say yes and I'll do it."), lines()
+
+        # Feedback #148 (#2357), replayed: "Say yes to go" sounded like a
+        # card was up. Jake's ask, before Aaron has spoken: passed on; once
+        # Aaron has, put to him by name. No read-back names a card, and
+        # Jake's yes hands it on as any asker's.
+        t = talker(start)
+        await turn(t, jake, "Jake", "Chief, start an agent on 2239.")
+        assert lines()[-1] == "That starts an agent on issue 2239. Say yes and I'll pass it on.", lines()
+        t = talker(start)
+        await turn(t, aaron, "Aaron", "Chief, what's on today?")
+        await turn(t, jake, "Jake", "Chief, start an agent on 2239.")
+        assert lines()[-1] == "That starts an agent on issue 2239. Say yes and I'll put it to Aaron.", lines()
+        assert not any(re.search(r"\b(?:card|approv)", x, re.I) for x in lines() if "2239" in x), lines()
+        sent = await turn(t, jake, "Jake", "Yes.")
+        assert len(sent) == 1 and sent[0]["confirmed"] is True and sent[0]["who"] == jake, sent
+        assert sent[0]["said_back"].endswith("I'll put it to Aaron."), sent
 
         # A yes too late finds it gone.
         t = talker(start)
