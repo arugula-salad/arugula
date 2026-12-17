@@ -126,10 +126,12 @@ export class RelayMux {
   private chans = new Map<number, { ch: MuxChannel; opened: (ok: boolean) => void; said?: (w: WakeSaid) => void }>();
   /** #369: when the shared socket last brought anything, for any channel. */
   private heardAt = 0;
-  /** Arugula #2372: control said its relay is full; until then every open
-   * hears that at once, with no socket. A page has more than one client
-   * for a machine (the one shown, the fleet's), each with its own backoff,
-   * and each would otherwise go to the full relay once on its own. */
+  /** Arugula #2372: control said this relay is full; until then every open
+   * through it hears that at once, with no socket, unless a channel opens
+   * meanwhile. Another control's relay is another RelayMux. A page has more
+   * than one client for a machine (the one shown, the fleet's), each with
+   * its own backoff, and each would otherwise go to the full relay once on
+   * its own. */
   private fullUntil = 0;
   private fullWhy = "";
   /** The shared socket's close event: one closing may yet say it's full. */
@@ -199,6 +201,8 @@ export class RelayMux {
     if (!c) return;
     const payload = b.subarray(5);
     if (b[0] === OPENED) {
+      // A channel opened: whatever said full is over.
+      this.fullUntil = 0;
       c.ch.readyState = WebSocket.OPEN;
       c.opened(true);
     } else if (b[0] === DATA) {
