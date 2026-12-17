@@ -292,9 +292,11 @@ function Comment({ p, room, top, quote, reply, grew }: { p: Placed; room: string
         (writing ? (
           <Writer class="doc-comment-reply" what="reply" reaches={reply.reaches} send={(said) => chat.reply(room, p.m.seq, `${said.trim()}${reply.mention ? `\n\n${reply.mention}` : ""}`, false)} done={() => setWriting(false)} />
         ) : (
-          <button type="button" class="link small" onClick={() => setWriting(true)} data-doc-comment-reply-open>
-            Reply
-          </button>
+          <div class="doc-comment-buttons">
+            <button type="button" class="link small" onClick={() => setWriting(true)} data-doc-comment-reply-open>
+              Reply
+            </button>
+          </div>
         ))}
     </article>
   );

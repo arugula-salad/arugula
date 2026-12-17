@@ -162,7 +162,3 @@ button.doc-comment-quote:not(:disabled) {
   border-top: 1px solid var(--line);
   box-shadow: var(--shadow-raised);
 }
-
-.doc-comment > .link {
-  align-self: start;
-}
