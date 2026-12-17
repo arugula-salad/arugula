@@ -169,10 +169,16 @@ is going in steps:
   device key, and a device's revoke count on no box. Both still parse, for
   the history the platform keeps ([Runs on hosted
   machines](#runs-on-hosted-machines-the-standing-project-grant)).
-- **Still there:** control stops issuing and approving devices and drops
-  their tables in #2310. `crates/e2e` keeps the certificate chain, roster
-  signing and the other device code that control and the daemon's join and
-  team refresh still call, until #2334 takes them out.
+- **Control** (#2310) issues, approves and accepts no device, and
+  `devices`, `revocations`, `recovery_uses` and `turned_down` are gone
+  (`native_devices` stays, so a code-paired app is told its pairing
+  ended). What they held is frozen in `retained_certs`,
+  never added to: control still sends it to daemons, which check a team's
+  roster history from its first version against it. A machine's removal
+  stays in `machine_removals`, for its 410.
+- **Still there:** `crates/e2e` keeps the certificate chain, roster
+  signing and the other device code that the daemon's join and team
+  refresh still call, until #2334 takes them out.
 
 Passkeys do the second job, unchanged: approving a deploy, granting a
 project standing runs and changing a team's owners each take one
@@ -2368,9 +2374,9 @@ sleeps, and control pushes and searches them itself.
 
 <!-- Written by `just control-tables` from crates/control/tables.toml. Edit that, not this. -->
 
-Control's database has 228 tables in two planes ("Two planes, two trust rules"):
+Control's database has 224 tables in two planes ("Two planes, two trust rules"):
 
-- **The machine plane** (59 tables) is what control needs to decide who reaches a machine and to route to it: ids, names, addresses, public keys and signed statements. What moves between a client and a machine passes through control's relay, which can read it and is built to keep none of it ([What control can do to your machines](#what-control-can-do-to-your-machines)).
+- **The machine plane** (55 tables) is what control needs to decide who reaches a machine and to route to it: ids, names, addresses, public keys and signed statements. What moves between a client and a machine passes through control's relay, which can read it and is built to keep none of it ([What control can do to your machines](#what-control-can-do-to-your-machines)).
 - **The platform plane** (169 tables) is what has to exist while every machine is asleep: billing and usage, chat and the threads on objects, Shared Docs, Cloud workspaces, linked repos' PRs and issues, and projects' native issues, runs and deploys. Control reads most of it, and says so here.
 
 Every table is listed in `crates/control/tables.toml`, and a test fails when one isn't. **Holds** is what's in it: metadata (ids, names, addresses, times, counts, public keys, signed statements), ciphertext (encrypted to keys control never holds), or plaintext (what people or their agents wrote, or a secret control can read). **Gone with the account** is what deleting an account does to its rows.
@@ -2393,19 +2399,15 @@ Every table is listed in `crates/control/tables.toml`, and a test fails when one
 | `link_alerts` | metadata | The ops counter of bulk link calls (M229): per product's client and kind (unlinks, lookups), how many went over the alert line, and when last. | nothing of one |  |
 | `passkeys` | metadata | A passkey's public key, its sign count, what keeps it, the browser that added it (its User-Agent, the device its sign-in said it is, and that sign-in), whether it gives PRF, and the device its PRF keys are, once a browser holding it said (#641). | yes |  |
 | `passkey_before_log` | metadata | Accounts made before the passkey log began that signed in with a passkey then (DK10, #393): noted from the sessions still on record as the hub starts and before it prunes them, so an account whose passkeys were removed before the log still counts as having had one. The account and when it was noted. | yes |  |
-| `devices` | metadata | A device's or machine's certificate (public keys, signed by a device the account trusts), and its approval. | yes |  |
-| `native_devices` | metadata | Which browser-kind devices paired by code as native apps, whose signatures count (aru-131). | yes |  |
-| `turned_down` | metadata | Which device turned a waiting device down, and when. | yes |  |
 | `account_resets` | **plaintext** | An account's devices reset (aru-119): when, who ran it, the reason support wrote, and the certificates and revocations it archived. | yes |  |
 | `reset_requests` | metadata | A reset its person asked for (aru-119, #1582): of the account's devices, or (DK10, #393) of its passkeys alone (`kind`); whether a device reset takes the passkeys too (`with_passkeys`: its warning reached a settled verified address); when it started and is due, the sign-in that started it (its token's hash), and whether it was cancelled (by which device or passkey) or done. | yes |  |
 | `account_emails` | **plaintext** | An account's email address for security notices (#1609): GitHub's primary verified one, or one typed and verified by a link, and when. | yes | The email provider |
 | `email_tokens` | **plaintext** | A typed address waiting for its verify link (#1609): the link's token by its hash, the address, and when it expires (a day). | yes | The email provider |
 | `email_sends` | metadata | That control emailed an account (#1609): which kind of notice and when, never its body, and whether it counts toward the daily limit (a reset's, or a changed address's, doesn't: DK10). Kept 90 days, for the daily limit. | yes |  |
-| `revocations` | metadata | A signed revocation of a device's or machine's key. | yes |  |
-| `recovery_uses` | metadata | Which device each recovery code let in (their ids), recorded once, when control first takes an approval by the code. | yes |  |
 | `joins` | metadata | A machine asking to join: its certificate, a hash of its poll token, its addresses, the approval. | yes |  |
 | `join_tokens` | metadata | A one-time join token (aru-141): a hash of the token, the account and team it joins a machine to, when it runs out, and the machine that used it. | yes |  |
 | `machine_removals` | metadata | A machine its account removed without a device's signature (aru-141): its id, the account and when, so its key never joins again. | yes |  |
+| `native_devices` | metadata | Which browser-kind devices paired by code as native apps, which are told their pairing ended (aru-131, #2310). | yes |  |
 | `daemons` | metadata | The directory: a joined machine's id, name, addresses, team and whether it's the team's own (Arugula #1182), last seen, and the version, OS and arch it runs; for one that joined with a token or in one click (aru-141), its public keys. | yes | PostHog |
 | `daemon_access` | metadata | The accounts a machine says it lets in, for routing (the machine checks for itself). | yes |  |
 | `daemon_agent_access` | metadata | The accounts whose machines a machine lets in for its agents, for routing. | yes |  |
@@ -2429,8 +2431,8 @@ Every table is listed in `crates/control/tables.toml`, and a test fails when one
 | `team_requests` | metadata | Someone asking to join a team: their account, root, name, the role, the invite and its proof. | yes |  |
 | `team_person_invites` | metadata | An invite to one person by GitHub login or email address: the team, the role, the account, login or address it's for, who made it and its expiry. | yes |  |
 | `daemon_watches` | metadata | A machine that checks a team's rosters because a session was shared with it. | yes |  |
-| `retained_certs` | metadata | A deleted account's device certificates and revocations, to check teams' signed history it signed. | kept: made when the account goes, if a team that stays has its signatures; gone once no such team is left. |  |
-| `retained_for` | metadata | Which teams a deleted account's certificates are kept for. | kept: as retained_certs. |  |
+| `retained_certs` | metadata | The frozen certificates and revocations of every account that had devices (Arugula #2310): what devices and revocations held when they went, never added to, for daemons to check teams' signed history and what an account's devices signed. | kept: made once, at the startup that dropped the device tables. Deleting the account deletes its row, unless a team that stays has its signatures: then it stays, gone once no such team is left. |  |
+| `retained_for` | metadata | Which teams a deleted account's frozen certificates are kept for. | kept: as retained_certs. |  |
 | `gone_daemons` | metadata | A hash of each machine of a deleted account, so one asking again is told why. | kept: made when the account goes: a hash of the machine's id and when, nothing of the account. |  |
 | `hub_changes` | metadata | The hub's outbox for the platform (#1153): a change to an account's name, a revoked device, a roster or a lock, a machine joining, moving, leaving or being shared, or a Labs flag, by kind, the id it's about and when. Kept a week, and at most the newest 100,000. | yes: every change naming the account, its devices, its machines and the teams it disbands goes, and its deletion is one change that names nobody. |  |
 | `maintenance` | metadata | The maintenance switch (M141): one row while it's on, with the seconds Retry-After says, whether the in-process platform's background work is held, and since when. Set by the operator with `arugula-control maintenance`. | nothing of one |  |
