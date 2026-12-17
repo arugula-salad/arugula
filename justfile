@@ -1240,7 +1240,7 @@ release-fixtures version:
       else rm -f "$n.new"; fi
     fi
 
-# The certificate vectors checked in for other implementations
+# The join code vector checked in for other implementations
 # (crates/e2e/fixtures/certs.json, from `interop fixtures`).
 e2e-vectors:
     {{cargo}} build -p arugula-e2e --example interop

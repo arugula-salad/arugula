@@ -112,15 +112,14 @@ impl Fake {
         let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
         root_cert.sign_with(&root);
         let key = HostedKey::generate();
-        let mut delegation = Delegation {
+        let delegation = Delegation {
             project: PROJECT.into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        delegation.sign_with(&root);
         Fake {
             url: Default::default(),
             root: Arc::new(root),
@@ -1031,8 +1030,13 @@ fn a_hosted_machine_runs_under_a_passkey_grant() {
     // under a v1 its owner's device signed (made before DK6) doesn't.
     let b = run_id('b');
     let now = arugula_e2e::now_ms();
-    let mut v1 = ProjectGrant::new(&f.delegation, now, Some(now + 86_400_000));
-    v1.sign_with(&f.root);
+    let mut v1 = ProjectGrant {
+        v: arugula_e2e::project_grant::V1,
+        account: String::new(),
+        by: f.root.id(),
+        ..ProjectGrant::v2(&f.delegation, "", now, now + 86_400_000)
+    };
+    v1.sig = hex::encode(f.root.signature(v1.body().as_bytes()));
     f.items.lock().unwrap().push(f.item(&b, &format!("echo ran >> {}", ran_to("b").display()), v1));
     wait(&marks, &f, "run b refused", || f.reports_of(&b).len() == 1);
     assert!(f.reports_of(&b)[0].detail.contains("grant_unsigned"), "{}", f.reports_of(&b)[0].detail);

@@ -180,7 +180,8 @@ pub struct JoinTeam {
     #[serde(default)]
     pub name: String,
     /// The approving device's signature over the team pin's join body
-    /// (`TeamPin::join_body`).
+    /// (`illogical team join v1`), from before device keys went; nothing
+    /// checks it now (#2334).
     #[serde(default)]
     pub sig: Option<String>,
 }

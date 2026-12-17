@@ -1,5 +1,5 @@
 {
-  "about": "Whether a certificate is well formed, which says nothing of its signature: version 1; account and approver 1 to 64 of a-z, A-Z, 0-9, - and _; a name of 1 to 64 characters (not bytes), none a control character; noise and sign 32 bytes of hex each; and a device id that is hex(SHA-256(\"illogical device id\" || noise || sign))[..16], so control can't give one device another's id. Trust::evaluate ignores a certificate that isn't.",
+  "about": "Whether a certificate is well formed, which says nothing of its signature: version 1; account and approver 1 to 64 of a-z, A-Z, 0-9, - and _; a name of 1 to 64 characters (not bytes), none a control character; noise and sign 32 bytes of hex each; and a device id that is hex(SHA-256(\"illogical device id\" || noise || sign))[..16], so control can't give one device another's id.",
   "cases": [
     {
       "about": "a root's certificate",

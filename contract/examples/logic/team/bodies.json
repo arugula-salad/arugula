@@ -1,5 +1,5 @@
 {
-  "about": "The exact bytes each team paper's signature is over. A roster's sig is its by's over its body (by is a device id, or for a redeeming version the one-time key, hex); an invite's, the owner's device's; a redeem's proof, the one-time key's over the redeem body; an Ask me first invite's, the owner's device's, and its proof, the one-time key's over the ask body; a join's, the approving device's; a move's, a device of the machine's own account. v1 rosters carry no spent or redeem lines, so older daemons check them. The first lines are frozen (#504).",
+  "about": "The exact bytes each team paper's signature is over. A roster's sig is its by's over its body (by is a device id, or for a redeeming version the one-time key, hex); an invite's, the owner's device's; a redeem's proof, the one-time key's over the redeem body; an Ask me first invite's, the owner's device's, and its proof, the one-time key's over the ask body; a move's, a device of the machine's own account. v1 rosters carry no spent or redeem lines, so older daemons check them. The first lines are frozen (#504).",
   "cases": [
     {
       "about": "a v1 roster",
@@ -49,17 +49,6 @@
       }
     },
     {
-      "about": "a daemon's join into the team",
-      "input": {
-        "daemon": "d30b9802b6365451",
-        "of": "join",
-        "pin": {"founder": "alice", "founder_root": "37f29b7074cf8b52", "team": "t1"}
-      },
-      "output": {
-        "body": "illogical team join v1\ndaemon d30b9802b6365451\nteam t1\nfounder alice\nfounder_root 37f29b7074cf8b52\n"
-      }
-    },
-    {
       "about": "a machine moved into the team",
       "input": {
         "at": 5000,
@@ -85,10 +74,9 @@
     "arugula_e2e::team::Invite::redeem_body",
     "arugula_e2e::team::AskInvite::body",
     "arugula_e2e::team::AskInvite::ask_body",
-    "arugula_e2e::team::TeamPin::join_body",
     "arugula_e2e::team::Move::body"
   ],
-  "input": "of: which paper (roster, invite, redeem, ask_invite, ask, join, move), and what it needs: a roster's or an invite's label; redeem: the invite, the version and the member; ask: the invite, the account and its root; join: the pin and the daemon's id; move: the daemon's id, the team it moves into (a pin, or null for its own account) and at",
+  "input": "of: which paper (roster, invite, redeem, ask_invite, ask, move), and what it needs: a roster's or an invite's label; redeem: the invite, the version and the member; ask: the invite, the account and its root; move: the daemon's id, the team it moves into (a pin, or null for its own account) and at",
   "keys": {
     "alice": {
       "device": "37f29b7074cf8b52",

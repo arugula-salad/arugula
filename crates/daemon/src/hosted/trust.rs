@@ -198,15 +198,14 @@ mod tests {
         let mut root_cert = Cert::new(&root, "acct1", Kind::Browser, "laptop");
         root_cert.sign_with(&root);
         let key = HostedKey::from_seed(&ENROLLED_KEY);
-        let mut d = Delegation {
+        let d = Delegation {
             project: "prj_1".into(),
             owner: "account:acct1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: root.id(),
             sig: String::new(),
         };
-        d.sign_with(&root);
         let (noise, sign) = (hex::encode(keys.noise_public), hex::encode(keys.sign_public()));
         let mut cert = HostedCert::new(&d, "hw_1", "box", &noise, &sign, 2);
         key.sign(&mut cert);
@@ -230,6 +229,20 @@ mod tests {
             purpose: None,
         };
         (got, root)
+    }
+
+    /// An owner's revoke of `d` at `at`, as `by`'s device signed one before
+    /// device keys went.
+    fn revoke(d: &Delegation, at: u64, by: &DeviceKeys) -> arugula_e2e::hosted::DelegationRevoke {
+        let mut r = arugula_e2e::hosted::DelegationRevoke {
+            project: d.project.clone(),
+            delegation: d.id(),
+            at,
+            by: by.id(),
+            sig: String::new(),
+        };
+        r.sig = hex::encode(by.signature(r.body().as_bytes()));
+        r
     }
 
     /// Control's hosted key in [`enrollment`].
@@ -438,15 +451,14 @@ mod tests {
         };
         roster.sign_with(&o);
         let key = HostedKey::generate();
-        let mut d = Delegation {
+        let d = Delegation {
             project: "prj_1".into(),
             owner: "team:t1".into(),
             key: key.public(),
             at: 1,
-            by: String::new(),
+            by: o.id(),
             sig: String::new(),
         };
-        d.sign_with(&o);
         let (noise, sign) = (hex::encode(keys.noise_public), hex::encode(keys.sign_public()));
         let mut cert = HostedCert::new(&d, "hw_1", "box", &noise, &sign, 2);
         key.sign(&mut cert);
@@ -597,7 +609,7 @@ mod tests {
         let key = HostedKey::generate();
         let (account, root) = enrollment(&keys);
         let mut got = under_control(account.clone(), &keys, &key);
-        got.revocations = vec![arugula_e2e::hosted::DelegationRevoke::new(&got.delegation, 5, &root)];
+        got.revocations = vec![revoke(&got.delegation, 5, &root)];
         got.closed = vec![key.close(&got.delegation, 6)];
         let first = saved_from(got.clone(), &keys, None).expect("an account's project");
         let pin = first.hosted().unwrap();
@@ -639,7 +651,8 @@ mod tests {
         let keys = DeviceKeys::generate();
         let resign = |mut got: hosted::Enrollment, by: &DeviceKeys, key: &HostedKey| {
             got.delegation.key = key.public();
-            got.delegation.sign_with(by);
+            got.delegation.by = by.id();
+            got.delegation.sig = hex::encode(by.signature(got.delegation.body().as_bytes()));
             let (noise, sign) = (hex::encode(keys.noise_public), hex::encode(keys.sign_public()));
             let mut cert = HostedCert::new(&got.delegation, "hw_1", "box", &noise, &sign, 2);
             key.sign(&mut cert);
@@ -653,7 +666,7 @@ mod tests {
         assert!(!taken.hosted().unwrap().delegation.made_by_control());
 
         let mut told = got.clone();
-        told.revocations = vec![arugula_e2e::hosted::DelegationRevoke::new(&got.delegation, 5, &root)];
+        told.revocations = vec![revoke(&got.delegation, 5, &root)];
         told.closed = vec![key.close(&got.delegation, 6)];
         let held = saved_from(told, &keys, None).unwrap();
         assert_eq!(held.hosted().unwrap().closed.len(), 1);
