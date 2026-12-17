@@ -61,6 +61,7 @@ import { pick, upload } from "./upload";
 import { offered } from "./hints/attach";
 import { factChanged } from "./hints/facts";
 import { desktopApp } from "../shared/desktop";
+import { toastMs } from "./toast-time";
 
 /** Ack about this often (bytes drawn); the daemon allows 512 KB. */
 const ACK_EVERY = 64 * 1024;
@@ -514,6 +515,8 @@ export class Client {
   clientId: number | null = null;
   connected = false;
   error: string | null = null;
+  /** The pill's message says something went through, not wrong (Arugula #2370). */
+  errorOk = false;
   session: SessionId | null = null;
   tab: TabId | null = null;
   /** The project the selection was made in (Arugula #1164). */
@@ -1491,18 +1494,28 @@ export class Client {
     return out;
   }
 
-  /** Show a short message in the status pill. */
-  toast(message: string) {
-    this.showError(message);
+  /** Show a short message in the status pill; `ok`: something went through. */
+  toast(message: string, ok = false) {
+    this.showError(message, ok);
   }
 
-  private showError(message: string) {
-    this.error = message;
+  /** Put the pill's message away now (a click on it). */
+  dismissToast() {
     clearTimeout(this.errorTimer);
+    this.error = null;
+    this.emit();
+  }
+
+  private showError(message: string, ok = false) {
+    this.error = message;
+    this.errorOk = ok;
+    clearTimeout(this.errorTimer);
+    // Arugula #2370: a longer one stays long enough to read (a click still
+    // puts it away).
     this.errorTimer = window.setTimeout(() => {
       this.error = null;
       this.emit();
-    }, 4000);
+    }, toastMs(message));
     this.emit();
   }
 
