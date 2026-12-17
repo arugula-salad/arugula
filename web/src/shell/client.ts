@@ -54,7 +54,7 @@ import { decompress } from "fzstd";
 import { SCROLLBACK, TerminalView } from "./terminal-view";
 import { makeBlockView, type BlockView } from "./blocks";
 import { E2ESocket, type DaemonClock, type DaemonRef, type LinkKey } from "./e2e/channel.ts";
-import type { WakeSaid } from "./e2e/relaymux.ts";
+import { FULL_HOLD_MS, type WakeSaid } from "./e2e/relaymux.ts";
 import { e2eRoutes, wentDirect } from "./e2e/routes.ts";
 import type { BlockGrants, MachineTokens } from "./e2e/machine-token.ts";
 import { pick, upload } from "./upload";
@@ -1311,7 +1311,7 @@ export class Client {
       // Control's relay is full (#344): say so, and wait half a minute or
       // so (spread out, as everyone's page is waiting) rather than seconds.
       const hold = link instanceof E2ELink ? link.hold : undefined;
-      const delay = link.full ? 30_000 + Math.random() * 30_000 : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry, !this.e2e && !this.base);
+      const delay = link.full ? FULL_HOLD_MS + Math.random() * FULL_HOLD_MS : hold ? hold.ms + Math.random() * 1000 : retryDelay(this.retry, !this.e2e && !this.base);
       if (link.full) {
         console.warn(`relay: ${link.full}`);
         this.showError(link.full);

@@ -37,6 +37,10 @@ export interface WakeSaid {
  * socket with when it's at its ceiling (#344), saying why. */
 export const FULL = 1013;
 
+/** How long a page leaves control's relay alone once it said it's full
+ * (Arugula #2372): the shortest wait a client takes after it (client.ts). */
+export const FULL_HOLD_MS = 30_000;
+
 /** Why control's relay is full, if this closed a socket for that. */
 export function fullReason(e?: { code: number; reason: string }): string | undefined {
   return e?.code === FULL ? e.reason || "control is full: try again shortly" : undefined;
@@ -122,6 +126,16 @@ export class RelayMux {
   private chans = new Map<number, { ch: MuxChannel; opened: (ok: boolean) => void; said?: (w: WakeSaid) => void }>();
   /** #369: when the shared socket last brought anything, for any channel. */
   private heardAt = 0;
+  /** Arugula #2372: control said this relay is full; until then every open
+   * through it hears that at once, with no socket, unless a channel opens
+   * meanwhile. Another control's relay is another RelayMux. A page has more
+   * than one client for a machine (the one shown, the fleet's), each with
+   * its own backoff, and each would otherwise go to the full relay once on
+   * its own. */
+  private fullUntil = 0;
+  private fullWhy = "";
+  /** The shared socket's close event: one closing may yet say it's full. */
+  private closed: Promise<void> = Promise.resolve();
 
   readonly url: string;
   private constructor(url: string) {
@@ -138,6 +152,8 @@ export class RelayMux {
     this.ready = new Promise<WebSocket>((res, rej) => {
       const ws = new WebSocket(this.url);
       this.sockets++;
+      let gone = () => {};
+      this.closed = new Promise((r) => (gone = r));
       ws.binaryType = "arraybuffer";
       const t = setTimeout(() => {
         ws.close();
@@ -159,6 +175,10 @@ export class RelayMux {
       ws.onclose = (e) => {
         if (this.ws === ws) this.ws = null;
         const full = fullReason(e);
+        if (full) {
+          this.fullUntil = Date.now() + FULL_HOLD_MS;
+          this.fullWhy = full;
+        }
         // Every channel inside it is gone too.
         for (const { ch, opened } of [...this.chans.values()]) {
           if (full) Object.assign(ch, { reason: full, full: true });
@@ -166,6 +186,7 @@ export class RelayMux {
           ch.ended();
         }
         this.chans.clear();
+        gone();
       };
     }).finally(() => {
       this.ready = null;
@@ -180,6 +201,8 @@ export class RelayMux {
     if (!c) return;
     const payload = b.subarray(5);
     if (b[0] === OPENED) {
+      // A channel opened: whatever said full is over.
+      this.fullUntil = 0;
       c.ch.readyState = WebSocket.OPEN;
       c.opened(true);
     } else if (b[0] === DATA) {
@@ -221,6 +244,12 @@ export class RelayMux {
    * (M182): a hosted machine that's asleep is woken, and `said` hears
    * what control says of its box; the open waits longer while it wakes. */
   async open(id: string, timeoutMs: number, wake = false, said?: (w: WakeSaid) => void): Promise<SocketLike> {
+    // Control may have just closed the shared socket as full, its close
+    // event not yet in: hear it before opening another.
+    if (this.ws?.readyState === WebSocket.CLOSING) await this.closed;
+    // Refused as control's own answer would be: a socket of its own
+    // (`ifNoMux`) wouldn't do better.
+    if (Date.now() < this.fullUntil) throw Object.assign(new Error(this.fullWhy), { refused: true, full: true });
     const ws = await this.socket(timeoutMs);
     const chan = this.next++;
     const ch = new MuxChannel(this, chan, `${this.url}#${id}`);
