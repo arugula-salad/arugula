@@ -90,6 +90,16 @@ const NEEDS: Need[] = [
   { kind: "ask", title: "When do you and Jake run the rehearsal?", from: { agent: "claude", machine: "dust" }, for: "Jake", subject: { kind: "issue", id: "#1408" }, age: "9h" },
 ];
 
+/** A row that opens in place, as a Settings section does: its chevron turns. */
+function FoldRow() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Row title="General" meta={["Just you · active"]} open={open} fold onClick={() => setOpen(!open)}>
+      <p>Its name, whose it is, and whether it's archived.</p>
+    </Row>
+  );
+}
+
 function NeedRows() {
   const [open, setOpen] = useState<number | null>(0);
   const [done, setDone] = useState<Record<number, Receipt>>({});
@@ -328,11 +338,12 @@ export function DesignPage() {
             </div>
           </Surface>
         </Section>
-        <Section id="row" title={S("row")} use="One flat line: mark, kind, title, who and meta, age. Never a card of its own.">
+        <Section id="row" title={S("row")} use="One flat line: mark, kind, title, who and meta, age. Never a card of its own. One that opens in place has a chevron at its end that turns.">
           <Surface kind="section">
             <Row mark="working" label="board" title="Product improvements" meta={["claude@dust", "4m"]} onClick={noop} />
             <Row kind="selected" mark="idle" label="doc" title="Release cadence" meta={["aaron", "2d"]} onClick={noop} />
             <Row kind="need" mark="asks" label="ask" title="Crumb at 900px?" meta={[<span class="k-needs">asks you</span>, "7m"]} onClick={noop} />
+            <FoldRow />
           </Surface>
         </Section>
         <Section id="need-row" title={S("need-row")} use="An agent asks or waits on you, answered in the row. Amber is the mark, the word and a thin edge, never a fill. Drawn here at a third of the screen.">

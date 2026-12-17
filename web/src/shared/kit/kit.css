@@ -205,6 +205,31 @@ a.k-row-line {
 .k-row.is-plain[data-need] [data-state] > .k-mark {
   color: var(--ink-dim);
 }
+/* A row that opens says so while closed (Arugula #2361): a chevron at its
+   end, right while closed, turning down as it opens, dim until the row is
+   hovered or focused. */
+.k-row-fold {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--ink-faint);
+  transition: transform 120ms ease;
+}
+.k-row[data-open] > .k-row-line .k-row-fold {
+  transform: rotate(90deg);
+}
+.k-row:hover > .k-row-line .k-row-fold,
+.k-row-line:focus-visible .k-row-fold,
+.k-row[data-open] > .k-row-line .k-row-fold {
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-row-fold {
+    transition: none;
+  }
+}
 .k-row-body {
   display: grid;
   /* Nothing in it wider than the row: a long link wraps (#1622). */
