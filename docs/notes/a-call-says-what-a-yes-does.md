@@ -1,7 +1,7 @@
 ---
 section: Fixed
 title: A call says what your yes will do, not "Say yes to go"
-line: When a character on a call reads back something it's about to start or stop, it now says what your yes does ("Say yes and I'll do it.", or for a guest, "Say yes and I'll put it to Aaron."), so it no longer sounds as if an approval card is waiting.
+line: Before starting or stopping something, a character on a call now says what your yes does ("Say yes and I'll do it."), so it no longer sounds as if a card is waiting.
 ---
 Before a character on a call hands on a request that starts, stops or restarts something, it reads the request back and waits for a yes. That read-back used to end with "Say yes to go.", which sounded as if an approval card was waiting when there wasn't one.
 
