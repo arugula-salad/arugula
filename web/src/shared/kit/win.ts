@@ -98,8 +98,26 @@ function play(el: Element) {
     document.body.append(m);
     return m;
   });
-  el.animate?.([{ transform: "scale(1.03)" }, { transform: "none" }], { duration: 600, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
+  const [sx, sy] = bloom(el, r);
+  el.animate?.([{ transform: `scale(${sx}, ${sy})` }, { transform: "none" }], { duration: 600, easing: "cubic-bezier(0.2, 0.8, 0.3, 1)" });
   setTimeout(() => marks.forEach((m) => m.remove()), LIFE_MS);
+}
+
+/** How far what won blooms each way: 3%, or less where it would pass the
+ * edge of the box it scrolls in (or the window), so a row as wide as its
+ * column grows only in height and the column never scrolls sideways
+ * (Arugula #2375). */
+function bloom(el: Element, r: DOMRect): [number, number] {
+  let box = el.parentElement;
+  while (box && box !== document.documentElement && getComputedStyle(box).overflow === "visible") box = box.parentElement;
+  const b = box && box !== document.documentElement ? box.getBoundingClientRect() : null;
+  const left = b ? b.left + box!.clientLeft : 0;
+  const top = b ? b.top + box!.clientTop : 0;
+  const right = left + (b ? box!.clientWidth : document.documentElement.clientWidth);
+  const bottom = top + (b ? box!.clientHeight : document.documentElement.clientHeight);
+  // A pixel kept back: the scroll width rounds a part pixel up.
+  const fit = (room: number, size: number) => (size > 0 ? Math.min(1.03, Math.max(1, 1 + (2 * (room - 1)) / size)) : 1);
+  return [fit(Math.min(r.left - left, right - r.right), r.width), fit(Math.min(r.top - top, bottom - r.bottom), r.height)];
 }
 
 /** Forgets the limits and what's held (the specs'). */
