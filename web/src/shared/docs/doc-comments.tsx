@@ -4,7 +4,8 @@
 // so the thread and the agents reading it see the passage too. Tap or click a
 // paragraph, or select words in it, and the margin opens a box there; Save
 // posts it. Anyone who may read the Doc may comment: the thread is its
-// project's. Replies in a comment's thread (an agent's answer) show under it.
+// project's. Replies in a comment's thread (an agent's answer) show under it,
+// with a box to reply there too (Arugula #2276).
 //
 // The Doc page on the platform and its embed (the app's web view) both draw
 // it around the Doc. A page too narrow for a margin lists the comments under
@@ -200,8 +201,11 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
   };
 
   const unplaced = placed.filter((p) => !p.at);
+  // A card that grows (a reply box opens, replies load) moves the ones under it.
+  const grew = () => redraw((n) => n + 1);
+  const reply = readOnly || !room ? undefined : { mention, reaches };
   const cards = (list: Placed[], where: "margin" | "list") =>
-    list.map((p) => <Comment key={p.m.seq} p={p} room={room!} top={where === "margin" ? tops.get(String(p.m.seq)) : undefined} quote={where === "list"} />);
+    list.map((p) => <Comment key={p.m.seq} p={p} room={room!} top={where === "margin" ? tops.get(String(p.m.seq)) : undefined} quote={where === "list"} reply={reply} grew={where === "margin" ? grew : undefined} />);
 
   return (
     <div class={`${narrow ? `doc-commented doc-commented-narrow${open ? " doc-commented-writing" : ""}` : "doc-commented"}${inline ? " doc-commented-inline" : ""}`} ref={wrap} data-doc-comments={room ?? ""} data-doc-comment-count={comments.length}>
@@ -234,8 +238,26 @@ export function DocComments({ doc, url, headings, mention, reaches, readOnly, in
   );
 }
 
-/** One comment: who, when, what, and the replies in its thread. */
-function Comment({ p, room, top, quote }: { p: Placed; room: string; top?: number; quote: boolean }) {
+/** What a reply or a comment's box needs to reach the Doc's agent. */
+interface Reach {
+  /** Who it wakes, as `@machine/session`, or empty. */
+  mention: string;
+  /** What `mention` is, for the box's line. */
+  reaches?: string;
+}
+
+/** One comment: who, when, what, the replies in its thread and a box to
+ * reply in it (Arugula #2276), which wakes the Doc's agent as a comment does. */
+function Comment({ p, room, top, quote, reply, grew }: { p: Placed; room: string; top?: number; quote: boolean; reply?: Reach; grew?: () => void }) {
+  const [writing, setWriting] = useState(false);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = card.current;
+    if (!el || !grew || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => grew());
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [!grew]);
   const n = p.m.thread?.replies ?? 0;
   const last = p.m.thread?.last ?? 0;
   useEffect(() => {
@@ -244,7 +266,7 @@ function Comment({ p, room, top, quote }: { p: Placed; room: string; top?: numbe
   const replies = n ? (chat.threads.get(room, p.m.seq)?.replies ?? []) : [];
   const jump = () => p.at?.scrollIntoView({ block: "center", behavior: "smooth" });
   return (
-    <article class="doc-comment" style={top === undefined ? undefined : { top: `${top}px` }} data-doc-comment={p.m.seq} data-anchored={p.at ? "" : undefined}>
+    <article ref={card} class="doc-comment" style={top === undefined ? undefined : { top: `${top}px` }} data-doc-comment={p.m.seq} data-anchored={p.at ? "" : undefined}>
       <header class="doc-comment-head">
         <AuthorName m={p.m} tag="span" /> · <Time at={p.m.at} />
       </header>
@@ -266,6 +288,16 @@ function Comment({ p, room, top, quote }: { p: Placed; room: string; top?: numbe
           </div>
         </div>
       ))}
+      {reply &&
+        (writing ? (
+          <Writer class="doc-comment-reply" what="reply" reaches={reply.reaches} send={(said) => chat.reply(room, p.m.seq, `${said.trim()}${reply.mention ? `\n\n${reply.mention}` : ""}`, false)} done={() => setWriting(false)} />
+        ) : (
+          <div class="doc-comment-buttons">
+            <button type="button" class="link small" onClick={() => setWriting(true)} data-doc-comment-reply-open>
+              Reply
+            </button>
+          </div>
+        ))}
     </article>
   );
 }
@@ -294,6 +326,42 @@ function Box({
   quote?: boolean;
   done: () => void;
 }) {
+  return (
+    <Writer
+      class="doc-comment doc-comment-box"
+      what="comment"
+      style={top === undefined ? undefined : { top: `${top}px` }}
+      reaches={reaches}
+      send={(said) => chat.post(room, commentText(url, headings.get(anchor.section) ?? "", anchor, said, mention))}
+      done={done}
+      box={doc}
+    >
+      {quote && anchor.quote && <p class="doc-comment-quote">{anchor.quote}</p>}
+    </Writer>
+  );
+}
+
+/** A field and its buttons: a new comment's box, or a reply's in a comment. */
+function Writer({
+  class: cls,
+  what,
+  style,
+  reaches,
+  send,
+  done,
+  box,
+  children,
+}: {
+  class: string;
+  what: "comment" | "reply";
+  style?: { top: string };
+  reaches?: string;
+  send: (said: string) => Promise<unknown>;
+  done: () => void;
+  /** A new comment's box: the Doc it's on. */
+  box?: string;
+  children?: ComponentChildren;
+}) {
   const [said, setSaid] = useState("");
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState<string | null>(null);
@@ -305,23 +373,24 @@ function Box({
     setBusy(true);
     setWhy(null);
     try {
-      await chat.post(room, commentText(url, headings.get(anchor.section) ?? "", anchor, said, mention));
+      await send(said);
       done();
     } catch (err) {
       setWhy((err as Error).message);
       setBusy(false);
     }
   };
+  const reply = what === "reply";
   return (
-    <form class="doc-comment doc-comment-box" style={top === undefined ? undefined : { top: `${top}px` }} onSubmit={(e) => void save(e)} data-doc-comment-box={doc}>
-      {quote && anchor.quote && <p class="doc-comment-quote">{anchor.quote}</p>}
+    <form class={cls} style={style} onSubmit={(e) => void save(e)} data-doc-comment-box={box} data-doc-comment-reply-box={reply ? "" : undefined}>
+      {children}
       <textarea
         ref={field}
         class="field"
-        rows={3}
+        rows={reply ? 2 : 3}
         value={said}
-        placeholder="Comment…"
-        aria-label="Your comment"
+        placeholder={reply ? "Reply…" : "Comment…"}
+        aria-label={reply ? "Your reply" : "Your comment"}
         data-doc-comment-input
         onInput={(e) => setSaid(e.currentTarget.value)}
         onKeyDown={(e) => {
@@ -338,7 +407,7 @@ function Box({
       )}
       <div class="doc-comment-buttons">
         <button type="submit" class="primary small" disabled={busy || !said.trim()} data-doc-comment-save>
-          Save
+          {reply ? "Reply" : "Save"}
         </button>
         <button type="button" class="secondary small" onClick={done} data-doc-comment-cancel>
           Cancel

@@ -11,6 +11,10 @@ export const PARA = "Replies you send queue on the device and go when the networ
 
 interface Posted {
   text: string;
+  /** A reply: the comment whose thread it's in. */
+  parent?: number;
+  /** Written by the Doc's agent (the test's stand-in for its answer). */
+  agent?: boolean;
 }
 
 /** The platform's answers for one Doc an agent session wrote (`session`), and its thread; what's posted is kept. */
@@ -68,24 +72,29 @@ export async function answers(page: Page, session = "Docs Agent"): Promise<Poste
     topic_writable: false,
   };
   const messages = () =>
-    posted.map((p, i) => ({
-      seq: i + 1,
-      at: now,
-      author: "acct_a",
-      name: "Sam",
-      text: p.text,
-      quote: null,
-      pane: null,
-      mentions: [],
-      edited: null,
-      deleted: null,
-      imported: null,
-      agent: null,
-      reactions: [],
-      files: [],
-      pinned: false,
-      also: false,
-    }));
+    posted.map((p, i) => {
+      const replies = posted.filter((r) => r.parent === i + 1).length;
+      return {
+        seq: i + 1,
+        at: now,
+        author: "acct_a",
+        name: p.agent ? "Docs Agent" : "Sam",
+        text: p.text,
+        quote: null,
+        pane: null,
+        mentions: [],
+        edited: null,
+        deleted: null,
+        imported: null,
+        agent: p.agent ? { machine: "m_geek", machine_name: "geek", session } : null,
+        reactions: [],
+        files: [],
+        pinned: false,
+        also: false,
+        ...(p.parent ? { parent: p.parent } : {}),
+        ...(replies ? { thread: { replies, last: now, repliers: [], following: false } } : {}),
+      };
+    });
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await page.route(/\/api\//, (r) => json(r, { error: "not here" }, 404));
   await page.route(/\/control\.json$/, (r) => json(r, { proto: null, platform: "https://app.test" }));
@@ -104,8 +113,13 @@ export async function answers(page: Page, session = "Docs Agent"): Promise<Poste
       posted.push(r.request().postDataJSON() as Posted);
       return json(r, { seq: posted.length, mentions: [], unreached: [] });
     }
-    const after = Number(new URL(r.request().url()).searchParams.get("after") ?? 0);
-    return json(r, { room, messages: messages().filter((m) => m.seq > after), more: false });
+    const q = new URL(r.request().url()).searchParams;
+    const after = Number(q.get("after") ?? 0);
+    const thread = Number(q.get("thread") ?? 0);
+    const all = messages();
+    // A thread's replies, or the room's own messages.
+    if (thread) return json(r, { room, parent: all[thread - 1], messages: all.filter((m) => m.parent === thread && m.seq > after), more: false });
+    return json(r, { room, messages: all.filter((m) => !m.parent && m.seq > after), more: false });
   });
   return posted;
 }
@@ -141,3 +155,17 @@ export async function embed(page: Page, width: number) {
 
 export const told = (page: Page) => page.evaluate(() => (window as unknown as { __told: { kind: string }[] }).__told);
 
+
+/** The Doc's agent answers comment `parent` in its thread; the page reads it on its next load. */
+export const agentAnswers = (posted: Posted[], parent: number, text: string) => posted.push({ text, parent, agent: true });
+
+/** Reply in comment `seq`'s thread from its card; the box goes and the reply shows last under it. */
+export async function reply(page: Page, seq: number, said: string) {
+  const card = page.locator(`[data-doc-comment='${seq}']`);
+  await card.locator("[data-doc-comment-reply-open]").click();
+  const box = card.locator("[data-doc-comment-reply-box]");
+  await box.locator("[data-doc-comment-input]").fill(said);
+  await box.locator("[data-doc-comment-save]").click();
+  await expect(box).toHaveCount(0);
+  await expect(card.locator("[data-doc-comment-reply]").last()).toContainText(said);
+}
