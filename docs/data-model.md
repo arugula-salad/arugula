@@ -21,7 +21,7 @@ lists the differences.
 | Noun | What it is | Truth | ID |
 |---|---|---|---|
 | **Account** | A person's identity, with a root device | Hub `accounts` | 16 hex |
-| **Device** | Keys and a certificate: browser, CLI, daemon, app or recovery | Hub `devices`, but each daemon decides for itself whether to trust one | 16 hex, a hash of its keys |
+| **Device** | Keys and a certificate a browser, CLI, daemon, app or recovery code held until #1007; none is made or let in now | Hub `retained_certs`, frozen when control dropped its device tables (#2310), for daemons checking a team's signed history | 16 hex, a hash of its keys |
 | **Team** | People with a signed roster | Hub `teams` | 16 characters |
 | **Roster** | A team's signed, versioned list of members and roles | Hub `rosters`, checked again by each machine. `team_members` is a copy that's never read for machine access | Team + version |
 | **Role** | Owner, editor or viewer | The roster, or a session's share in `acl.json` | The word |
