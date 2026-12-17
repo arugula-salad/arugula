@@ -74,8 +74,17 @@ jobs:
       - name: Playwright's browsers
         run: just browsers
       # Google Chrome itself, not Playwright's Chromium: editors.spec's blocked third-party cookies are a real Chrome profile's.
+      # --with-deps runs apt-get: tried again after 30, 60 and 120 s, for a mirror mid-sync (#2366).
       - name: Google Chrome
-        run: command -v google-chrome >/dev/null || (cd web && pnpm exec playwright install --with-deps chrome)
+        run: |
+          command -v google-chrome >/dev/null && exit 0
+          cd web
+          for wait in 30 60 120 ""; do
+            pnpm exec playwright install --with-deps chrome && exit 0
+            [ -n "$wait" ] || exit 1
+            echo "::warning::Chrome's install failed: again in ${wait}s"
+            sleep "$wait"
+          done
       - name: The specs that time things
         run: port=$(scripts/free-port) && cd web && E2E_PORT=$port pnpm exec playwright test
         env:

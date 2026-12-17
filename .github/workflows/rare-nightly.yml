@@ -194,7 +194,9 @@ jobs:
         run: just testnet test ssh
       - name: Take the test stack down
         if: always()
-        run: just testnet down
+        # Nothing to take down when setup failed before it installed just (#2366).
+        run: |
+          if command -v just >/dev/null; then just testnet down; else echo "no just: setup failed before it, so nothing to take down"; fi
 
   # The WebKit specs (Safari's engine) on our Macs: check.yml's macos job's
   # other half until #305, set up the same way (.github/actions/macos-setup).

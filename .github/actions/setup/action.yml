@@ -81,13 +81,22 @@ runs:
               | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
           fi
           apt=(sudo apt-get -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=120)
+          # Tried again after 30, 60 and 120 s, as cloud's .github/setup.sh
+          # (Arugula #2366): a mirror mid-sync ("File has unexpected size ...
+          # Mirror sync in progress?") fails `apt-get update` for minutes,
+          # which Acquire::Retries and 5 s apart didn't outlast.
           tries() {
-            for n in 1 2 3; do
+            n=0
+            for wait in 30 60 120 ""; do
+              n=$((n + 1))
               timeout 120 "$@" && return 0
-              echo "::warning::try $n of 3 failed: $*" >&2
-              sleep 5
+              if [ -z "$wait" ]; then
+                echo "::error::try $n of 4 failed: $*" >&2
+                return 1
+              fi
+              echo "::warning::try $n of 4 failed, again in ${wait}s: $*" >&2
+              sleep "$wait"
             done
-            return 1
           }
           tries "${apt[@]}" update
           # Only the network is timed. Unpacking and configuring take what they
