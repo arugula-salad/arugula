@@ -206,15 +206,15 @@ a.k-row-line {
   color: var(--ink-dim);
 }
 /* A row that opens says so while closed (Arugula #2361): a chevron at its
-   end, right while closed, turning down as it opens, dim until the row is
-   hovered or focused. */
+   end, right while closed, turning down as it opens, as dim as what's set
+   until the row is hovered or focused. */
 .k-row-fold {
   display: inline-flex;
   flex: none;
   align-items: center;
   justify-content: center;
   width: 16px;
-  color: var(--ink-faint);
+  color: var(--ink-dim);
   transition: transform 120ms ease;
 }
 .k-row[data-open] > .k-row-line .k-row-fold {
