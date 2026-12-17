@@ -404,14 +404,14 @@ fn issue_id(e: &Enrolled, project: &str, issue: &str) -> anyhow::Result<String> 
 }
 
 /// What comes along, in the plan's and the move's words: each list, or
-/// page, by its count.
-const ALONG: [(&str, &str, &str); 11] = [
+/// page, by its count. A machine's Docs aren't among them: only their
+/// machine moves them (Arugula #2353).
+const ALONG: [(&str, &str, &str); 10] = [
     ("repos", "repo", "repos"),
     ("boards", "board", "boards"),
     ("issues", "issue", "issues"),
     ("github", "GitHub issue or PR", "GitHub issues and PRs"),
     ("docs", "Doc", "Docs"),
-    ("machine_docs", "Doc on a machine", "Docs on machines"),
     ("workspaces", "Cloud workspace", "Cloud workspaces"),
     ("environments", "environment", "environments"),
     ("runs", "run", "runs"),
@@ -420,11 +420,10 @@ const ALONG: [(&str, &str, &str); 11] = [
 ];
 
 /// How many `v` is: a number, a page's `count`, a list's length; GitHub's
-/// issues and PRs; a machine's Docs, summed.
+/// issues and PRs.
 fn count(key: &str, v: &Value) -> u64 {
     match (key, v) {
         ("github", _) => v["issues"].as_u64().unwrap_or(0) + v["prs"].as_u64().unwrap_or(0),
-        ("machine_docs", Value::Array(ms)) => ms.iter().map(|m| m["docs"].as_array().map_or(0, Vec::len) as u64).sum(),
         (_, Value::Number(n)) => n.as_u64().unwrap_or(0),
         (_, Value::Array(a)) => a.len() as u64,
         (_, Value::Object(o)) => o.get("count").and_then(Value::as_u64).unwrap_or(0),
@@ -476,6 +475,16 @@ fn planned(plan: &Value) -> String {
     out += "\nComes along\n";
     for c in counted(&plan["along"]) {
         out += &format!("  {c}\n");
+    }
+    // Docs on machines a moving board links: the split leaves them there.
+    for m in plan["along"]["machine_docs"].as_array().into_iter().flatten() {
+        let n = m["docs"].as_array().map_or(0, Vec::len);
+        if n > 0 {
+            let docs = if n == 1 { "1 Doc".to_owned() } else { format!("{n} Docs") };
+            let name = m["name"].as_str().unwrap_or("a machine");
+            let them = if n == 1 { "it" } else { "them" };
+            out += &format!("\nStays on {name}: {docs} a moving board links. Move {them} from there.\n");
+        }
     }
     out += "\nNothing has moved: run it again with --yes to move.\n";
     out

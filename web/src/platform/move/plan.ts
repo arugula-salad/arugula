@@ -107,6 +107,8 @@ export interface Plan {
     issues: Page<{ id: string; number: number; to: number; title: string; closed: boolean; with?: With }>;
     github: { issues: number; prs: number; repos: { repo: string; issues: number; prs: number }[] };
     docs: Page<{ id: string; title: string; with?: With }>;
+    /** Docs on machines that a moving board links: only their machine moves
+     * them, once picked. */
     machine_docs: MachineDocs[];
     workspaces: { id: string; name: string; specs: number; schedules: number; runs: number }[];
     environments: { id: string; name: string; deploys: number }[];
@@ -127,6 +129,10 @@ export interface Plan {
     docs: { id: string; title: string; board?: string }[];
     /** Machines with sessions in the project; none from an older control. */
     machines?: SourceMachine[];
+    /** The Docs in the reader's own online machines' libraries (Arugula
+     * #1023): offered to pick, never coming along unpicked (#2353). None
+     * from an older control, which lists them in `along.machine_docs`. */
+    machine_docs?: MachineDocs[];
   };
 }
 
@@ -241,6 +247,26 @@ export function askOf(p: Picks, machines: SourceMachine[] = []): Ask {
   const to: To = p.target === "new" ? { kind: "new", name: p.name.trim(), owner: p.owner === "personal" ? { kind: "personal" } : { kind: "team", id: p.owner } } : { kind: "project", id: p.target };
   const sessions = machines.flatMap((m) => (m.online && m.yours ? m.sessions.filter((s) => !brought(s, p) && p.sessions.has(`${m.id}/${s.id}`)).map((s) => `${m.id}/${s.id}`) : []));
   return { to, repos: [...p.repos], boards: [...p.boards], issues: [...p.issues], docs: [...p.docs], sessions, limit: PAGE_MAX };
+}
+
+/** The machines' Docs there are to pick, by machine: those a moving board
+ * links, then the rest of the reader's own machines' libraries, each once. */
+export function machineDocsOf(plan: Plan): MachineDocs[] {
+  const out = plan.along.machine_docs.map((m) => ({ ...m, docs: [...m.docs] }));
+  for (const m of plan.source.machine_docs ?? []) {
+    const had = out.find((x) => x.machine === m.machine);
+    if (!had) out.push({ ...m, docs: [...m.docs] });
+    else for (const d of m.docs) if (!had.docs.some((x) => x.id === d.id)) had.docs.push(d);
+  }
+  return out;
+}
+
+/** The picked machine Docs (`machine/id`) that `plan` offers, by machine:
+ * they come along, moved by their machine after the rest. */
+export function pickedMachineDocs(plan: Plan, p: Picks): MachineDocs[] {
+  return machineDocsOf(plan)
+    .map((m) => ({ ...m, docs: m.docs.filter((d) => p.machineDocs.has(`${m.machine}/${d.id}`)) }))
+    .filter((m) => m.docs.length);
 }
 
 /** Whether a repo `p` moves brings session `s`, the one that placed it. */

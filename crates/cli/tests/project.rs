@@ -71,9 +71,12 @@ fn plan(ask: &Value) -> Value {
             "repos": page(1), "boards": page(1), "docs": page(1),
             "issues": { "count": 2, "items": [{ "id": iss(4), "number": 4, "to": 2, "title": "Loose", "closed": false }] },
             "github": { "issues": 5, "prs": 2, "repos": [] },
-            "machine_docs": [], "workspaces": [], "environments": [{ "id": "env_1", "name": "prod", "deploys": 4 }],
+            "machine_docs": [{ "machine": "m_1", "name": "geek-box", "docs": [{ "id": "d0c0ffee00000001", "title": "Plan" }] }],
+            "workspaces": [], "environments": [{ "id": "env_1", "name": "prod", "deploys": 4 }],
             "sessions": 3, "drafts": 0, "links": 1
-        }
+        },
+        // The reader's machines' libraries, offered to pick: never along (Arugula #2353).
+        "source": { "machine_docs": [{ "machine": "m_2", "name": "laptop", "docs": [{ "id": "d0c0ffee00000002", "title": "Notes" }] }] }
     })
 }
 
@@ -377,6 +380,7 @@ fn split_plans_then_moves() {
              Before you move\n  - prod's secrets stay: set them again in the new project.\n\n\
              Comes along\n  1 repo\n  1 board\n  2 issues\n  7 GitHub issues and PRs\n  1 Doc\n  \
              1 environment\n  3 agent sessions\n  1 link\n\n\
+             Stays on geek-box: 1 Doc a moving board links. Move it from there.\n\n\
              Nothing has moved: run it again with --yes to move.\n",
             prj(2)
         )
