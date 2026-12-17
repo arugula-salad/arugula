@@ -1062,21 +1062,19 @@ step needs a line there; stations are placed by hand in the same file.
 
 ## A device that approves things
 
-Anything that waits for a person to approve it on a signed-in device (a
-daemon's `arugulad join`, a second browser, a CLI) is approved in tests by
-`web/fixtures/device.ts`. It's the web client's own e2e code
+Anything that waits for a person to approve it on a signed-in browser (a
+daemon's `arugulad join`, a team's request) is approved in tests by
+`web/fixtures/device.ts`. It's the web client's own code
 (`web/src/shell/e2e`) without a page: it signs in through control's GitHub
 sign-in (against the fake GitHub in `web/fixtures/fakes.ts`, which signs in
-whoever the device names), makes and enrolls device keys, and checks
-everything it accepts against the account root it pinned, as the browser
-does.
+whoever it names), adds joins in one click, and reaches machines with
+machine tokens, as the page does. It holds no device keys (#1007): what it
+may reach is control's word.
 
 ```ts
 import { Device } from "./fixtures/device.ts";
 
-const me = await Device.signIn({ control, login: "alice" }); // the account's first device: trusted
-const phone = await Device.signIn({ control, login: "alice", name: "phone" }); // waits
-await me.approveDevice(phone);
+const me = await Device.signIn({ control, login: "alice" });
 await me.approveJoin("ABCDE-FGHIJ.KLMN-PQRS-TVWX-YZ01"); // the whole code after #join=
 const box = await me.waitOnline("box");          // control's directory
 await me.roundTrip(box.id, "MARKER");            // echo through its first pane, over the relay
@@ -1086,22 +1084,19 @@ const sock = await me.connect(box.id);           // or an E2ESocket of your own
 - `control` is control's public URL. When the test reaches it at another
   address (a container's), `via` maps one to the other:
   `{ "http://10.229.80.10:8080": "http://127.0.0.1:22980" }`.
-- `trusted()` is the account's devices and machines that chain to the
-  pinned root; `api(path, body?)` is any other control call with the
-  device's session.
-- `approveRequest(cert, code)` approves a device request with the MAC
-  the *New device?* prompt sent (#761). Since #1004 no page asks to be
-  approved, so it's for a request an older page or a test makes itself.
-- `save(file)` and `Device.load(file)` keep a device between steps.
+- `machines()` is the account's own machines as the directory lists them;
+  `api(path, body?)` is any other control call with the session.
+- `save(file)` and `Device.load(file)` keep a signed-in browser between
+  steps.
 
 `web/fixtures/device-cli.ts` is the same from a shell or a Rust test, with
-the device in a state file; each command prints one JSON object:
+the session in a state file; each command prints one JSON object:
 
 ```sh
 d() { node --experimental-strip-types web/fixtures/device-cli.ts --state /tmp/dev.json "$@"; }
-d signin --control http://127.0.0.1:7690 --login alice   # {account, fingerprint, device, approved}
+d signin --control http://127.0.0.1:7690 --login alice   # {account, approved}
 d approve ABCDE-FGHIJ.KLMN-PQRS-TVWX-YZ01                 # {device, name}
-d devices                                                 # {devices: [{id, kind, name}]}
+d devices                                                 # the account's machines: {devices: [{id, kind, name}]}
 d online box 30                                           # wait up to 30s
 d pane box MARKER                                         # round-trip through its first pane
 d preview box 5173 --blocks blocks.localhost:24888 --to 127.0.0.1:24880

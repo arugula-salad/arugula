@@ -590,12 +590,6 @@
         "response: J"
       ]
     },
-    "GET /api/devices": {
-      "handler": "crates/control/src/api.rs#devices",
-      "untyped": [
-        "response: a JSON object built in place"
-      ]
-    },
     "GET /api/directory": {
       "handler": "crates/control/src/api.rs#directory",
       "untyped": [
@@ -648,20 +642,6 @@
     "POST /api/issues/{issue}/agent": {
       "handler": "crates/platform-chat/src/chat/sessions.rs#issue_agent",
       "response": "IssueAgent"
-    },
-    "POST /api/join": {
-      "handler": "crates/control/src/api.rs#join",
-      "request": "JoinRequest",
-      "untyped": [
-        "response: JoinAnswer or RemovedAnswer"
-      ]
-    },
-    "GET /api/join/{code}": {
-      "handler": "crates/control/src/api.rs#join_poll",
-      "query": "PollQuery",
-      "untyped": [
-        "response: JoinPoll, through crate::reply"
-      ]
     },
     "GET /api/me": {
       "handler": "crates/control/src/api.rs#me",
