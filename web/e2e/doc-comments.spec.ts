@@ -8,7 +8,7 @@
 // platform's answers, the thread's included, are this spec's.
 import { expect, test } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
-import { answers, comment, DOC, embed, expectAnchored, PARA, SITE, told } from "./doc-comments-steps";
+import { agentAnswers, answers, comment, DOC, embed, expectAnchored, PARA, reply, SITE, told } from "./doc-comments-steps";
 
 test("on the Doc's page, a comment on a paragraph is posted to its thread for the agent, and sits beside it", async ({ page }) => {
   const posted = await answers(page);
@@ -66,3 +66,24 @@ test("on a phone's width the comments are listed under the Doc, and the box come
   await expect(list).toContainText("Comments (1)");
   await expect(list.locator("[data-doc-comment='1']")).toContainText(PARA);
 });
+
+// Arugula #2276: a person replies in a comment's thread from the page, as the
+// agent does, and the reply mentions the Doc's agent so it's told.
+for (const [width, where] of [
+  [1280, "beside the Doc"],
+  [390, "on a phone's width"],
+] as const) {
+  test(`${where}, a person replies in a comment's thread after the agent has, and the agent is told`, async ({ page }) => {
+    const posted = await answers(page);
+    await embed(page, width);
+    await comment(page, "Even photos?");
+    agentAnswers(posted, 1, "Yes, photos queue too.");
+    await page.reload();
+    const card = page.locator("[data-doc-comment='1']");
+    await expect(card.locator("[data-doc-comment-reply='2']")).toContainText("Yes, photos queue too.");
+    await reply(page, 1, "And videos?");
+    expect(posted).toHaveLength(3);
+    expect(posted[2]).toMatchObject({ parent: 1, text: "And videos?\n\n@geek/docs-agent", also: false });
+    await expect(card.locator("[data-doc-comment-reply]")).toHaveCount(2);
+  });
+}
