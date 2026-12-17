@@ -11,7 +11,9 @@
 // (`doc move`): where the page reaches that machine (the app, on the
 // reader's own machine that answers), they can be picked, whoever owns the
 // target, and the machine moves them once the rest has; anywhere else the
-// group says where they move from, with a link there.
+// group says where they move from, with a link there. The reader's own
+// machines offer the rest of their libraries too (Arugula #1023); Comes
+// along lists only those picked (#2353).
 //
 // Sessions too (Arugula #1166), by machine: one a moving repo placed comes
 // with it, ticked and locked, even from an offline machine (once it's
@@ -35,7 +37,7 @@ import { Missing } from "../pages/project";
 import { follow, go, pathOf } from "../router";
 import { session, type PlatformProject } from "../session";
 import { toast } from "../toast";
-import { askOf, brought, changed, matches, move, noPicks, plan, sessionsSaid, whoLine, type Picks, type Plan, type SourceMachine } from "./plan";
+import { askOf, brought, changed, machineDocsOf, matches, move, noPicks, pickedMachineDocs, plan, sessionsSaid, whoLine, type Picks, type Plan, type SourceMachine } from "./plan";
 import "./move.css";
 
 /** A list longer than this gets a search (as a menu of 13 rows gets a filter). */
@@ -138,12 +140,11 @@ function Mover({ p }: { p: PlatformProject }) {
       const done = await move(p.id, askOf(picks, machines));
       // Then each machine its Docs, into the project the rest went to.
       const stayed: string[] = [];
-      const listed = new Set(out?.along.machine_docs.flatMap((m) => m.docs.map((d) => `${m.machine}/${d.id}`)));
-      for (const k of picks.machineDocs) {
-        if (!listed.has(k)) continue;
-        const [machine, doc] = k.split("/");
-        const why = await api.machineDocs!.move(machine, doc, done.to.id);
-        if (why) stayed.push(why);
+      for (const m of out ? pickedMachineDocs(out, picks) : []) {
+        for (const d of m.docs) {
+          const why = await api.machineDocs!.move(m.machine, d.id, done.to.id);
+          if (why) stayed.push(why);
+        }
       }
       await session.load();
       const docs = stayed.length ? ` ${stayed.length === 1 ? "A Doc" : `${stayed.length} Docs`} stayed on its machine: ${stayed[0]}` : "";
@@ -173,6 +174,9 @@ function Mover({ p }: { p: PlatformProject }) {
   const along = out?.along;
   const movingSessions = along?.machine_sessions ?? [];
   const nMoving = movingSessions.reduce((n, m) => n + m.sessions.length, 0);
+  // Only the machine Docs picked come along: the rest stay where they are.
+  const machineDocsAlong = out ? pickedMachineDocs(out, picks) : [];
+  const nMachineDocs = machineDocsAlong.reduce((n, m) => n + m.docs.length, 0);
   const pickable = machines.flatMap((m) => (m.online && m.yours ? m.sessions.filter((s) => !brought(s, picks) && matches(s.name, q.sessions)).map((s) => `${m.id}/${s.id}`) : []));
   return (
     <section class="platform-section sw-page move-page" data-move-page={p.id}>
@@ -374,6 +378,12 @@ function Mover({ p }: { p: PlatformProject }) {
                 />
                 <CountList n={along.docs.count} label={plural(along.docs.count, "Doc")} rows={along.docs.items.map((d) => ({ key: d.id, title: d.title }))} more={() => more("docs")} data-move-along-docs />
                 <CountList
+                  n={nMachineDocs}
+                  label={nMachineDocs === 1 ? "Doc on a machine" : "Docs on machines"}
+                  rows={machineDocsAlong.flatMap((m) => m.docs.map((d) => ({ key: `${m.machine}/${d.id}`, title: d.title, meta: `from ${m.name}` })))}
+                  data-move-along-machine-docs
+                />
+                <CountList
                   n={along.workspaces.length}
                   label={plural(along.workspaces.length, "cloud workspace")}
                   rows={along.workspaces.map((w) => ({ key: w.id, title: w.name, meta: plural(w.runs, "run", true) }))}
@@ -463,8 +473,8 @@ function sessionGroups(machines: SourceMachine[], picks: Picks, q: string, proje
 const onMoving = (id: string, boards: Plan["source"]["boards"], moving: Set<string>) => boards.some((b) => moving.has(b.id) && b.docs.includes(id));
 
 /** The Docs, in groups: the project's by the board they're on (the first,
- * with no board last), then each machine's that a moving board links, which
- * only that machine moves. */
+ * with no board last), then each machine's, which only that machine moves:
+ * those a moving board links, then its library's (Arugula #1023). */
 function docGroups(project: string, boards: Plan["source"]["boards"], docs: Plan["source"]["docs"], out: Plan, moving: Set<string>, picks: Picks, q: string, here: (machine: string) => boolean): PickGroup[] {
   const shown = docs.filter((d) => matches(d.title, q));
   const placed = new Set<string>();
@@ -477,7 +487,7 @@ function docGroups(project: string, boards: Plan["source"]["boards"], docs: Plan
   }
   const loose = shown.filter((d) => !placed.has(d.id));
   if (loose.length) groups.push({ key: "loose", title: "Not on a board", items: loose.map(pick) });
-  for (const m of out.along.machine_docs) {
+  for (const m of machineDocsOf(out)) {
     const items = m.docs.filter((d) => matches(d.title, q));
     if (!items.length) continue;
     const mine = here(m.machine);

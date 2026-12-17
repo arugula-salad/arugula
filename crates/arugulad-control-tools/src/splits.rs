@@ -77,14 +77,14 @@ fn to_of(a: &SplitArgs) -> Result<Value, String> {
     }
 }
 
-/// The plan's and the move's lists, by count; `links` last.
-const ALONG: [(&str, &str, &str); 12] = [
+/// The plan's and the move's lists, by count; `links` last. A machine's
+/// Docs aren't among them: only their machine moves them (Arugula #2353).
+const ALONG: [(&str, &str, &str); 11] = [
     ("repos", "repo", "repos"),
     ("boards", "board", "boards"),
     ("issues", "issue", "issues"),
     ("github", "GitHub issue or PR", "GitHub issues and PRs"),
     ("docs", "Doc", "Docs"),
-    ("machine_docs", "Doc on a machine", "Docs on machines"),
     ("workspaces", "Cloud workspace", "Cloud workspaces"),
     ("environments", "environment", "environments"),
     ("runs", "run", "runs"),
@@ -96,7 +96,6 @@ const ALONG: [(&str, &str, &str); 12] = [
 fn count(key: &str, v: &Value) -> u64 {
     match (key, v) {
         ("github", _) => v["issues"].as_u64().unwrap_or(0) + v["prs"].as_u64().unwrap_or(0),
-        ("machine_docs", Value::Array(ms)) => ms.iter().map(|m| m["docs"].as_array().map_or(0, Vec::len) as u64).sum(),
         (_, Value::Number(n)) => n.as_u64().unwrap_or(0),
         (_, Value::Array(a)) => a.len() as u64,
         (_, Value::Object(o)) => o.get("count").and_then(Value::as_u64).unwrap_or(0),
@@ -114,6 +113,24 @@ fn counted(along: &Value) -> String {
         })
         .collect();
     if all.is_empty() { "nothing".into() } else { all.join(", ") }
+}
+
+/// The Docs on machines that a moving board links, which stay there: the
+/// split doesn't move them, their machine does. None when there are none.
+fn on_machines(along: &Value) -> Option<String> {
+    let ms = along["machine_docs"].as_array()?;
+    let n: usize = ms.iter().map(|m| m["docs"].as_array().map_or(0, Vec::len)).sum();
+    if n == 0 {
+        return None;
+    }
+    let names: Vec<&str> = ms.iter().filter_map(|m| m["name"].as_str()).collect();
+    let docs = if n == 1 { "1 Doc".to_owned() } else { format!("{n} Docs") };
+    Some(format!(
+        " Stays on {}: {docs} a moving board links, which {} moves from there (or pick {} in Move to project…).",
+        names.join(", "),
+        if names.len() == 1 { "it" } else { "each" },
+        if n == 1 { "it" } else { "them" },
+    ))
 }
 
 /// `s` as one shell word: as it is when that's safe, else in single quotes.
@@ -169,8 +186,9 @@ fn planned(plan: &Value, how: &str) -> String {
     let notes: Vec<&str> = plan["notes"].as_array().into_iter().flatten().filter_map(|n| n["text"].as_str()).collect();
     let before = if notes.is_empty() { "nothing".to_owned() } else { notes.join(" ") };
     format!(
-        "Planned, nothing moved: from {from} into {into}, its issues numbered from #{first}. Before you move: {before} Comes along: {}.\nTo move it, your person runs `{how}` or opens Move to project… in the project's settings.",
-        counted(&plan["along"])
+        "Planned, nothing moved: from {from} into {into}, its issues numbered from #{first}. Before you move: {before} Comes along: {}.{}\nTo move it, your person runs `{how}` or opens Move to project… in the project's settings.",
+        counted(&plan["along"]),
+        on_machines(&plan["along"]).unwrap_or_default(),
     )
 }
 
@@ -237,7 +255,27 @@ mod tests {
         });
         assert_eq!(
             planned(&plan, "arugula project split --project prj_1 --name App --repo acme/app --yes"),
-            "Planned, nothing moved: from Acme into a new project, App, its issues numbered from #1. Before you move: Two people aren't in App. Comes along: 1 repo, 3 GitHub issues and PRs, 1 Doc on a machine, 2 links.\nTo move it, your person runs `arugula project split --project prj_1 --name App --repo acme/app --yes` or opens Move to project… in the project's settings."
+            "Planned, nothing moved: from Acme into a new project, App, its issues numbered from #1. Before you move: Two people aren't in App. Comes along: 1 repo, 3 GitHub issues and PRs, 2 links. Stays on m: 1 Doc a moving board links, which it moves from there (or pick it in Move to project…).\nTo move it, your person runs `arugula project split --project prj_1 --name App --repo acme/app --yes` or opens Move to project… in the project's settings."
         );
+    }
+
+    /// A repo alone: the reader's machines' libraries, which the plan offers
+    /// to pick (`source.machine_docs`), neither come along nor stay as said
+    /// (Arugula #2353).
+    #[test]
+    fn a_repo_alone_brings_no_machine_docs() {
+        let library: Vec<Value> = (0..31).map(|k| json!({ "id": format!("{k:016x}"), "title": "t" })).collect();
+        let plan = json!({
+            "from": { "id": "prj_1", "name": "Personal" },
+            "to": { "name": "App", "first_number": 1, "owner": { "kind": "personal", "account": "a" } },
+            "empty": false,
+            "notes": [],
+            "along": { "repos": { "count": 1, "items": [] }, "machine_docs": [], "sessions": 0 },
+            "source": { "machine_docs": [{ "machine": "m1", "name": "box", "docs": library },
+                                         { "machine": "m2", "name": "laptop", "docs": library }] }
+        });
+        let said = planned(&plan, "arugula project split --project prj_1 --name App --repo acme/app --yes");
+        assert!(said.contains("Comes along: 1 repo.\n"), "{said}");
+        assert!(!said.contains("Doc"), "{said}");
     }
 }

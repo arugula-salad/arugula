@@ -79,6 +79,10 @@ const SOURCE = {
 };
 const DOCS = SOURCE.docs;
 const MAC_DOC = "d0c0ffee00000001";
+/** A Doc in the reader's machine's library that no board links. */
+const LIB_DOC = "d0c0ffee00000003";
+/** The reader's own online machines' libraries (Arugula #1023): offered to pick, never along. */
+const LIBRARY = [{ machine: "m_mac", name: "aarons-mac-mini", docs: [{ id: MAC_DOC, title: "Colour (#688)" }, { id: LIB_DOC, title: "Grocery list" }] }];
 
 type Ask = { to: { kind: "new"; name: string; owner: { kind: string; id?: string } } | { kind: "project"; id: string }; repos: string[]; boards: string[]; issues: string[]; docs: string[]; sessions: string[] };
 
@@ -138,7 +142,7 @@ function planOf(ask: Ask, again: boolean) {
       machine_sessions,
       links: { moving: [], crossing: [] },
     },
-    source: SOURCE,
+    source: { ...SOURCE, machine_docs: LIBRARY },
   };
 }
 
@@ -209,7 +213,11 @@ test("a board, its repo and a Doc move into a new team project, and a machine's 
   await expect(page.locator('[data-pick-group="machine-m_jake"]')).toContainText("These move from jakes-laptop.");
   await expect(page.locator('[data-move-open-on="m_jake"]')).toHaveAttribute("href", /\/machines\/m_jake/);
   await expect(row(page, "docs", `m_jake/d0c0ffee00000002`).locator("input")).toHaveCount(0);
+  await expect(page.locator("[data-move-along-machine-docs]")).toHaveCount(0);
   await tick(page, "docs", `m_mac/${MAC_DOC}`);
+  // Listed once, though its board links it and its library has it.
+  await expect(row(page, "docs", `m_mac/${MAC_DOC}`)).toHaveCount(1);
+  await expect(page.locator("[data-move-along-machine-docs]")).toContainText("1 Doc on a machine");
 
   await expect(page.locator("[data-move-go]")).toHaveText("Move to Rhythm");
   if (SHOTS) {
@@ -243,6 +251,23 @@ test("into a new personal project, the reader's own machine gives its Doc too (A
   await page.locator("[data-move-go]").click();
   await expect(page).toHaveURL(new RegExp(`/p/${NEW}`));
   expect(await page.evaluate(() => (window as unknown as { __movedDocs: unknown }).__movedDocs)).toEqual([["m_mac", MAC_DOC, NEW]]);
+});
+
+test("a repo alone brings none of the reader's machine Docs: they're offered, and only a picked one comes along (Arugula #2353)", async ({ page }) => {
+  await open(page, `/p/${ME}/settings/move`, () => moved);
+  await page.locator("[data-move-name]").fill("Bradbury");
+  await tick(page, "repos", "alecraso/bradbury");
+  await expect(page.locator("[data-move-along-repos]")).toContainText("1 repo");
+  // Offered to pick, unpicked, and not coming along.
+  await expect(row(page, "docs", `m_mac/${LIB_DOC}`).locator("input")).not.toBeChecked();
+  await expect(row(page, "docs", `m_mac/${MAC_DOC}`).locator("input")).not.toBeChecked();
+  await expect(page.locator("[data-move-along-machine-docs]")).toHaveCount(0);
+  await tick(page, "docs", `m_mac/${LIB_DOC}`);
+  await expect(page.locator("[data-move-along-machine-docs]")).toContainText("1 Doc on a machine");
+
+  await page.locator("[data-move-go]").click();
+  await expect(page).toHaveURL(new RegExp(`/p/${NEW}`));
+  expect(await page.evaluate(() => (window as unknown as { __movedDocs: unknown }).__movedDocs)).toEqual([["m_mac", LIB_DOC, NEW]]);
 });
 
 test("something changed since the plan: nothing moves, and the new plan shows", async ({ page }) => {
