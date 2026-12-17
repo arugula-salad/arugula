@@ -1101,10 +1101,31 @@ fn uv_cache(state: &Path) -> PathBuf {
     state.join("calls").join("uv")
 }
 
-/// `uv run` for the worker at `path`, under its own cache.
+/// `uv run` for the worker at `path`, under its own cache. The worker goes
+/// with the daemon, even a SIGKILLed one (Arugula #2374): its stdin is a
+/// pipe only the daemon holds, and it exits when that closes. On Linux,
+/// `uv` itself is killed as the daemon dies too, so a build it's in the
+/// middle of stops then, not once it's done. (That signal follows the
+/// thread that spawned it, one of the runtime's workers, which last as
+/// long as the daemon: never call this from `spawn_blocking`.)
 fn worker(uv: &Path, state: &Path, path: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(uv);
     cmd.args(["run", "--quiet", "--script"]).arg(path).env("UV_CACHE_DIR", uv_cache(state));
+    #[cfg(target_os = "linux")]
+    {
+        let daemon = nix::unistd::Pid::this();
+        // SAFETY: prctl and getppid are async-signal-safe.
+        unsafe {
+            cmd.pre_exec(move || {
+                nix::sys::prctl::set_pdeathsig(nix::sys::signal::Signal::SIGKILL)?;
+                // It died before the signal was asked for.
+                if nix::unistd::getppid() != daemon {
+                    return Err(std::io::ErrorKind::BrokenPipe.into());
+                }
+                Ok(())
+            });
+        }
+    }
     cmd
 }
 
@@ -1140,7 +1161,15 @@ fn stage_of(warm: Warm) -> JoinStage {
 /// build. Its log is `calls/warm.log`; the daemon's says in one line
 /// whether it built the packages and which models it fetched. A character
 /// asked on meanwhile says it's waiting on it ([`WARM`], Arugula #2303).
+///
+/// A daemon an e2e run started doesn't (Arugula #2374): each has a state
+/// dir of its own, so each would fetch its packages again, 100–500 MB a
+/// run. Open's and cloud's Playwright runs set `E2E_ENV_SCRUBBED`
+/// (`web/e2e/scrub-env.ts`), and every daemon they start inherits it.
 pub fn warm(app: &Arc<App>) {
+    if std::env::var_os("E2E_ENV_SCRUBBED").is_some() {
+        return tracing::info!("call worker: not warmed: an e2e run started this daemon");
+    }
     let state = app.control.state_dir().to_owned();
     let Some(uv) = uv() else { return };
     WARM.send_replace(Warm::Warming);
@@ -1160,14 +1189,22 @@ pub fn warm(app: &Arc<App>) {
         let before = envs();
         let log_path = state.join("calls").join("warm.log");
         let log = std::fs::File::create(&log_path).ok();
-        let done = worker(&uv, &state, &path)
+        // Its stdin is held open while it runs: it exits when that closes
+        // ([`worker`]).
+        let done = match worker(&uv, &state, &path)
             .arg("warm")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(log.map_or_else(Stdio::null, Stdio::from))
             .kill_on_drop(true)
-            .status()
-            .await;
+            .spawn()
+        {
+            Ok(mut child) => {
+                let _stdin = child.stdin.take();
+                child.wait().await
+            }
+            Err(e) => Err(e),
+        };
         WARM.send_replace(if matches!(&done, Ok(s) if s.success()) { Warm::Warmed } else { Warm::Failed });
         match done {
             Ok(s) if s.success() => {

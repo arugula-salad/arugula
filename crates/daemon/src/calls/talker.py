@@ -7663,6 +7663,7 @@ def _worker_tests():
             else:
                 sys.modules[name] = mod
     worker._tests()  # what isn't speech is dropped (#2061)
+    worker._daemon_lines_tests()  # stdin's one reader, and the daemon going (#2374)
 
     async def run():
         said = []

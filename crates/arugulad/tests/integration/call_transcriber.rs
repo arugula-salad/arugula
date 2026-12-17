@@ -199,6 +199,7 @@ fn a_machine_transcribes_a_call_when_control_asks() {
     let mut d = arugulad!("calltranscriber")
         .no_provider()
         .no_tailscale()
+        .env_remove("E2E_ENV_SCRUBBED")
         .args(["--direct-url", "http://127.0.0.1:0"])
         .wait_secs(30)
         .start();
@@ -265,6 +266,78 @@ fn a_machine_transcribes_a_call_when_control_asks() {
         json!([{ "id": "p1", "kind": "issue", "title": "write the release notes",
             "body": "Ada, file an issue to write the release notes.", "said_by": "Jake", "at": 3000 }])
     );
+}
+
+/// A `uv` whose worker, asked to `warm`, keeps its pid in `warm.pid` and
+/// runs `then` in its place.
+fn uv_warming(dir: &std::path::Path, then: &str) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let uv = dir.join("uv");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *\" warm\") echo $$ > \"{0}/warm.pid\"; exec {1};; esac\nexit 1\n",
+        dir.display(),
+        then
+    );
+    std::fs::write(&uv, script).unwrap();
+    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!("{}:{}", dir.display(), std::env::var("PATH").unwrap_or_default())
+}
+
+/// A daemon with the flag on and a `uv`, its worker warming as `then`.
+fn warming(name: &str, then: &str) -> (arugula_testkit::Daemon, std::path::PathBuf) {
+    let mut d = arugulad!(name).no_provider().no_tailscale().env_remove("E2E_ENV_SCRUBBED").start();
+    d.stop();
+    let bin = d.state.join("bin");
+    d.set_env("PATH", uv_warming(&bin, then));
+    arugula_proto::flags::set(&d.state, arugula_proto::flags::CALL_TRANSCRIBER, true).unwrap();
+    (d, bin)
+}
+
+/// The warming worker's pid, once it's running.
+fn warm_pid(d: &arugula_testkit::Daemon, bin: &std::path::Path) -> nix::unistd::Pid {
+    let at = bin.join("warm.pid");
+    d.wait_for("the worker warming", || std::fs::read_to_string(&at).is_ok_and(|p| p.ends_with('\n')));
+    nix::unistd::Pid::from_raw(std::fs::read_to_string(&at).unwrap().trim().parse().unwrap())
+}
+
+/// Arugula #2374: SIGKILLed, the daemon takes its worker with it: the
+/// worker's stdin closes, and it exits on that, as `transcriber.py` does.
+#[test]
+fn a_killed_daemons_worker_goes_with_it() {
+    let (mut d, bin) = warming("callworkerstdin", "cat >/dev/null");
+    d.start();
+    let pid = warm_pid(&d, &bin);
+    // While the daemon runs, it holds the worker's stdin open.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(nix::sys::signal::kill(pid, None).is_ok(), "the worker's stdin closed with its daemon running");
+    d.kill();
+    d.wait_for("the worker gone", || nix::sys::signal::kill(pid, None).is_err());
+}
+
+/// Arugula #2374: on Linux the worker's `uv` is killed with the daemon too,
+/// though it never reads its stdin (it's building the packages).
+#[cfg(target_os = "linux")]
+#[test]
+fn a_killed_daemons_uv_goes_with_it() {
+    let (mut d, bin) = warming("callworkerpdeath", "sleep 600");
+    d.start();
+    let pid = warm_pid(&d, &bin);
+    d.kill();
+    d.wait_for("the worker gone", || nix::sys::signal::kill(pid, None).is_err());
+}
+
+/// Arugula #2374: a daemon an e2e run started doesn't warm the worker,
+/// which would fetch its packages into each run's state dir.
+#[test]
+fn an_e2e_daemon_does_not_warm_the_worker() {
+    let (mut d, bin) = warming("callworkere2e", "true");
+    d.set_env("E2E_ENV_SCRUBBED", "1");
+    d.start();
+    let log = d.state.join("daemon.log");
+    d.wait_for("it says why", || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("not warmed: an e2e run started this daemon"))
+    });
+    assert!(!bin.join("warm.pid").exists());
 }
 
 /// Arugula #2025: the flag turned on in Developer settings lists the calls'
