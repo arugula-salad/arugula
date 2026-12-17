@@ -553,6 +553,8 @@ test.describe("a project's settings", () => {
     await expect(page).toHaveURL(new RegExp(`/settings/project/${SITE}[^/]*/general$`));
     await expect(line(page, "general")).toHaveAttribute("aria-expanded", "true");
     await expect(section(page, "general")).toBeVisible();
+    // Its help names what's in it, Delete too.
+    await expect(section(page, "general").locator(".settings-lede")).toHaveText("Rename, archive, move or delete it.");
     await expect(section(page, "general").getByRole("button", { name: "Delete…" })).toBeVisible();
     // Open, it reads as open: its chevron turned down; the rest stay right.
     await expect(chevron(page, "general")).toHaveAttribute("data-row-fold", "open");

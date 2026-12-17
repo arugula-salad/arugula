@@ -95,7 +95,7 @@ function FoldRow() {
   const [open, setOpen] = useState(false);
   return (
     <Row title="General" meta={["Just you · active"]} open={open} fold onClick={() => setOpen(!open)}>
-      <p>Its name, whose it is, and whether it's archived.</p>
+      <p>Rename, archive, move or delete it.</p>
     </Row>
   );
 }
