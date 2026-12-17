@@ -440,7 +440,8 @@ pub struct ChatAsk {
     /// The session its answer started, once it's answered.
     pub session: Option<String>,
     /// What an agent session proposes (`ask:prp_…`, Arugula #1278): its
-    /// choices are [`APPROVE`] and [`DENY`]. None for any other ask.
+    /// choices are [`APPROVE`] and [`DENY`], and a guided session's card's
+    /// [`DISMISS`] too. None for any other ask.
     #[serde(default)]
     pub proposal: Option<ChatProposal>,
 }
@@ -470,6 +471,9 @@ pub struct ChatAskAnswer {
 pub const APPROVE: &str = "Approve";
 /// A proposal's choice that drops it.
 pub const DENY: &str = "Deny";
+/// A guided session's card's third choice (Arugula #2355): it closes the
+/// card, filing nothing and posting no summary.
+pub const DISMISS: &str = "Dismiss";
 /// What a proposal's id starts with: its ask's `via` is `ask:prp_…`.
 pub const PROPOSAL_PREFIX: &str = "prp_";
 /// The longest [`Proposal`]'s `why`, in characters.

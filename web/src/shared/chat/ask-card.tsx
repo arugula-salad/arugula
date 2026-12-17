@@ -51,7 +51,7 @@ import { askOfMessage, clock, proposalAction, proposalNeed } from "./ask-need";
 import { NeedCard } from "./need-card";
 import { BoardAskMessage } from "./previews";
 import { ChoiceForm, SessionAskForm, useSession } from "./session-card";
-import { GuidedCardBody } from "./guided-card";
+import { GuidedCardBody, type GuidedChoice } from "./guided-card";
 
 export { askOfMessage, clock };
 
@@ -413,11 +413,12 @@ function ProposalPrompt({ text }: { text: string }) {
 }
 
 /** A guided session's card (Arugula #2243), in its person's staff room:
- * control's own, so it says the guided session, not who asked. */
+ * control's own, so it says the guided session, not who asked. Dismissed
+ * (Arugula #2355), control keeps it `denied` with outcome `dismissed`. */
 function GuidedProposal({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) => void }) {
   const p = a.proposal!;
   const open = p.state === "open" && a.open;
-  const answer = async (choice: "Approve" | "Deny", guided?: unknown) => {
+  const answer = async (choice: GuidedChoice, guided?: unknown) => {
     const v = await call<ChatAsk>("POST", askPath(a.room, a.seq), guided ? { choice, guided } : { choice });
     answered?.(v);
   };
@@ -444,7 +445,7 @@ function GuidedProposal({ a, answered }: { a: ChatAsk; answered?: (a: ChatAsk) =
       data-proposal-action="guided_findings"
       data-proposal-state={p.state}
     >
-      <GuidedCardBody c={p.guided!} state={open ? "open" : p.state} mine={a.mine} answer={answer} />
+      <GuidedCardBody c={p.guided!} state={open ? "open" : p.outcome === "dismissed" ? "dismissed" : p.state} mine={a.mine} dismiss={a.choices.includes("Dismiss")} answer={answer} />
     </Card>
   );
 }

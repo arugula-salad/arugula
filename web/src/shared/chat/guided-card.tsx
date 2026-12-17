@@ -5,7 +5,8 @@
 // recording and a "Done when". Every row starts ticked: untick one, open
 // one to edit it, or merge it into the one above; then **File N rows on
 // {board}** files them in one approval, or **Not now** files none. Either
-// way the summary goes on the guided session's findings issue. Answered,
+// way the summary goes on the guided session's findings issue. **Dismiss**,
+// in every state, closes it with nothing filed or posted (Arugula #2355). Answered,
 // it's the rows each with the issue it became. Needs you draws it in a
 // row's body; the staff room, in its approval card. Each row keeps a place
 // for its clips: the recording around each of its snags and notes, cut on
@@ -18,6 +19,9 @@ import { Button } from "../kit/button";
 import { TextField } from "../kit/field";
 import { clockWords } from "./guided-words.ts";
 import { atWords, draftsOf, fileLabel, fileOf, filedWords, kept, mergeUp, over, rowKind, stepTime, tally, timesWhere, tookWords, type RowDraft } from "./guided-card-words";
+
+/** What its person answers: File (Approve), Not now (Deny), or Dismiss. */
+export type GuidedChoice = "Approve" | "Deny" | "Dismiss";
 
 const STEP_MARK = { passed: "done", snagged: "failing", skipped: "waits", open: "idle" } as const;
 
@@ -118,13 +122,14 @@ function Proposed({ c, r, d, first, editing, edit, change, merge, disabled }: { 
   );
 }
 
-/** The card's body. `answer` sends Approve (with what changed) or Deny;
- * `mine` is false for anyone but its person, who only reads it. */
-export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; state: string; mine: boolean; answer?: (choice: "Approve" | "Deny", file?: GuidedFile) => Promise<void> }) {
+/** The card's body. `answer` sends Approve (with what changed), Deny or,
+ * where control offers it (`dismiss`), Dismiss; `mine` is false for anyone
+ * but its person, who only reads it. */
+export function GuidedCardBody({ c, state, mine, dismiss, answer }: { c: GuidedCard; state: string; mine: boolean; dismiss?: boolean; answer?: (choice: GuidedChoice, file?: GuidedFile) => Promise<void> }) {
   const [drafts, setDrafts] = useState(() => draftsOf(c));
   const [editing, setEditing] = useState<string | null>(null);
   const [board, setBoard] = useState<string | null>(c.board?.id ?? null);
-  const [busy, setBusy] = useState<"Approve" | "Deny" | null>(null);
+  const [busy, setBusy] = useState<GuidedChoice | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const rowOf = (id: string) => c.rows.find((r) => r.id === id)!;
 
@@ -155,7 +160,7 @@ export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; stat
 
   const keep = kept(drafts);
   const boardTitle = c.boards.find((b) => b.id === board)?.title ?? (board === c.board?.id ? c.board?.title : null);
-  const send = async (choice: "Approve" | "Deny") => {
+  const send = async (choice: GuidedChoice) => {
     setBusy(choice);
     setSaid(null);
     try {
@@ -221,6 +226,11 @@ export function GuidedCardBody({ c, state, mine, answer }: { c: GuidedCard; stat
         <Button disabled={busy !== null} onClick={() => void send("Deny")} data-guided-not-now>
           {busy === "Deny" ? "Posting…" : c.rows.length ? "Not now" : "Post the summary"}
         </Button>
+        {dismiss && (
+          <Button disabled={busy !== null} onClick={() => void send("Dismiss")} data-guided-dismiss>
+            {busy === "Dismiss" ? "Dismissing…" : "Dismiss"}
+          </Button>
+        )}
       </div>
     </div>
   );

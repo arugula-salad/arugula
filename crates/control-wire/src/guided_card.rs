@@ -19,7 +19,8 @@
 //!   ([`GuidedCard::filing`]), and the board. Each becomes a native issue in
 //!   the board's project and a row on the board, its body
 //!   [`GuidedCard::issue_body`]; [`GuidedCard::summary_markdown`] is posted
-//!   on the findings issue. Deny files nothing and posts the summary.
+//!   on the findings issue. Deny files nothing and posts the summary;
+//!   Dismiss (Arugula #2355) files nothing and posts nothing.
 //! - **Clips** (Arugula #2244): when the guided session's screen was
 //!   recorded, the machine holding the recording cuts a clip
 //!   ([`CLIP_BEFORE_MS`] before each snag and note to [`CLIP_AFTER_MS`]
@@ -67,7 +68,8 @@ pub struct GuidedCardRef {
     /// How many rows it proposes.
     #[serde(default)]
     pub rows: u32,
-    /// `open`, `approved` (rows filed), `denied` or `failed`.
+    /// `open`, `approved` (rows filed), `denied`, `dismissed` (nothing filed
+    /// or posted, Arugula #2355) or `failed`.
     #[serde(default)]
     pub state: String,
 }

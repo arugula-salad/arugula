@@ -81,6 +81,8 @@ test("an answered card says what it filed", () => {
   };
   assert.equal(filedWords(filed, "approved"), "Filed 2 rows on Onboarding; 1 not filed");
   assert.equal(filedWords(card, "denied"), "Not filed: the summary is on its issue");
+  // Dismissed (Arugula #2355): nothing filed, and no summary on its issue.
+  assert.equal(filedWords(card, "dismissed"), "Dismissed: nothing filed or posted");
 });
 
 test("the ended pane's line says what its card waits on", () => {

@@ -234,7 +234,7 @@
         },
         "state": {
           "default": "",
-          "description": "`open`, `approved` (rows filed), `denied` or `failed`.",
+          "description": "`open`, `approved` (rows filed), `denied`, `dismissed` (nothing filed\nor posted, Arugula #2355) or `failed`.",
           "type": "string"
         }
       },
