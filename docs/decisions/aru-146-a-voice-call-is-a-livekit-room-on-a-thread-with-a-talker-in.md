@@ -112,9 +112,16 @@ character (aru-145). This record sets the shape the build follows.
   16, where Jake and the chief of staff each waited on the other.
 - **One talker per call.** Several characters on one call, routed by name,
   come later.
-- **The talker runs on team machines**, so the decrypted audio stays on
-  hardware the team runs. LiveKit Cloud's agent hosting is not used:
-  LiveKit only relays the media.
+- **The talker runs on team machines.** LiveKit Cloud's agent hosting is
+  not used: LiveKit only relays the media. Corrected (Arugula #2346,
+  2026-12-17): this record said that kept the decrypted audio on hardware
+  the team runs, and it doesn't. Calls aren't encrypted end to end yet: no
+  client (web, iOS, the workers) turns on LiveKit's end-to-end encryption,
+  so LiveKit Cloud's servers carry the audio, and the live transcript
+  lines sent as data, in a form they can read as it passes. Nothing
+  records it (below). End-to-end encryption, with keys handed out with
+  the call's token so LiveKit relays only ciphertext, is planned (Arugula
+  #2360).
 - **STT and the voice are local by default.** Whisper `small.en` on a Mac's
   GPU transcribes a turn in about 0.2–0.3 s; a machine without a GPU uses a
   cloud STT. The voice is **Kokoro-82M** (Apache 2.0) on the team machine,
@@ -122,7 +129,10 @@ character (aru-145). This record sets the shape the build follows.
   character its own. A hosted voice (Inworld through LiveKit Inference,
   which is sent text only, never audio) sits behind a team setting.
 - **No audio recording.** Nothing stores the call's audio, and LiveKit's
-  agent observability stays off. The transcript is the record.
+  agent observability stays off. The transcript is the record. LiveKit
+  Cloud keeps its own record of each call's connections (who joined, when,
+  from roughly where, on what device), for 60 days; it's named where
+  Arugula says who else sees your data (Arugula #2346).
 - **Transcripts follow the thread's rules.** The transcript by speaker, and
   a summary at the end, are posts in the call's thread: who can read them,
   how they're deleted and how long they're kept are the thread's.
@@ -169,6 +179,8 @@ on "Chief of Staff" said in passing.
 
 ## Still open
 
+- **End-to-end encryption** (Arugula #2360). Until it ships, LiveKit
+  Cloud can reach a call's audio and live transcript lines as they pass.
 - **Phone networks and echo on speakers** weren't tested. Phase 1's own QA
   checks them; if they fail, this record changes (a self-hosted LiveKit,
   or option (b)) before people rely on calls.

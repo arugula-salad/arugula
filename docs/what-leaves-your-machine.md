@@ -12,7 +12,8 @@ Three kinds of destination:
 - **A Cloud workspace's box**, a hosted machine running a daemon of its own,
   which you drive from yours.
 - **Others:** GitHub, your browser's push service, Let's Encrypt and
-  Cloudflare if you ask for certificates, and providers you set up in Labs.
+  Cloudflare if you ask for certificates, LiveKit when this machine is on a
+  voice call, and providers you set up in Labs.
 
 Paths are from the repository's root. Control's routes are the constants in
 `crates/control-wire/src/`.
@@ -323,6 +324,36 @@ call's read-only credential, which may post only in that room, so control
 marks it `via` `talker:<chr_…>`, the character it speaks for. While the call is on, this machine then reads that
 thread for the session's reply, to say it on the call
 (`crates/arugulad-control-tools/src/call_acts.rs`).
+
+### LiveKit, on a voice call
+
+Voice calls go through **LiveKit Cloud**, under Arugula's project
+(aru-146). A person's browser or phone joins one directly. This machine
+joins only to speak as a character on it (above) or to transcribe it
+(`call-transcriber`, [Labs providers](#labs-providers)), with a token
+control gives it for that one call (`crates/daemon/src/calls.rs`). LiveKit
+sees what the token says, for each join: the name it's shown by (a
+person's, a character's, or "Transcript · " and this machine's name),
+the account's id, the zone that pays (a team's id, or the account's), a
+character's id and its owner's account, this machine's id when it
+transcribes, the chat room's id, and the LiveKit room, named by an HMAC
+of it. It also sees this machine's address.
+
+- **The audio:** everyone's microphone, and the character's voice, which
+  this machine sends.
+- **The live transcript lines** this machine sends as text over LiveKit,
+  for the call's live panel (`lk.transcription`;
+  `crates/daemon/src/calls/transcriber.py`, `talker.py`), and the small
+  signals it sends or reads there: push-to-ask, transcription paused, the
+  character's stage, and the call's end.
+
+Calls aren't encrypted end to end yet (Arugula #2360): LiveKit's servers
+can reach the audio and those lines as they pass. Nothing records the
+audio, and LiveKit's agent observability is off. LiveKit Cloud keeps its
+own record of each join for 60 days (its identity, name, times, rough
+location, device, OS, browser and bytes); it has no API to delete one
+person's sooner. Control's side of it is in
+[docs/control-e2e.md](control-e2e.md), "Who else sees it".
 
 ### A guided session's screen recording
 
