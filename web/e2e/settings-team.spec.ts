@@ -232,10 +232,10 @@ test("Chat: yours is on until you turn it off, in You's Preferences, and on agai
   ]);
 });
 
-test("Calls: a team's owner turns calls and transcription on and off and keeps transcripts N days; nobody else sees it (Arugula #1924)", async ({ page }) => {
+test("Calls: a team's owner turns calls and transcription on and off and keeps transcripts N days, 90 unless they change it; nobody else sees it (Arugula #1924, #2344)", async ({ page }) => {
   const calls = [
     { key: "call_stt", value: "local", source: "default" },
-    { key: "call_transcript_days", value: null, source: "default" },
+    { key: "call_transcript_days", value: 90, source: "default" },
     { key: "call_transcription", value: true, source: "default" },
     { key: "calls", value: true, source: "default" },
   ];
@@ -250,13 +250,16 @@ test("Calls: a team's owner turns calls and transcription on and off and keeps t
       }),
   });
   const s = section(page, "calls");
-  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed");
+  await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed · Kept 90 days");
+  await expect(s.locator('[data-calls-keep="tm_1"]')).toHaveValue("90");
+  await expect(s.locator('[data-calls-keep-note="tm_1"]')).toHaveText("90 days unless you change it.");
   const stt = s.locator('[data-calls-stt="tm_1"]');
   await expect(stt).toHaveValue("local");
   await expect(stt.locator('option[value="cloud"]')).toHaveJSProperty("disabled", true);
 
   await s.locator('[data-calls-keep="tm_1"]').selectOption("30");
   await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Transcribed · Kept 30 days");
+  await expect(s.locator('[data-calls-keep-note="tm_1"]')).toHaveCount(0);
   await s.locator('[data-calls-transcription="tm_1"]').click();
   await expect(row(page, "calls")).toHaveAttribute("data-settings-summary", "On · Not transcribed");
   await expect(stt).toHaveCount(0);

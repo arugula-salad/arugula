@@ -12,17 +12,21 @@ export const CALLS = "calls";
 export const TRANSCRIPTION = "call_transcription";
 /** Where a call's speech is turned into text: `local`, or `cloud` once there is one. */
 export const STT = "call_stt";
-/** How many days transcripts are kept; none: as long as their thread. */
+/** How many days what's said on calls is kept: transcripts, summaries and
+ * guided sessions' logs (Arugula #2344). The server's default unless the
+ * owners change it; none from an older server: as long as their thread. */
 export const TRANSCRIPT_DAYS = "call_transcript_days";
 
-/** The days Keep transcripts offers: none is as long as the thread. */
-export const KEEP_DAYS: readonly (number | null)[] = [null, 7, 30, 90, 365];
+/** The days Keep offers. An older server's none shows as it's set. */
+export const KEEP_DAYS: readonly (number | null)[] = [7, 30, 90, 365];
 
 export interface Calls {
   calls: boolean;
   transcription: boolean;
   stt: string;
   days: number | null;
+  /** Whether the owners set the days, not the server's default. */
+  daysSet: boolean;
 }
 
 /** A number of days to keep transcripts, in words. */
@@ -49,7 +53,13 @@ export function callsOf(all: readonly EffectiveSetting[]): Calls | null {
     transcription: t.value !== false,
     stt: typeof s.value === "string" ? s.value : "local",
     days: typeof d.value === "number" ? d.value : null,
+    daysSet: d.source !== "default",
   };
+}
+
+/** Beside Keep: the default, said as one, until the owners change it. */
+export function keepNote(c: Calls): string {
+  return c.daysSet || c.days === null ? "" : `${keepWords(c.days)} unless you change it.`;
 }
 
 /** What's set, in a few words, for Settings' list. */
