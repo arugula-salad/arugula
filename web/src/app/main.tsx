@@ -104,8 +104,13 @@ const api: PlatformApi = {
   ...appLive(appSession),
   // Settings › Machines: each machine's own settings, through the hub.
   MachineSettings: appMachineSettings(appSession),
-  goToPane: (machine, pane, quote) =>
-    here() ? go(pathOf({ page: "find", what: "machines", at: { at: "machine", machine, pane: Number(pane) } }, names)) : platformApi.goToPane(machine, pane, quote),
+  goToPane: (machine, pane, quote) => {
+    if (!here()) return platformApi.goToPane(machine, pane, quote);
+    // One that's asleep has nothing to open: the quote is it, as the shell says.
+    const d = appSession().daemons.find((x) => x.id === machine);
+    if (d && !d.online) return platformApi.toast(`${d.name} is asleep: the quote is all there is until it's back`);
+    go(pathOf({ page: "find", what: "machines", at: { at: "machine", machine, pane: Number(pane) } }, names));
+  },
   goToSession: (machine) => (here() ? go(pathOf({ page: "find", what: "machines", at: { at: "machine", machine } }, names)) : platformApi.goToSession(machine)),
   // Control's page's addresses, as the app's own places where it has them.
   controlHref: (hash) => (here() && fromControl(`#${hash}`)) || `${controlOrigin()}/#${hash}`,

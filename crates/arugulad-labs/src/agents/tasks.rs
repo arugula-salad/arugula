@@ -369,13 +369,18 @@ fn text_of(message: &Value) -> String {
 }
 
 /// Who's asking: the account of the device on the channel, or this
-/// machine's own.
+/// machine's own. Named as a team's roster names them, else as control's
+/// token does (a machine joined on control's word holds no roster), else by
+/// the account.
 pub fn asker(app: &App, dev: Option<&crate::e2e::Caller>, claims: Value) -> Asker {
     let own = app.control.enrolled().map(|e| e.saved.cert.account.clone());
     match dev {
         Some(d) if Some(&d.account) != own.as_ref() => Asker {
             account: d.account.clone(),
-            name: app.control.name_of_account(&d.account).unwrap_or_else(|| d.account.clone()),
+            name: app
+                .control
+                .name_of_account(&d.account)
+                .unwrap_or_else(|| if d.name.is_empty() { d.account.clone() } else { d.name.clone() }),
             device: Some(format!("{} ({})", d.name, d.device)),
             claims,
         },
