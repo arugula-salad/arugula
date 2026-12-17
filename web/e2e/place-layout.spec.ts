@@ -95,6 +95,23 @@ const pane = (page: Page, title: string) => page.locator(`[data-layout-pane]`, {
 /** Long enough since the last key or click that the person isn't busy. */
 const idle = (page: Page) => page.waitForTimeout(4_300);
 
+test("Review on a board's PR pane opens the review block beside it on the board, not in Machines (Arugula #2368)", async ({ page }) => {
+  const l = await openBoard(page);
+  await page.locator('[data-board-pr="fi_2868"] .k-row-line').click();
+  const p = pane(page, "#2868 Sidebar caret");
+  await expect(p.locator("[data-pr-pane-review]")).toBeVisible();
+  const at = page.url();
+  await p.locator("[data-pr-pane-review]").click();
+  await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "block", ref: expect.stringMatching(/^%\d+$/), title: "Review arugula-salad/arugula#2868" }, intent: "beside", tab: "home" });
+  const review = pane(page, "Review arugula-salad/arugula#2868");
+  await expect(review).toHaveAttribute("data-pane-kind", "block");
+  await expect(review).toHaveAttribute("data-pane-focused", "");
+  // Still the board, its PR beside the review.
+  expect(page.url()).toBe(at);
+  await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
+  await expect(p).toBeVisible();
+});
+
 test("the board is its tab's default pane; a PR from the fold opens beside it, yours and focused, and the right column narrows to a quarter", async ({ page }, info) => {
   const l = await openBoard(page);
   await expect(tabs(page)).toHaveText(["Product improvements1"]);

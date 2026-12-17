@@ -327,9 +327,14 @@ test.describe("on a computer", () => {
     await expect(r.locator('[data-inbox-pr="open"]')).toBeVisible();
     await r.locator("button[aria-expanded]").first().click();
     await expect(r.locator(`[data-need-github="${REVIEW.id}"]`)).toHaveAttribute("href", "https://github.com/acme/app/pull/7");
-    // Review opens it here, as a PR block on your machine (R1), not on GitHub.
+    // Review opens it here, as a PR block on your machine (R1), not on GitHub:
+    // a pane of the Overview's, which stays where it is (Arugula #2368).
+    const at = page.url();
     await r.locator(`[data-need-review="${REVIEW.id}"]`).click();
-    await expect(page).toHaveURL(/machines\?pane=\d+/);
+    const review = page.locator('[data-layout-pane][data-pane-kind="block"]', { has: page.locator(".k-pane-title", { hasText: "Review acme/app#7" }) });
+    await expect(review).toBeVisible();
+    await expect(review).toHaveAttribute("data-pane-focused", "");
+    expect(page.url()).toBe(at);
   });
 
   test("every row has Open to its source, answered here or not: an approval's staff room at its card, a prompt's agent on its machine (Arugula #1654)", async ({ page }) => {

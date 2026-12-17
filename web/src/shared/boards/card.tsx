@@ -34,7 +34,7 @@ import { DocLink, DocPicker } from "./docs";
 import { rowSessions, type RowSession } from "./row-sessions";
 import type { SessionsByCard } from "../project-sessions";
 import { LANES, closedWithLine, planeHint, asCheck, liveTone, liveInOf, prsOf, assigneesLine, blockFacts, BLOCK_LABEL, chipOf, settledFacts, holdsRow, isCard, liveWord, queueChip, marksOf, waitingOf, type NotFinished, pointerHref, pointerLabel, relationLine, RELATION_KINDS, liveSessions, type LiveSession, rowAgent, tileState, topAndMore } from "./text";
-import { openReview } from "../review-open";
+import { openReview, ReviewHere } from "../review-open";
 
 export type Act = (write: () => Promise<BoardView>) => Promise<boolean>;
 
@@ -98,6 +98,7 @@ export function RowSessionChip({ s, project }: { s: RowSession; project: string 
 /** An attachment as an object chip: what it points at, and its state. An agent block is one chip, its title and its state (no second status line), a link to its pane where the reader can reach it: control's page on the platform page, the pane itself in the shell. `facts` says its branch and the rest after the chip, dim: `settled`, once it has stopped; `all`, in the drawer. */
 export function AttachmentChip({ a, platform, facts = "settled", stalled, waiting, row }: { a: BoardAttachment; platform: (path: string) => string | undefined; facts?: "settled" | "all"; stalled?: string | null; waiting?: { words: string; mine: boolean } | null; /** Its row: an open PR's chip reviews it beside the row's agent (Arugula #1789). */ row?: Pick<BoardRow, "attachments"> }) {
   const api = usePlatformApi();
+  const here = useContext(ReviewHere);
   const c = chipOf(a, stalled, waiting);
   const p = a.pointer;
   // An agent block with no name of its own is named by its pane, as the machine reports it.
@@ -133,7 +134,7 @@ export function AttachmentChip({ a, platform, facts = "settled", stalled, waitin
       ? (e: MouseEvent) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
-          void openReview(api, pr, row && rowAgent(row)).catch(() => href && window.open(href, "_blank", "noopener"));
+          void openReview(api, pr, row && rowAgent(row), here).catch(() => href && window.open(href, "_blank", "noopener"));
         }
       : undefined;
     return (
