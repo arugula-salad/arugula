@@ -194,7 +194,7 @@ struct ChatRoomView: View {
             if let problem {
                 Text(problem).font(Face.mono(12)).foregroundStyle(Palette.danger).padding(.horizontal)
             }
-            if !room.isStaff { RoomCallBar(room: room, call: call, guide: GuidedSource(live: live, room: room.id, control: control)) }
+            if !room.isStaff { RoomCallBar(room: room, call: call, guide: GuidedSource(live: live, room: room.id, control: control), control: control) }
             composer
         }
         .background(Palette.bg)
