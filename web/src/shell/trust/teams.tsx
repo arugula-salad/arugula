@@ -1,9 +1,9 @@
 // Teams: making one, and for each its members and roles, its machines
 // (an owner takes a member's out, #332), invite links (#134, #762), locking
 // it, and the Labs flags control sets (#347). Whether a team has chat
-// (native #203) is the app's Settings' alone, in the team's Chat. Roster admin stays in the shell: a change is signed with this
-// device's key when it's one of the account's devices, else it's control's
-// word (aru-141, Arugula #1005).
+// (native #203) is the app's Settings' alone, in the team's Chat. Roster
+// admin stays in the shell: a change is control's word (aru-141, Arugula
+// #1005), and one that changes the owners takes a passkey (DK7).
 
 import { useEffect, useState } from "preact/hooks";
 import { ConfirmRemove } from "../../shared/ui/confirm";
@@ -12,7 +12,6 @@ import { LabsFlagList } from "../../shared/ui/labs-flags";
 import { Modal } from "../../shared/ui/modal";
 import { expiresIn } from "../../shared/team-roster";
 import type { ControlSession, LabsFlags, PresignedInvite, Team } from "../control";
-import { fingerprint } from "../e2e/cert.ts";
 import type { TeamRole } from "../e2e/team.ts";
 import { machineState } from "../ui/hosts";
 import { ROLE_HELP, roleAs, roleLabel } from "../ui/roles";
@@ -233,37 +232,6 @@ function TeamSection({
           <TeamJoin s={s} t={t} here />
         </>
       )}
-      {t.rosterLate?.length ? (
-        <p class="dim control-explain" data-team-roster-late={t.rosterLate.join(",")}>
-          {t.rosterLate.length === 1 ? `Version ${t.rosterLate[0]}` : `Versions ${t.rosterLate.join(", ")}`} of this team's members {t.rosterLate.length === 1 ? "was" : "were"} signed by a device that has been removed since. It counted when it signed; if you don't recognise the change, ask the team's owners.{" "}
-          {t.rootChanges?.length ? null : (
-            <button class="secondary small" data-roster-late-seen onClick={() => s.dismissRootChanges(t.team)}>
-              Got it
-            </button>
-          )}
-        </p>
-      ) : null}
-      {t.rootChanges?.length ? (
-        <div class="control-explain" data-team-root-changes={t.team}>
-          <p>Account keys that changed in this team since you last looked. If you didn't expect one, check it with them:</p>
-          <ul class="control-devices">
-            {t.rootChanges.map((c) => (
-              <li key={`${c.account}.${c.to}`} data-root-change={c.account}>
-                <span>
-                  {t.names?.[c.account] ?? c.name} <span class="dim">· version {c.version}</span>
-                  <span class="control-device-label">
-                    {/* lint-icons: text — an arrow between two fingerprints */}
-                    <span class="fingerprint-inline">{fingerprint(c.from)}</span> → <span class="fingerprint-inline">{fingerprint(c.to)}</span>
-                  </span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <button class="secondary small" data-root-changes-seen onClick={() => s.dismissRootChanges(t.team)}>
-            Got it
-          </button>
-        </div>
-      ) : null}
       <h4 class="control-subgroup" data-team-members-head>
         Members <span class="dim">· {t.roster.members.length}</span>
       </h4>

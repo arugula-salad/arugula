@@ -6,9 +6,8 @@
 //
 // The handshake is the product's (Noise IK, ../e2e/noise.ts, the frozen
 // prologue `illogical/1\n<daemon id>\n`) with the block's one-off key as
-// the static key, and the grant in message 1's payload (`{"grant": …}`,
-// crates/e2e/src/block.rs, signed by the parent's device key; or
-// `{"block_token": "<jwt>"}`, a grant the hub signed for this key, #1001).
+// the static key, and the hub's grant for that key in message 1's payload
+// (`{"block_token": "<jwt>"}`, #1001).
 // The daemon answers in message 2's payload:
 // `{"ok":true}`, or `{"ok":false,"refused":"<code>"}` and a close. Then
 // every transport message is the product's framing (../e2e/channel.ts: a
@@ -24,30 +23,17 @@ const MAX_MSG = 64 << 20;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-/** `arugula_e2e::block::Grant`, as the parent page signed it. */
-export interface Grant {
-  daemon: string;
-  block: string;
-  key: string;
-  /** Ms since the epoch, by the daemon's clock. */
-  expires: number;
-  by: string;
-  sig: string;
-}
-
 /** What the parent page hands a block (the postMessage contract in
  * docs/control-e2e.md, "The frame's contract with control's page"). */
 export interface Creds {
-  /** The daemon: its device id and its Noise key (hex), from a certificate
-   * the parent checked. */
+  /** The daemon: its id and its Noise key (hex), as control's directory
+   * gives them. */
   daemon: { id: string; noise: string };
   /** The one-off X25519 block key: its PKCS#8 private half and its public
    * half (hex, the grant's `key`). */
   key: { pkcs8: ArrayBuffer; pub: string };
-  /** A grant the parent's device key signed (M50)… */
-  grant?: Grant;
-  /** …or one the hub signed for `key.pub` (#1001): a JWT. */
-  token?: string;
+  /** The hub's grant for `key.pub` (#1001): a JWT. */
+  token: string;
   /** "relay" (control's relay on this origin), or a `wss://…/e2e` URL
    * straight to the daemon. */
   route: string;
@@ -74,8 +60,8 @@ export interface WsHandlers {
 /** The daemon refused the grant: `code` is `arugula_e2e::block::Refused`'s
  * (`expired`: ask for a new one). */
 export class Refused extends Error {
-  // Not a parameter property: the device fixture loads this file with
-  // Node's type stripping, which has none (M186).
+  // Not a parameter property: a test may load this file with Node's type
+  // stripping, which has none (M186).
   readonly code: string;
   constructor(code: string) {
     super(`the machine refused this block (${code})`);
@@ -83,10 +69,9 @@ export class Refused extends Error {
   }
 }
 
-/** Message 1's payload for `creds`: the hub's grant when it gave one,
- * else the device's. */
-export function hello(creds: Creds): { block_token: string } | { grant: Grant | undefined } {
-  return creds.token ? { block_token: creds.token } : { grant: creds.grant };
+/** Message 1's payload for `creds`: the hub's grant. */
+export function hello(creds: Creds): { block_token: string } {
+  return { block_token: creds.token };
 }
 
 export const NativeWebSocket: typeof WebSocket = globalThis.WebSocket;

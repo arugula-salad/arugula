@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import { UsageReports } from "../../shared/ui/account-telemetry";
-import { api, passkeyRemoval, passkeyRemove, shownName, type ControlSession, type PasskeyRemoval } from "../control";
+import { api, passkeyRemoval, passkeyRemove, type ControlSession, type PasskeyRemoval } from "../control";
 import { desktopApp } from "../../shared/desktop";
 import { BrowserStep, browserButton } from "../../shared/ui/browser-step";
 import { lendReached, lending, onLending, setLend } from "../../shared/lending";
@@ -17,13 +17,6 @@ import { EmailSection, shellCall } from "./email";
 import { describeAgent, LINKED, passkeyName, type Passkeys, type SessionRow } from "../../shared/account";
 import { DeleteAccountSteps } from "../../shared/ui/delete-account";
 import { PasskeyResetOffer } from "./reset";
-
-/** A sign-in's name: its device's, once its page said which it is, so
- * the same browser has one name in both lists. */
-export function sessionName(s: ControlSession, x: SessionRow): string {
-  const c = x.device ? s.trusted.get(x.device) : undefined;
-  return c ? shownName(c.name) : describeAgent(x.agent);
-}
 
 /** Why the only passkey's Remove waits (DK10, #393). */
 const ONLY_PASSKEY = "Removing a passkey takes another of yours: add another passkey first, or, if you've lost it, start a passkey reset.";
@@ -141,7 +134,7 @@ export function AccountPanel({ s, close, linked, emailBack }: { s: ControlSessio
   // Sign-ins from before control kept the browser all read "An earlier
   // sign-in": folded into a count by Sign out everywhere (UI audit #174:
   // ten rows of them).
-  const earlier = (x: SessionRow) => !x.current && !x.agent && !(x.device && s.trusted.has(x.device));
+  const earlier = (x: SessionRow) => !x.current && !x.agent;
   const unnamed = (sessions ?? []).filter(earlier).length;
   return (
     <>
@@ -161,7 +154,7 @@ export function AccountPanel({ s, close, linked, emailBack }: { s: ControlSessio
         {(sessions ?? []).filter((x) => !earlier(x)).map((x) => (
           <li key={x.id} data-session={x.id}>
             <span>
-              {sessionName(s, x)}
+              {describeAgent(x.agent)}
               {x.current ? " (this browser)" : ""}
             </span>
             <span class="dim">
@@ -192,7 +185,7 @@ export function AccountPanel({ s, close, linked, emailBack }: { s: ControlSessio
             if (app) return toBrowser("end-all");
             if (confirming !== "all") return setConfirming("all");
             api("/api/me/sessions/end-all", {}).then(
-              () => void s.signOut(false),
+              () => void s.signOut(),
               (e: Error) => setErr(e.message),
             );
           }}
@@ -387,7 +380,7 @@ function DeleteAccount({ s, back }: { s: ControlSession; back: () => void }) {
   return (
     <>
       <h2>Delete your account</h2>
-      <DeleteAccountSteps call={shellCall} back={back} deleted={() => void s.signOut(true)} />
+      <DeleteAccountSteps call={shellCall} back={back} deleted={() => void s.signOut()} />
     </>
   );
 }

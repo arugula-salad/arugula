@@ -2,35 +2,19 @@
 // place in your account, and the daemons you can reach.
 //
 // Signing in is the whole flow (aru-141, #1004): a signed-in browser
-// reaches its machines with machine tokens control signs, and never asks
-// another device to approve it. A browser that is one of the account's
-// devices already (from before aru-141) keeps its key: it pins the
-// account's root device and believes only certificates that chain back to
-// it, signs what daemons from before still check, and uses tokens to
-// reach machines unless `tokenMode` says otherwise. Only a control that
-// signs no tokens (a dev or test hub), or `tokenMode` "off", still makes
-// the account's first browser its first device, with no screen.
+// reaches its machines with machine tokens control signs, and what it
+// changes (teams, moves, joins, removals) goes on control's word. A
+// passkey confirms what needs one (owners, run grants, deploys). Browsers'
+// device keys are gone (#1007).
 
-import { browserOrLegacyChained, certBody, certifies, fromApp, evaluate, hex, JOIN_SECRET, joinCode, joinMac, oneClickMac, normalizeCode, splitJoinCode, type Cert, type Kind, type Revocation, revocationBody } from "./e2e/cert.ts";
-import {
-  forget,
-  forgetEnrollment,
-  loadEnrollment,
-  loadKeys,
-  saveEnrollment,
-  saveWorkerDirectory,
-  signText,
-  type DeviceKeys,
-  type Enrollment,
-  type WorkerDaemon,
-} from "./e2e/keys.ts";
+import { hex, JOIN_SECRET, joinCode, oneClickMac, normalizeCode, splitJoinCode, type Cert } from "./e2e/cert.ts";
+import { forgetDeviceKeys, saveWorkerDirectory, type WorkerDaemon } from "./worker-directory.ts";
 import { newKeyPair } from "./e2e/noise.ts";
-import { controlBlockGrants, controlIssues, controlTokens, gatedTokens, tokenEntry, tokenMode, type BlockGrants, type MachineTokens } from "./e2e/machine-token.ts";
-import { acceptHostedHolding, signDelegation, signRevoke, type Delegation, type DelegationRevoke, type HostedProof } from "./e2e/hosted.ts";
+import { controlBlockGrants, controlTokens, gatedTokens, tokenEntry, type BlockGrants, type MachineTokens } from "./e2e/machine-token.ts";
+import type { Delegation, DelegationRevoke, HostedProof } from "./e2e/hosted.ts";
 import { directUrls } from "../shared/hosted.ts";
 import { expiresIn, grantBody, grantRevokeBody, newGrant, newGrantRevoke, passkeyChallenge, type GrantRevoke, type PasskeyAssertion, type ProjectGrant } from "./e2e/run-grant.ts";
 import type { E2ETarget } from "./client";
-import { agentName } from "../shared/account";
 import type { LabsFlags } from "../shared/ui/labs-flags";
 import { desktopApp, ownDaemon } from "../shared/desktop";
 import { platformFetch, refusalOf } from "../shared/maintenance";
@@ -38,35 +22,23 @@ import { automated, counting, startCounting, stopCounting, type PageCounts } fro
 import type { PushPrefs } from "./push";
 import type { PushStanding } from "./push-health";
 import {
-  follows,
   inviteKey,
-  moveBody,
   redeemInvite,
   askBody,
   askOk,
   changesOwners,
   ownerChallenge,
-  ownersAsHeld,
-  signAskInvite,
-  signInvite,
-  signLock,
-  signRoster,
-  teamJoinBody,
-  unsigned,
   NO_ROOT,
   word,
-  type AccountCerts,
   type AskInvite,
   type Invite,
   type Roster,
-  type TeamLock,
   type TeamPin,
   type TeamRole,
 } from "./e2e/team.ts";
 import { makeInvite, nextRoster, type MadeInvite, type PresignedInvite } from "../shared/team-roster.ts";
 import { movesInto } from "../shared/team-adds.ts";
 import { whileVisible } from "../shared/while-visible.ts";
-import { checkRoster, ClosureStore, RosterStore, takeLock, TrustStore, withTimeout, type RootChange, type RosterProblem } from "./team-rosters.ts";
 
 export interface ControlInfo {
   control: true;
@@ -101,29 +73,14 @@ export function showMoving(info: ControlInfo): void {
   movingTo = new URL(location.pathname + location.search + location.hash, info.primary);
 }
 
-/** One of the account's devices, for a waiting page to name (#77). */
-export interface Approver {
-  cert: Cert;
-  /** When control last saw it load the page; null if never. */
-  used: number | null;
-}
-
-export interface Approvers {
-  /** Those that may approve what waits. */
-  can: Approver[];
-  /** The account's other browsers and apps, which may not. */
-  cannot: Approver[];
-}
-
 export interface DirDaemon {
   id: string;
   name: string;
   urls: string[];
   online: boolean;
   last_seen: number | null;
-  /** Its certificate, checked against the account's root; with machine
-   * tokens (aru-141), one made of what control's directory says, checked
-   * by nothing but control. */
+  /** Its keys, as control's directory gives them (aru-141): checked by
+   * nothing but control. */
   cert: Cert;
   /** Someone else's (M19): its owner account and their login, and the
    * team it belongs to, if any. */
@@ -140,11 +97,12 @@ export interface DirDaemon {
   hosted?: { project: string; workspace: string; role: TeamRole };
 }
 
-/** Another account's machine as the directory lists it, with that account's
- * certificates to check it by; or a hosted machine (M178), with its
- * certificate and its project's delegation. */
+/** A machine as the directory lists it; a hosted machine (M178) with its
+ * certificate and its project's delegation. Control may still send the
+ * certificates of the account it's in (`chain`, from before aru-141):
+ * nothing reads them. */
 export interface ForeignEntry extends Omit<DirDaemon, "cert" | "hosted"> {
-  chain?: { trust: { account: string; root: string } | null; certs: Cert[]; revocations: Revocation[] };
+  chain?: unknown;
   hosted?: HostedProof;
   /** #994: its Noise key, hex, for every machine the account reaches: what
    * a channel with a machine token opens to (aru-141). */
@@ -168,183 +126,35 @@ export const takesSecret = (j: JoinRequest) => (j.features ?? "").split(",").inc
 export interface Team {
   team: string;
   pin: TeamPin;
+  /** Control's word (aru-141). */
   locked: boolean;
-  /** The owner's signed word on whether it's locked, if one checked out
-   * (none from before, or on control's word): `locked` is control's word
-   * (aru-141). */
-  lock?: TeamLock | null;
   roster: Roster;
   role: TeamRole | null;
   /** Who used an invite link and waits for an owner (owners only). Only
-   * those whose link's one-time key vouches for them (#762): `by` is the
-   * owner whose device made the link, or "" for a link control made
-   * (aru-141). */
-  requests: { account: string; root: string; name: string; role: TeamRole; created: number; invite: AskInvite; proof: string; by: string }[];
-  certs: AccountCerts;
+   * those whose link's one-time key vouches for them (#762). */
+  requests: { account: string; root: string; name: string; role: TeamRole; created: number; invite: AskInvite; proof: string }[];
   /** Members' names as they set them, by account (#208): the roster's
    * one-word form ("Sam-Stranger") is only what's signed. */
   names?: Record<string, string>;
-  /** The founder is the one this browser pinned on first sight, and the
-   * roster follows the last one this browser checked. */
-  verified: boolean;
-  /** Why control's roster doesn't follow the one this browser last
-   * checked (or can't be kept): `roster` is control's all the same
-   * (aru-141), and changes to it go on control's word, unsigned. */
-  rosterProblem?: RosterProblem;
-  /** Members' roots that changed since this browser last looked, until
-   * dismissed. */
-  rootChanges?: RootChange[];
-  /** Versions of its roster that a device removed since had signed, while
-   * it still counted: taken, and shown. */
-  rosterLate?: number[];
 }
 
 /** A one-click invite link control still holds (#134). */
 export type { PresignedInvite };
 
-const PINS_KEY = "arugula.control.pins";
-
-/** The last roster this browser checked for each team (`team-rosters.ts`),
- * and members' roots that changed since it looked, until dismissed. */
-const ROSTERS_KEY = "arugula.control.rosters";
-/** Each account's certificates and removals as this page last held them,
- * and when it first saw each (`TrustStore`). */
-const HELD_CERTS_KEY = "arugula.control.held-certs";
-const CLOSURES_KEY = "arugula.control.delegations-ended";
-const ROOT_CHANGES_KEY = "arugula.control.root-changes";
-
-function readKey<T>(key: string, empty: T): T {
-  try {
-    return (JSON.parse(localStorage.getItem(key) ?? "null") as T | null) ?? empty;
-  } catch {
-    return empty;
-  }
-}
-
-function writeKey(key: string, v: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(v));
-  } catch {
-    // not remembered
-  }
-}
-
-const rootChangesKept = () => readKey<Record<string, RootChange[]>>(ROOT_CHANGES_KEY, {});
-/** Versions taken that a device removed since had signed, by team, until
- * dismissed with the root changes. */
-const ROSTER_LATE_KEY = "arugula.control.roster-late";
-const rosterLateKept = () => readKey<Record<string, number[]>>(ROSTER_LATE_KEY, {});
-
-/** First sight of another account's root (trust on first use): pinned
- * here, and a different one later is refused, not believed. */
-function pins(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(PINS_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-function pin(account: string, root: string, at = Date.now()): boolean {
-  const p = pins();
-  if (p[account] && p[account] !== root) return false;
-  if (!p[account]) {
-    p[account] = root;
-    try {
-      localStorage.setItem(PINS_KEY, JSON.stringify(p));
-    } catch {
-      // not remembered
-    }
-    setPinMeta(account, { at });
-  }
-  return true;
-}
-
-/** #763: about a pin of `PINS_KEY`: when it was made, the root its
- * person was verified with (scanned or words compared), and when this
- * browser first saw control name another one. Apart from the pins, so a
- * page from before reads them as it did. */
-const PIN_META_KEY = "arugula.control.pin-meta";
-
-interface PinMeta {
-  at?: number;
-  verified?: string;
-  seen?: { root: string; at: number };
-}
-
-function pinMetas(): Record<string, PinMeta> {
-  try {
-    return JSON.parse(localStorage.getItem(PIN_META_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-
-function setPinMeta(account: string, m: PinMeta | null) {
-  const all = pinMetas();
-  if (m) all[account] = m;
-  else delete all[account];
-  try {
-    localStorage.setItem(PIN_META_KEY, JSON.stringify(all));
-  } catch {
-    // not remembered
-  }
-}
-
-/** Someone you share with (#763), as this browser pinned them: their root,
- * when it was pinned (if known) and whether you verified it. */
-export interface PersonPin {
-  root: string;
-  at?: number;
-  verified: boolean;
-}
-
-export function personPin(account: string): PersonPin | null {
-  const root = pins()[account];
-  if (!root) return null;
-  const m = pinMetas()[account] ?? {};
-  return { root, at: m.at, verified: m.verified === root };
-}
-
-/** A new key control named for `account` that this browser hasn't taken
- * (#763): the root and when it was first seen, or null. */
-export function keyChanged(account: string): { root: string; at: number } | null {
-  const root = pins()[account];
-  const seen = pinMetas()[account]?.seen;
-  return root && seen && seen.root !== root ? seen : null;
-}
-
-/** Control names `root` for `account`, which this browser pinned as
- * another: when it first saw that (kept, so the date doesn't move). */
-export function keyChangeSeen(account: string, root: string): number {
-  const m = pinMetas()[account] ?? {};
-  if (m.seen?.root === root) return m.seen.at;
-  const at = Date.now();
-  setPinMeta(account, { ...m, seen: { root, at } });
-  return at;
-}
-
-/** Trust on first use, for a share: pin `root` unless one is pinned, from
- * `at` (when a machine's grant says it was first shared). False if
- * another root is pinned. */
-export function pinPerson(account: string, root: string, at?: number): boolean {
-  return pin(account, root, at);
-}
-
-/** Verified with them, by their code or words (#763): `root` is theirs,
- * pinned in place of any other. */
-export function verifyPerson(account: string, root: string) {
-  const p = pins();
-  const was = p[account];
-  p[account] = root;
-  try {
-    localStorage.setItem(PINS_KEY, JSON.stringify(p));
-  } catch {
-    // not remembered
-  }
-  const m = pinMetas()[account] ?? {};
-  setPinMeta(account, { at: was === root ? (m.at ?? Date.now()) : Date.now(), verified: root });
-}
+/** What a browser from before #1007 kept in its storage: the roots and
+ * team founders it pinned (#763), the rosters, certificates and lock it
+ * checked, and the delegations it heard ended. Nothing reads them now:
+ * `boot` deletes them. */
+const DEVICE_ERA_KEYS = [
+  "arugula.control.pins",
+  "arugula.control.pin-meta",
+  "arugula.control.rosters",
+  "arugula.control.held-certs",
+  "arugula.control.delegations-ended",
+  "arugula.control.root-changes",
+  "arugula.control.roster-late",
+  "arugula.machine-tokens",
+];
 
 /** Served by control? (A daemon answers 404.) */
 export async function detectControl(): Promise<ControlInfo | null> {
@@ -465,24 +275,10 @@ export const ADD_PASSKEY_HASH = "#add-passkey";
  * one waits for one of them to agree ([`PasskeyToConfirm`]). For one with
  * none and no GitHub sign-in from the last few minutes, the page goes
  * through GitHub's sign-in again first, and comes back to `#add-passkey`. */
-/** What one of the account's browsers or phones signs to add a first
- * passkey (`add_passkey_device_body`): the account, the new passkey's id
- * and the registration's challenge. A second takes a passkey alone
- * (DK11). */
-export const addPasskeyDeviceBody = (account: string, credential: string, challenge: string) =>
-  `arugula add passkey device v1\naccount ${account}\ncredential ${credential}\nchallenge ${challenge}\n`;
-
-/** This page's device, to sign for a first passkey added to its account. */
-export interface PasskeySigner {
-  account: string;
-  id: string;
-  sign: (text: string) => Promise<string>;
-}
-
 /** `elsewhere`: keep the passkey on a phone (by QR code) or a security key,
  * not this device. A Mac keeps its own in iCloud Keychain, and without
  * iCloud the browser asks for an Apple Account instead (#2159). */
-export async function passkeyRegister(name?: string, device?: PasskeySigner, elsewhere = false): Promise<PasskeyToConfirm | null> {
+export async function passkeyRegister(name?: string, elsewhere = false): Promise<PasskeyToConfirm | null> {
   type Options = {
     challenge: string;
     rp: PublicKeyCredentialRpEntity;
@@ -496,9 +292,7 @@ export async function passkeyRegister(name?: string, device?: PasskeySigner, els
   };
   let o: Options;
   try {
-    // This page's device, so control knows whether it may sign for a first
-    // passkey or a GitHub sign-in must vouch for it.
-    o = await api<Options>("/auth/passkey/register", { ...(name === undefined ? {} : { name }), ...(device ? { device: device.id } : {}) });
+    o = await api<Options>("/auth/passkey/register", name === undefined ? {} : { name });
   } catch (e) {
     if (e instanceof HttpError && e.body.reason === "reauth") {
       location.assign(`/auth/github?reauth=true&next=${encodeURIComponent(location.pathname + ADD_PASSKEY_HASH)}`);
@@ -506,10 +300,9 @@ export async function passkeyRegister(name?: string, device?: PasskeySigner, els
     }
     throw e;
   }
-  // `device_sig`: control asks this page's device to sign for a first
-  // passkey only when it may; a second takes one of the account's
-  // passkeys and nothing else (DK11).
-  const { step_up, device_sig, ...opts } = o;
+  // `device_sig`: a control from before #2306 may still ask a device to
+  // sign for a first passkey; no page has one to sign with now.
+  const { step_up, device_sig: _deviceSig, ...opts } = o;
   const cred = (await navigator.credentials.create({
     publicKey: {
       ...opts,
@@ -531,7 +324,6 @@ export async function passkeyRegister(name?: string, device?: PasskeySigner, els
     id,
     clientDataJSON: b64u(r.clientDataJSON),
     attestationObject: b64u(r.attestationObject),
-    ...(device_sig && device ? { device: { id: device.id, sig: await device.sign(addPasskeyDeviceBody(device.account, id, o.challenge)) } } : {}),
   };
   if (step_up === "passkey") {
     // Its attestation too: the step-up signs the new passkey's event in
@@ -785,22 +577,13 @@ export function forgetSignInJoin() {
  * being trusted. */
 export type Phase = "loading" | "signed-out" | "ready" | "error";
 
-/** What the person reads when control refuses an approval (#327), by its
+/** What the person reads when control refuses a join's Add (#327), by its
  * reason code: which check failed, and what to do next. `revoked` isn't
  * here: control's own words say it (#330), and a removed machine asks
  * again with a new key by itself. */
 const REFUSED: Record<string, string> = {
-  approver_untrusted: "Your account doesn't trust this browser's key any more, so what it signs is refused. Reload: it works on without the key.",
-  bad_signature: "This browser's key isn't the one your account has. Reload: it works on without the key.",
-  cant_approve: "A machine can't approve devices. Approve from a browser, phone or the Arugula CLI.",
-  needs_browser: "Only a browser or a phone approves this. The desktop app and the Arugula CLI approve machines, CLIs and apps.",
-  clock: "This device's clock is too far from Arugula cloud's for the approval to count. Check the clock, reload and approve again.",
-  no_chain: "Arugula cloud's records for your account don't add up from here (the approval doesn't chain to your first device). Reload and try again.",
-  no_devices: "Your account has no devices to sign this with. Reload and try again.",
+  clock: "This device's clock is too far from Arugula cloud's for the Add to count. Check the clock, reload and try again.",
 };
-
-/** Refusals that mean this browser itself isn't trusted. */
-const SELF_REFUSED = new Set(["approver_untrusted", "bad_signature"]);
 
 /** Where an allowed sign-in sends this page, if it may go there: the
  * app's or CLI's loopback port, or (#1247) a native app's callback with
@@ -832,8 +615,6 @@ export interface AppLogin {
   same_network: boolean;
   /** Only from an app before #758: a code it shows too. */
   code?: string;
-  /** From #758 on: the public half of the app's device keys, hex. */
-  device?: { noise: string; sign: string };
   /** Which one asks (#1018): the CLI's `arugula login`, the desktop
    * app, or (#1247) a native app on a phone, in its sign-in sheet. None
    * from a control before then. */
@@ -845,25 +626,7 @@ export interface AppLogin {
  * it. Control names one of these exactly. */
 const NATIVE_CALLBACKS = ["arugula://signin"];
 
-/** A browser's name in its account's device list. */
-export function deviceName(): string {
-  // M48: the desktop app says what it is ("Arugula app on jake-air").
-  const app0 = desktopApp()?.name;
-  if (app0) return app0;
-  // The app's window without its script's name (#817): Tauri's own
-  // bridge still says it's the app, whatever its WebKit's User-Agent.
-  if ("__TAURI_INTERNALS__" in globalThis) return "Arugula app";
-  return agentName(navigator.userAgent);
-}
-
 export { agentName } from "../shared/account";
-
-/** A device's name as the lists show it. The app was called illogical
- * before 0.26: its devices from then keep the old name in their
- * certificates, so they read as Arugula's. */
-export function shownName(name: string): string {
-  return name.replace(/^illogical app\b/, "Arugula app");
-}
 
 /** The whole join code in `#join=CODE` or `#join=CODE.SECRET` (#760), as
  * it is there. A link a waiting browser handed on before #1004 may carry
@@ -890,16 +653,6 @@ export function wholeJoinInHash(hash: string = location.hash): string | null {
 export function inApp(): boolean {
   return !!desktopApp();
 }
-
-/** Whether this page is the desktop app's window, even without its
- * script's name (#817): it enrolls as an `app` device, not a browser. */
-export function appWindow(): boolean {
-  return inApp() || "__TAURI_INTERNALS__" in globalThis;
-}
-
-/** The desktop app's device from before it had a kind of its own: a
- * `browser` one it named (`Cert::from_app`). */
-export { fromApp };
 
 /** M48: the desktop app's window, after the person allowed its sign-in in
  * their browser: `#app-redeem=<ticket>.<grant>.<verifier>` from the app,
@@ -938,40 +691,22 @@ export class ControlSession {
   account = "";
   /** Passkeys registered to the account. */
   passkeys = 0;
-  keys!: DeviceKeys;
   /** The account's root device as control says, or none: an account made
    * after device keys stopped being made (aru-141). What a roster lists
-   * this account with when this browser isn't one of its devices. */
+   * this account with. */
   accountRoot: string | null = null;
   /** aru-141: this browser reaches its machines with machine tokens from
-   * control, not its device key: it isn't one of the account's devices,
-   * or `tokenMode` says tokens first. */
-  tokens = false;
+   * control. */
   private machineTokens: MachineTokens = gatedTokens(controlTokens());
   /** Arugula #1861: the desktop app's own machine (`ownDaemon`), once asked. */
   private ownDaemon: ReturnType<typeof ownDaemon> | null = null;
   /** #1001: block grants, for a page that reaches its machines with tokens. */
   private blockGrants: BlockGrants = controlBlockGrants();
-  enrollment: Enrollment | undefined;
-  /** Every device the account trusts, by this browser's reckoning. */
-  trusted = new Map<string, Cert>();
-  /** Every certificate control has for the account, revoked devices' too:
-   * the links of a chain back to the root (`canApprove`). */
-  private certs: Cert[] = [];
-  /** Browsers and phones that the desktop app's windows (from before it
-   * had a kind) approved before #1343 shipped, as control says
-   * (`legacy_app_children`): such a window counts just above one of them on
-   * the way back to the root, as control counts it, and nowhere else. */
-  legacyAppChildren = new Set<string>();
-  revocations: Revocation[] = [];
   daemons: DirDaemon[] = [];
   /** Shares waiting for this account's yes. */
   offers: ShareOffer[] = [];
   /** The directory is the saved one: control didn't answer. */
   stale = false;
-  /** Control says the account's root is a different device than the one
-   * this browser pinned: don't trust anything new from it. */
-  rootMismatch = false;
   private listeners = new Set<() => void>();
   /** Stops reading the directory again (Arugula #1656). */
   private stopPoll: (() => void) | undefined;
@@ -1004,25 +739,20 @@ export class ControlSession {
       // browser's page handed it with a certificate aren't taken (aru-141):
       // the window reaches machines with tokens, as any new browser does.
       await redeemAppLogin();
-      this.keys = await loadKeys();
-      this.enrollment = await loadEnrollment(location.origin);
-      if (this.enrollment && this.enrollment.cert.device !== this.keys.id) {
-        // #94: the key this browser enrolled with didn't come back from
-        // its storage (WebKit loses X25519 keys there), so it would sign
-        // what nobody trusts. With machine tokens (aru-141) it works on
-        // without it, as a browser that was never a device.
-        await forgetEnrollment(location.origin);
-        this.enrollment = undefined;
+      // What a browser from before #1007 kept of its device keys: unused.
+      void forgetDeviceKeys().catch(() => {});
+      for (const k of DEVICE_ERA_KEYS) {
+        try {
+          localStorage.removeItem(k);
+        } catch {
+          // no storage here
+        }
       }
       const me = await api<{ account: string; login: string; name?: string; root: string | null; passkeys: number }>("/api/me").catch((e) => {
         if (e instanceof HttpError && e.status === 401) return null;
         throw e;
       });
-      if (!me) {
-        // Signed out, but still enrolled: the cached directory keeps known
-        // daemons reachable directly while control is down.
-        return this.set("signed-out");
-      }
+      if (!me) return this.set("signed-out");
       this.name = me.name ?? "";
       this.login = this.name || me.login || "you";
       this.account = me.account;
@@ -1030,24 +760,9 @@ export class ControlSession {
       this.passkeys = me.passkeys;
       // M152: signed in on the way to the platform page: on to it.
       if (resumePlatformSignIn()) return;
-      if (this.enrollment && this.enrollment.account !== me.account) {
-        // Signed in as someone else: this browser's place was in another
-        // account, and it has none in this one.
-        this.enrollment = undefined;
-      }
-      // aru-141 (#997, #1004): signing in is the whole flow. A browser that
-      // isn't one of the account's devices stays that way: it reaches its
-      // machines with machine tokens and adds a machine's join in one click
-      // (#1003). Nothing asks another device to approve it. One that is a
-      // device keeps its key. Only a control that signs no tokens (a dev
-      // or test hub), or `tokenMode` "off", makes the account's first
-      // browser its first device, signed by itself, with no screen.
-      const mode = tokenMode();
-      if (!this.enrollment && me.root === null && (mode === "off" || !(await controlIssues()))) await this.enrollFirst();
-      if (!this.enrollment || mode === "first") this.tokens = true;
-      // Which device this sign-in is, for Sign-in and account to name it
-      // (a control without the route says 404).
-      if (this.enrollment) void api("/api/me/sessions/device", { device: this.keys.id }).catch(() => {});
+      // aru-141 (#997, #1004): signing in is the whole flow. The browser
+      // reaches its machines with machine tokens and adds a machine's join
+      // in one click (#1003). Nothing asks another device to approve it.
       await this.refresh();
       this.set("ready");
       // Every 10 s while the page is shown, and at once when it's shown
@@ -1060,65 +775,13 @@ export class ControlSession {
     }
   }
 
-  /** Where control signs no tokens, or `tokenMode` is "off": this browser
-   * becomes the account's first device, its certificate signed by its own
-   * key, which it pins as the root. Told it isn't the first after all
-   * (another browser got there at the same moment), it stays keyless. */
-  private async enrollFirst() {
-    const k = this.keys;
-    const cert: Cert = {
-      v: 1,
-      account: this.account,
-      device: k.id,
-      // The desktop app's window is an app device: it approves machines,
-      // CLIs and apps, not browsers, phones or deploys.
-      kind: appWindow() ? "app" : "browser",
-      name: deviceName(),
-      noise: k.noisePub,
-      sign: k.signPub,
-      created: Date.now(),
-      approver: k.id,
-      sig: "",
-    };
-    cert.sig = await signText(k, certBody(cert));
-    const r = await api<{ approved: boolean }>("/api/devices", { cert });
-    if (!r.approved) {
-      // Another browser is the first: drop the request this one left.
-      await api(`/api/devices/${k.id}/reject`, {}).catch(() => {});
-      return;
-    }
-    const all = await api<{ trust: { account: string; root: string }; certs: Cert[]; revocations: Revocation[] }>("/api/devices");
-    // Taken as the account's first device: its root can only be this key.
-    if (all.trust.root !== k.id) throw new Error("Arugula cloud took this browser as the account's first device, then named another as its root: not trusting it");
-    const mine = (await evaluate(all.trust, all.certs, all.revocations)).get(k.id);
-    if (!mine) throw new Error("Arugula cloud took this browser as the account's first device, but its certificate doesn't check out");
-    this.enrollment = { control: location.origin, account: this.account, root: all.trust.root, cert: mine };
-    await saveEnrollment(this.enrollment);
-  }
-
-  /** #327, #1004: the account doesn't trust this browser's key. It works
-   * on with machine tokens, as a browser that was never a device. Removed
-   * (`forget`), it forgets the key's place for good, since a removed device
-   * never comes back; only missing from what control lists, it keeps it for
-   * the next page load to check again. */
-  private async dropDevice(forget: boolean) {
-    if (forget) await forgetEnrollment(location.origin).catch(() => {});
-    this.enrollment = undefined;
-    this.trusted = new Map();
-    this.certs = [];
-    this.revocations = [];
-    this.rootMismatch = false;
-    this.tokens = true;
-  }
-
   /** A passkey made, waiting for one the account has to agree. */
   passkeyToConfirm: PasskeyToConfirm | null = null;
 
   /** A passkey for the account signed in: kept at once for an account with
    * none, and once one of its own agrees for an account with some. */
   async addPasskey() {
-    const signer = this.enrollment ? { account: this.account, id: this.keys.id, sign: (t: string) => signText(this.keys, t) } : undefined;
-    const waiting = await passkeyRegister(undefined, signer);
+    const waiting = await passkeyRegister();
     if (waiting) {
       this.passkeyToConfirm = waiting;
       this.emit();
@@ -1152,75 +815,18 @@ export class ControlSession {
     this.emit();
   }
 
-  /** Devices and the directory, checked against the pinned root. */
+  /** The directory: every machine control lists, by the Noise key control
+   * gives (#994), checked against nothing: control decides who reaches a
+   * machine (aru-141). */
   async refresh() {
-    const e = this.enrollment;
-    if (!e) return this.tokens ? this.refreshForTokens() : undefined;
     try {
-      const [devs, dir] = await Promise.all([
-        api<{
-          trust: { account: string; root: string } | null;
-          certs: Cert[];
-          revocations: Revocation[];
-          legacy_app_children?: string[];
-        }>("/api/devices"),
-        api<{ daemons: ForeignEntry[]; offers?: ShareOffer[] }>("/api/directory"),
-      ]);
-      this.rootMismatch = !!devs.trust && devs.trust.root !== e.root;
-      // As this page last held them: removals only add up, and a
-      // certificate first seen after its approver's removal doesn't count.
-      // One look, with the people whose machines the directory lists (by
-      // the roots this browser pinned for them on first sight).
-      const ownTrust = { account: e.account, root: e.root };
-      const looked = await this.held.look(async (l) => {
-        const own = await l.take(ownTrust, devs);
-        const theirs = new Map<string, { certs: Cert[]; revocations: Revocation[] }>();
-        for (const d of dir.daemons) {
-          const t = d.chain?.trust;
-          if (!d.hosted && d.account && t && !theirs.has(`${t.account}.${t.root}`) && pin(d.account, t.root)) theirs.set(`${t.account}.${t.root}`, await l.take(t, d.chain!));
-        }
-        return { own, theirs };
-      });
-      // Not kept: the view this page held before, not control's answer
-      // (control's, on a first look with nothing held).
-      const own = looked.kept ? looked.value.own : (this.held.view(ownTrust) ?? looked.value.own);
-      devs.certs = own.certs;
-      devs.revocations = own.revocations;
-      this.trusted = await evaluate({ account: e.account, root: e.root }, devs.certs, devs.revocations);
-      this.certs = devs.certs;
-      this.revocations = devs.revocations;
-      this.legacyAppChildren = new Set(devs.legacy_app_children ?? []);
-      // #327, #1004: this browser's own place, checked like any other
-      // device's. One the account no longer trusts works on with machine
-      // tokens, as a browser that was never a device. (A different root is
-      // said elsewhere, and isn't fixed by dropping the key.)
-      if (!this.trusted.has(this.keys.id) && !this.rootMismatch) {
-        await this.dropDevice(devs.revocations.some((r) => r.device === this.keys.id));
-        return this.refreshForTokens();
-      }
-      const daemons: DirDaemon[] = [];
-      const hosted: ForeignEntry[] = [];
-      for (const d of dir.daemons) {
-        const { chain, hosted: proof, ...entry } = d;
-        if (proof) {
-          hosted.push(d);
-          continue;
-        }
-        let cert = this.trusted.get(d.id);
-        // Someone else's machine: by their account's certificates, from
-        // the root this browser pinned for them on first sight.
-        // Only once what this browser checked of them is kept.
-        const theirs = chain?.trust && looked.value.theirs.get(`${chain.trust.account}.${chain.trust.root}`);
-        if (!cert && looked.kept && theirs && chain?.trust) cert = (await evaluate(chain.trust, theirs.certs, theirs.revocations)).get(d.id);
-        if (cert?.kind === "daemon") daemons.push({ ...entry, cert });
-      }
+      const dir = await api<{ daemons: ForeignEntry[]; offers?: ShareOffer[] }>("/api/directory");
       this.offers = dir.offers ?? [];
       await this.loadTeams();
-      // Hosted machines (M178), checked against what this browser holds:
-      // its team's roster, or its own account's chain. Never one of its
-      // account's devices, and nothing outside their project.
-      for (const d of hosted) daemons.push(...(await this.acceptHosted(d, devs)));
-      this.daemons = daemons;
+      this.daemons = dir.daemons.flatMap((d) => {
+        const entry = tokenEntry(d, this.account, this.teams);
+        return entry ? [entry] : [];
+      });
       await this.loadBilling();
       this.stale = false;
       try {
@@ -1229,7 +835,7 @@ export class ControlSession {
         // not remembered
       }
       // The service worker answers notifications over the same channels
-      // (M29), from what this page checked.
+      // (M29), to the machines this page lists.
       void saveWorkerDirectory(this.workerDirectory()).catch(() => {});
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) {
@@ -1238,7 +844,6 @@ export class ControlSession {
       }
       this.stale = true;
       try {
-        // Daemons this browser already checked stay reachable directly.
         this.daemons = (JSON.parse(localStorage.getItem(DIR_KEY) ?? "[]") as DirDaemon[]).map((d) => ({ ...d, online: false }));
       } catch {
         // nothing saved
@@ -1281,122 +886,23 @@ export class ControlSession {
    * this account's, not a failure. */
   teamsLoaded = false;
 
-  /** The last roster this page checked for each team (`RosterStore`). */
-  private rosters = new RosterStore(() => localStorage, ROSTERS_KEY, () => !!this.enrollment?.held);
-  /** Each account's certificates and removals as last held (`TrustStore`). */
-  private held = new TrustStore(() => localStorage, HELD_CERTS_KEY, () => !!this.enrollment?.held);
-  /** Control's word of delegations that ended, as heard (`ClosureStore`). */
-  private closures = new ClosureStore(() => localStorage, CLOSURES_KEY);
-
   async loadTeams() {
     let loaded = true;
-    const r = await api<{ teams: Omit<Team, "verified">[]; asked?: ControlSession["asked"]; notices?: ControlSession["notices"] }>(
-      "/api/teams",
-    ).catch(() => {
+    const r = await api<{ teams: Team[]; asked?: ControlSession["asked"]; notices?: ControlSession["notices"] }>("/api/teams").catch(() => {
       loaded = false;
-      return { teams: [] as Omit<Team, "verified">[], asked: this.asked, notices: this.notices };
+      return { teams: [] as Team[], asked: this.asked, notices: this.notices };
     });
     this.teamsLoaded = loaded;
     this.notices = r.notices ?? [];
+    // The team's members, roles and lock are control's (aru-141, Arugula
+    // #1005). #762: only someone who held an owner's link is shown waiting;
+    // anything else control says waits is refused here.
     const out: Team[] = [];
-    const held = this.rosters.held();
-    const kept = rootChangesKept();
-    const lateKept = rosterLateKept();
-    // What the look needs from control, fetched before it takes the
-    // browser-wide lock (an answer that's slow to come mustn't hold up
-    // every tab's look), each given up after FETCH_TIMEOUT_MS: the versions
-    // after the one held, for each team control has a newer one of.
-    const fetched = new Map<string, { since: number; got: { rosters: Roster[]; certs: AccountCerts } | null }>();
-    await Promise.all(
-      r.teams
-        .filter((t) => t.roster.version > (held[t.team]?.version ?? 0))
-        .map(async (t) => {
-          const since = held[t.team]?.version ?? 0;
-          const path = `/api/teams/${encodeURIComponent(t.team)}/rosters?since=${since}`;
-          const got = await api<{ rosters: Roster[]; certs: AccountCerts }>(path, undefined, withTimeout(fetch)).catch(() => null);
-          fetched.set(t.team, { since, got });
-        }),
-    );
-    // One look at what this page holds, for every team.
-    const looked = await this.held.look(async (l) => {
-      // An account's certificates as this page holds them, from `root`.
-      const take = async (account: string, root: string, [certs, revocations]: [Cert[], Revocation[]]): Promise<[Cert[], Revocation[]]> => {
-        const got = await l.take({ account, root }, { certs, revocations });
-        return [got.certs, got.revocations];
-      };
-      for (const t of r.teams) {
-        // The founder pinned on first sight. The team's daemons check each
-        // roster version against it; this browser checks the ones it signs.
-        const ok = pin(`team:${t.team}`, `${t.pin.founder}.${t.pin.founder_root}`);
-        // And each version from the last this browser checked: an owner's
-        // change is signed on top of the one shown, so that one must be a
-        // version owners wrote, not just what control says is latest.
-        // Each step is checked with the certificates this page holds for
-        // that version's owners, from the roots it names (history's too);
-        // a version a device removed since had signed stands only if this
-        // page hadn't seen that removal before.
-        const c = await checkRoster(
-          held[t.team] ?? null,
-          t.roster,
-          t.pin,
-          t.certs,
-          // Only what was fetched before the look: nothing from control
-          // while it holds the lock.
-          async (since) => {
-            const f = fetched.get(t.team);
-            if (!f?.got || f.since !== since) throw new Error("the team's history wasn't fetched");
-            return f.got;
-          },
-          {
-            vet: (prev, certs) => ownersAsHeld(prev, t.pin, certs, take),
-            lateOk: (account, root, device) => !l.removedBefore(account, root, device),
-          },
-        );
-        // The team's members and roles are control's (aru-141, Arugula
-        // #1005): a version that doesn't follow the one this page checked
-        // shows as control has it, and changes go on top of it on control's
-        // word, not signed by this device.
-        const roster = c.problem ? t.roster : c.roster;
-        // Members' certificates as this page holds them, from the roots the
-        // roster shown names.
-        for (const m of roster.members) if (t.certs[m.account]) t.certs[m.account] = await take(m.account, m.root, t.certs[m.account]);
-        for (const a of Object.keys(t.certs)) if (!roster.members.some((m) => m.account === a)) delete t.certs[a];
-        // Locked or not as control says (aru-141). An owner's signed lock
-        // that checks out is still held, for the record.
-        const lock = ok && !c.problem ? await takeLock(l, t.team, t.lock, c.roster, t.certs) : l.lock(t.team);
-        t.lock = lock ?? null;
-        if (ok && c.keep && c.keep.version > (held[t.team]?.version ?? 0)) held[t.team] = c.keep;
-        if (ok && c.changes.length) kept[t.team] = [...(kept[t.team] ?? []), ...c.changes];
-        if (ok && c.late.length) lateKept[t.team] = [...new Set([...(lateKept[t.team] ?? []), ...c.late])].sort((a, b) => a - b);
-        // #762: only someone who held an owner's link; anything else control
-        // says waits is refused here, never shown.
-        const requests: Team["requests"] = [];
-        for (const q of t.requests ?? []) {
-          const by = await askOk(roster, t.certs, q);
-          if (by !== null) requests.push({ ...q, role: q.invite.role, by });
-        }
-        out.push({
-          ...t,
-          roster,
-          requests,
-          verified: ok && !c.problem,
-          ...(c.problem ? { rosterProblem: c.problem } : {}),
-          ...(kept[t.team]?.length ? { rootChanges: kept[t.team] } : {}),
-          ...(lateKept[t.team]?.length ? { rosterLate: lateKept[t.team] } : c.late.length ? { rosterLate: c.late } : {}),
-        });
-      }
-    });
-    this.rosters.save();
-    // From now on, storage found empty was cleared, not never kept.
-    if (this.enrollment && !this.enrollment.held && this.rosters.kept && looked.kept) {
-      this.enrollment = { ...this.enrollment, held: true };
-      await saveEnrollment(this.enrollment).catch(() => {});
+    for (const t of r.teams) {
+      const requests: Team["requests"] = [];
+      for (const q of t.requests ?? []) if (await askOk(t.roster, q)) requests.push({ ...q, role: q.invite.role });
+      out.push({ ...t, requests });
     }
-    writeKey(ROOT_CHANGES_KEY, kept);
-    writeKey(ROSTER_LATE_KEY, lateKept);
-    // Checked, but not kept: no change is signed on what this browser
-    // would forget.
-    if (!this.rosters.kept || !looked.kept) for (const t of out) t.rosterProblem ??= "unsaved";
     const now = r.asked ?? [];
     const yes = this.asked.find((a) => !now.some((x) => x.team === a.team) && out.some((t) => t.team === a.team));
     if (yes) this.joined = { team: yes.team, name: yes.name };
@@ -1404,46 +910,11 @@ export class ControlSession {
     this.teams = out;
   }
 
-  /** A hosted machine from the directory, if this browser accepts it for
-   * its project (M178): as a machine of that project only. */
-  private async acceptHosted(d: ForeignEntry, devs: { certs: Cert[]; revocations: Revocation[] }): Promise<DirDaemon[]> {
-    const e = this.enrollment;
-    const { chain: _chain, hosted: proof, ...entry } = d;
-    if (!e || !proof) return [];
-    const owner = proof.delegation.owner;
-    const team = owner.startsWith("team:") ? this.teams.find((t) => `team:${t.team}` === owner && t.verified) : undefined;
-    const owners = team
-      ? { team: team.roster, certs: team.certs }
-      : { account: { account: e.account, root: e.root }, certs: devs.certs, revocations: devs.revocations };
-    const ok = await acceptHostedHolding(e.account, proof, owners, this.closures);
-    if (!ok.ok) return [];
-    const c = proof.cert;
-    // Its keys, to open a channel with; never in the account's trust.
-    const cert: Cert = { v: 1, account: c.project, device: c.device, kind: "daemon", name: c.name, noise: c.noise.toLowerCase(), sign: c.sign.toLowerCase(), created: c.created, approver: "", sig: "" };
-    // Reached only through the relay: no direct URLs, whatever the
-    // directory said.
-    return [{ ...entry, urls: [], cert, hosted: { project: ok.project, workspace: ok.workspace, role: ok.role } }];
-  }
-
   // ---- project delegations (M178)
 
   /** Control's hosted key and the delegations of this account's projects. */
   async delegations(): Promise<{ key: string; delegations: { id: string; delegation: Delegation; revoke: DelegationRevoke | null; ended?: boolean; by_account: string }[] }> {
     return api("/api/hosted/delegations");
-  }
-
-  /** As an owner, let control enroll hosted machines into `project`
-   * (owned by `team:<id>` or `account:<id>`), signed by this device. */
-  async delegate(project: string, owner: string): Promise<string> {
-    const { key } = await this.delegations();
-    const d = await signDelegation(project, owner, key, this.keys);
-    const r = await api<{ id: string }>("/api/hosted/delegations", { delegation: d });
-    return r.id;
-  }
-
-  /** As an owner, take a delegation back: nothing more enrolls under it. */
-  async undelegate(d: Delegation): Promise<void> {
-    await api("/api/hosted/delegations/revoke", { revoke: await signRevoke(d, this.keys) });
   }
 
   // ---- the standing project grant for runs (M211), kept by the platform
@@ -1479,12 +950,12 @@ export class ControlSession {
     await api(`/api/projects/${encodeURIComponent(project)}/runs/grant/revoke`, { revoke }, platformFetch);
   }
 
-  /** The teams this browser pinned and checked, for a machine of this
-   * account's to check their rosters by (#233): `<founder>.<founder's
-   * root>` by team. */
+  /** The teams this account is in, for a machine of this account's to name
+   * their members by (#233): `<founder>.<founder's root>` by team, as
+   * control says. */
   teamPins(): Record<string, string> {
     const out: Record<string, string> = {};
-    for (const t of this.teams) if (t.verified && t.role !== null) out[t.team] = `${t.pin.founder}.${t.pin.founder_root}`;
+    for (const t of this.teams) if (t.role !== null) out[t.team] = `${t.pin.founder}.${t.pin.founder_root}`;
     return out;
   }
 
@@ -1511,19 +982,10 @@ export class ControlSession {
     return { account: this.account, root: this.myRoot(), name: word(this.name || `account-${this.account.slice(0, 6)}`) };
   }
 
-  /** The root a roster lists this account with: this browser's account
-   * root, control's word for it, or none (aru-141). */
+  /** The root a roster lists this account with: control's word for it,
+   * or none (aru-141). */
   private myRoot(): string {
-    return this.enrollment?.root ?? this.accountRoot ?? NO_ROOT;
-  }
-
-  /** Whether this browser signs a change to `t` with its device key, as
-   * before aru-141, so machines from before it keep following the team:
-   * only while it's one of the account's devices and the roster it shows
-   * is one it checked. Otherwise the change is control's word, unsigned
-   * (Arugula #1005). */
-  private signs(t: Team): boolean {
-    return !!this.enrollment && t.verified;
+    return this.accountRoot ?? NO_ROOT;
   }
 
   /** Change what other people see (#102). */
@@ -1583,35 +1045,20 @@ export class ControlSession {
   }
 
   async createTeam(name: string) {
-    const named = name.trim().slice(0, 80) || "team";
-    if (!this.enrollment) {
-      // On control's word (aru-141): control writes the first version.
-      await api("/api/teams", { name: named });
-      return this.refresh();
-    }
-    const team = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const roster = await signRoster({ v: 1, team, name: named, version: 1, at: Date.now(), members: [{ ...this.myMember(), role: "owner" }] }, this.keys);
-    await api("/api/teams", { roster });
+    // On control's word (aru-141): control writes the first version.
+    await api("/api/teams", { name: name.trim().slice(0, 80) || "team" });
     await this.refresh();
   }
 
-  /** Send the team's next roster, as `change` makes it: signed by this
-   * device when it signs for the team (`signs`), else on control's word
+  /** Send the team's next roster, as `change` makes it, on control's word
    * (aru-141), which control takes from an owner signed in here. */
   async changeTeam(team: string, change: (members: Roster["members"]) => Roster["members"], name?: string) {
     const t = this.teams.find((x) => x.team === team);
     if (!t) throw new Error("no such team");
     const prev = t.roster;
-    const draft = nextRoster(prev, change, name);
-    let next: Roster = { ...draft, by: "", sig: "" };
-    if (this.signs(t)) {
-      const signed = await signRoster(draft, this.keys);
-      // One this device can't sign as an owner here (it was made an owner
-      // on control's word, say) goes on control's word too.
-      if (await follows(signed, prev, t.pin, t.certs)) next = signed;
-    }
+    const next: Roster = { ...nextRoster(prev, change, name), by: "", sig: "" };
     // One that changes who the owners are takes this owner's passkey over
-    // its bytes too (DK7, aru-126), whichever device signed it.
+    // its bytes (DK7, aru-126).
     const passkey = changesOwners(next, prev) ? await this.confirmOwners(next) : undefined;
     await api(`/api/teams/${team}/roster`, passkey ? { roster: next, passkey } : { roster: next });
     await this.refresh();
@@ -1638,27 +1085,14 @@ export class ControlSession {
     });
   }
 
-  /** The root changes and removed signers shown for `team` were seen:
-   * don't show them again. */
-  dismissRootChanges(team: string) {
-    const kept = rootChangesKept();
-    delete kept[team];
-    writeKey(ROOT_CHANGES_KEY, kept);
-    const late = rosterLateKept();
-    delete late[team];
-    writeKey(ROSTER_LATE_KEY, late);
-    this.teams = this.teams.map((t) => (t.team === team ? { ...t, rootChanges: undefined, rosterLate: undefined } : t));
-    this.emit();
-  }
-
   async admit(team: string, req: Team["requests"][number]) {
     // The role and root the link's proof vouches for, not control's word.
     await this.changeTeam(team, (ms) => [...ms.filter((m) => m.account !== req.account), { account: req.account, root: req.root, role: req.invite.role, name: word(req.name) }]);
   }
 
-  /** An invite link. Presigned unless `askFirst` (or for an owner): this
-   * device signs it now, and whoever opens it is in as soon as they accept.
-   * Either kind's one-time key seed goes only into the link's fragment. */
+  /** An invite link. Presigned unless `askFirst` (or for an owner): whoever
+   * opens it is in as soon as they accept. Either kind's one-time key seed
+   * goes only into the link's fragment. */
   async invite(team: string, role: TeamRole, askFirst = false): Promise<string> {
     return (await this.makeInvite(team, role, askFirst)).link;
   }
@@ -1667,33 +1101,24 @@ export class ControlSession {
    * when it does though it wasn't asked to: control makes a presigned one
    * only once every machine checking the team's rosters understands it. */
   async makeInvite(team: string, role: TeamRole, askFirst = false): Promise<MadeInvite> {
-    // Signed by this device when it signs for the team, else on control's
-    // word (aru-141): control takes it from an owner signed in here.
-    const t = this.teams.find((x) => x.team === team);
-    const sign = t && this.signs(t) ? { invite: (i: Omit<Invite, "by" | "sig">) => signInvite(i, this.keys), ask: (i: Omit<AskInvite, "by" | "sig">) => signAskInvite(i, this.keys) } : undefined;
-    return makeInvite({ team, role, askFirst, origin: location.origin, post: (path, body) => api(path, body), sign });
+    // On control's word (aru-141): control takes it from an owner signed in
+    // here.
+    return makeInvite({ team, role, askFirst, origin: location.origin, post: (path, body) => api(path, body) });
   }
 
   /** What a presigned invite link says, as control has it. */
   async showPresigned(team: string, seed: string) {
     const { key } = await inviteKey(seed);
-    return api<{ invite: Invite; name: string; pin: TeamPin; roster: Roster; certs: AccountCerts }>(`/api/presigned/${team}/${key}`);
+    return api<{ invite: Invite; name: string; pin: TeamPin; roster: Roster }>(`/api/presigned/${team}/${key}`);
   }
 
   /** Join a team with a presigned invite: write its next version, adding
-   * this account, signed here and by the link's one-time key. */
+   * this account, signed by the link's one-time key. */
   async redeem(team: string, seed: string) {
     for (let attempt = 0; ; attempt++) {
       const p = await this.showPresigned(team, seed);
-      if (!pin(`team:${team}`, `${p.pin.founder}.${p.pin.founder_root}`)) throw new Error("this team isn't the one this browser saw before");
+      // The link is control's word (aru-141): control checks it holds it.
       const next = await redeemInvite(p.roster, p.invite, seed, this.myMember());
-      // A link control made (aru-141) is its word: control checks it holds
-      // it. One an owner's device signed is checked here, as before.
-      if (!unsigned(p.invite)) {
-        const mine = await api<{ certs: Cert[]; revocations: Revocation[] }>("/api/devices");
-        const certs: AccountCerts = { ...p.certs, [this.account]: [mine.certs, mine.revocations] };
-        if (!(await follows(next, p.roster, p.pin, certs))) throw new Error("that invite doesn't check out");
-      }
       try {
         await api(`/api/teams/${team}/roster`, { roster: next });
         break;
@@ -1739,19 +1164,10 @@ export class ControlSession {
     }
   }
 
-  /** Lock or unlock a team: signed by this device (`TeamLock`) when it
-   * signs for the team, so machines from before aru-141 take it too; else
-   * on control's word, which machines take now (Arugula #1005). */
+  /** Lock or unlock a team, on control's word, which machines take
+   * (Arugula #1005). */
   async lockTeam(team: string, locked: boolean) {
-    const t = this.teams.find((x) => x.team === team);
-    if (!t) throw new Error("no such team");
-    if (!this.signs(t)) {
-      await api(`/api/teams/${team}/lock`, { locked });
-      return this.refresh();
-    }
-    // After the lock this page checked and holds (never dated far ahead).
-    const lock = await signLock({ team, locked, version: t.roster.version, at: Math.max(Date.now(), (this.held.lock(team)?.at ?? 0) + 1) }, this.keys);
-    await api(`/api/teams/${team}/lock`, { locked, lock });
+    await api(`/api/teams/${team}/lock`, { locked });
     await this.refresh();
   }
 
@@ -1766,8 +1182,7 @@ export class ControlSession {
     return api<{ flags: Record<string, boolean> }>("/api/flags", { name, on, team });
   }
 
-  /** Someone on control, by their login or name: whom to share with, and the root
-   * device to pin for them (compare its fingerprint with them). */
+  /** Someone on control, by their login or name: whom to share with. */
   async person(login: string) {
     // No root for someone with no device key (aru-141, #1004): shared with
     // on control's word.
@@ -1776,11 +1191,10 @@ export class ControlSession {
 
   /** Hand control a push subscription (M21). Unsigned: control vouches for
    * it to the machines this account may reach (#2307), as the phone apps'.
-   * `device` says which device it is, for an owner's machine waking this
-   * one as a hand. A live one (the desktop app's) is answered with the
-   * token it listens with. */
+   * It names no device: a browser has none (#1007). A live one (the
+   * desktop app's) is answered with the token it listens with. */
   async subscribePush(sub: { endpoint: string; p256dh: string; auth: string }): Promise<{ listen?: string }> {
-    const s = { v: 1, account: this.account, device: this.keys.id, endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, at: Date.now(), sig: "" };
+    const s = { v: 1, account: this.account, device: "", endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, at: Date.now(), sig: "" };
     return api<{ listen?: string }>("/api/push/subscribe", { sub: s });
   }
 
@@ -1820,51 +1234,11 @@ export class ControlSession {
     return api<Record<string, unknown>>("/api/me/prefs", changes);
   }
 
-  /** What the service worker answers notifications to (M29), and with
-   * what: machine tokens when this page uses them. */
+  /** What the service worker answers notifications to (M29), with
+   * machine tokens as this page does. */
   private workerDirectory(): WorkerDaemon[] {
     const ws = this.info.url.replace(/^http/, "ws");
-    return this.daemons.map((d) => ({ id: d.id, noise: d.cert.noise, direct: directUrls(d), relay: `${ws}/api/relay/c/${d.id}`, ...(this.tokens ? { tokens: true } : {}) }));
-  }
-
-  /** aru-141: the directory for a browser that reaches machines with
-   * machine tokens: every machine control lists, by the Noise key control
-   * gives (#994), else the one in the certificate it lists beside it,
-   * checked against nothing: control decides who reaches a machine now. */
-  private async refreshForTokens() {
-    try {
-      const dir = await api<{ daemons: ForeignEntry[]; offers?: ShareOffer[] }>("/api/directory");
-      // A control from before #994: the machines' certificates, as control
-      // keeps them for the account.
-      const needCerts = dir.daemons.some((d) => !d.noise && !d.hosted && !d.chain?.certs.some((c) => c.device === d.id));
-      const own = needCerts ? await api<{ certs: Cert[] }>("/api/devices").catch(() => ({ certs: [] as Cert[] })) : { certs: [] as Cert[] };
-      this.offers = dir.offers ?? [];
-      await this.loadTeams();
-      this.daemons = dir.daemons.flatMap((d) => {
-        const entry = tokenEntry(d, own.certs, this.account, this.teams);
-        return entry ? [entry] : [];
-      });
-      await this.loadBilling();
-      this.stale = false;
-      try {
-        localStorage.setItem(DIR_KEY, JSON.stringify(this.daemons));
-      } catch {
-        // not remembered
-      }
-      void saveWorkerDirectory(this.workerDirectory()).catch(() => {});
-    } catch (err) {
-      if (err instanceof HttpError && err.status === 401) {
-        this.stopPoll?.();
-        return this.set("signed-out");
-      }
-      this.stale = true;
-      try {
-        this.daemons = (JSON.parse(localStorage.getItem(DIR_KEY) ?? "[]") as DirDaemon[]).map((d) => ({ ...d, online: false }));
-      } catch {
-        // nothing saved
-      }
-    }
-    this.emit();
+    return this.daemons.map((d) => ({ id: d.id, noise: d.cert.noise, direct: directUrls(d), relay: `${ws}/api/relay/c/${d.id}` }));
   }
 
   /** How a Client reaches daemon `id`. */
@@ -1877,17 +1251,14 @@ export class ControlSession {
     // M50: blocks on control's block origins, where control serves them.
     const blockDomain = this.info.block_domain;
     const hosted = d.hosted ? { project: d.hosted.project, workspace: d.hosted.workspace } : undefined;
-    // aru-141: machine tokens, or this browser's device key. A device
-    // keeps its key for what's still signed with one: blocks' grants on a
-    // daemon from before the hub's (#1001).
-    const keys = this.enrollment ? this.keys : undefined;
-    const tokens = this.tokens ? this.machineTokens : undefined;
-    const blockGrants = this.tokens ? this.blockGrants : undefined;
+    // aru-141: machine tokens, and the hub's block grants (#1001).
+    const tokens = this.machineTokens;
+    const blockGrants = this.blockGrants;
     // Arugula #1861: in the desktop app, its own machine through the app,
     // as one of the machine's own windows. Asked of the app once.
     this.ownDaemon ??= ownDaemon();
     const own = this.ownDaemon.then((o) => o?.id === d.id);
-    return { daemon: { id: d.id, noise: d.cert.noise }, direct: directUrls(d), own, relay: `${ws}/api/relay/c/${d.id}`, mux, keys, tokens, blockGrants, blockDomain, hosted };
+    return { daemon: { id: d.id, noise: d.cert.noise }, direct: directUrls(d), own, relay: `${ws}/api/relay/c/${d.id}`, mux, tokens, blockGrants, blockDomain, hosted };
   }
 
   /** A read-only link to a session on daemon `id` (M19): a one-off key, its
@@ -1907,18 +1278,14 @@ export class ControlSession {
     return `${this.info.url}/#link=${d.id}.${d.cert.noise}.${hex(seed)}.${hex(pub)}${typeof expires === "number" ? `.${expires}` : ""}`;
   }
 
-  /** An approval's request: refused, it says which check failed and what
-   * to do (#327); one that says this browser isn't trusted shows that
-   * screen. */
+  /** A join's Add: refused, it says which check failed and what to do
+   * (#327). */
   private async approving(req: Promise<unknown>) {
     try {
       await req;
     } catch (e) {
       const reason = e instanceof HttpError && typeof e.body.reason === "string" ? e.body.reason : "";
       if (!reason) throw e;
-      // Checked here too: if this browser's own reckoning agrees, refresh
-      // switches to the screen that says so.
-      if (SELF_REFUSED.has(reason)) await this.refresh();
       throw new RefusedError(reason, REFUSED[reason] ?? (e as Error).message);
     }
   }
@@ -1937,9 +1304,7 @@ export class ControlSession {
   /** #1003: add a machine's join in one click, as this signed-in person,
    * with no device's signature: control makes it `team`'s (one I own or
    * edit) or this account's, and its poll answers with where it went. The
-   * machine pins no account root, so devices don't reach it by their keys
-   * (aru-141); machine tokens do. What a browser that isn't one of the
-   * account's devices does; a device signs the join, as before.
+   * machine pins no account root; machine tokens reach it (aru-141).
    *
    * Into this account, or into `team`, as its owner's machine also used
    * for the team or, with `teamBox`, as the team's (Arugula #1182). With
@@ -1964,48 +1329,15 @@ export class ControlSession {
 
   /** Teams I can move my machines into (#332), by control's rule
    * (`movesInto`): those I own or edit, but only those I own while they're
-   * locked (#1184).
-   * A device page signs the team in, so only one whose roster it checked;
-   * with no device key (aru-141) control's word is all there is. */
+   * locked (#1184). */
   addableTeams(): Team[] {
-    return this.teams.filter((t) => (t.verified || !this.enrollment) && movesInto(t));
-  }
-
-  /** Approve a join (a machine's, or the Arugula CLI's or the phone app's
-   * as a device) into this account, or a machine into `team` (one I'm
-   * in): this device signs the team in, so control can't pick one (#100).
-   * With the join's `secret` (#760), the approval carries a MAC under it
-   * over this account and the root this device pinned (not control's word
-   * for it), which the machine checks before it pins that root. */
-  async approveJoin(code: string, c: Cert, team: string | null = null, secret: string | null = null, teamBox = false) {
-    // Dated now: control takes approvals made within minutes of its clock.
-    const signed: Cert = { ...c, account: this.account, created: Date.now(), approver: this.keys.id, sig: "" };
-    signed.sig = await signText(this.keys, certBody(signed));
-    let mac: string | null = null;
-    if (secret) {
-      if (!this.enrollment || this.rootMismatch) throw new Error("this browser's account root isn't settled: approve from a device you've used before");
-      mac = await joinMac(secret, { account: this.account, root: this.enrollment.root }, c);
-    }
-    let teamSig: string | null = null;
-    if (team) {
-      const t = this.addableTeams().find((x) => x.team === team);
-      if (!t) throw new Error("only the team's owners and editors add machines to it");
-      teamSig = await signText(this.keys, teamJoinBody(c.device, t.pin));
-    }
-    try {
-      // Into a team: whose it is (Arugula #1182), control's to keep.
-      const whose = team ? { team_box: teamBox } : {};
-      await this.approving(api(`/api/joins/${code}/approve`, { cert: signed, team, team_sig: teamSig, ...whose, ...(mac ? { mac } : {}) }));
-    } finally {
-      await this.refresh();
-    }
+    return this.teams.filter(movesInto);
   }
 
   /** Move a machine of this account into `team` (one I'm in), or back to
-   * the account (null). A device signs it for the daemon to check; a page
-   * with no device key (aru-141, #1004) sends it unsigned, on control's
-   * word, which control takes from the machine's owner on its page. A
-   * team's owner takes someone else's machine out of it the same way. */
+   * the account (null), on control's word (aru-141, #1004), which control
+   * takes from the machine's owner on its page. A team's owner takes
+   * someone else's machine out of it the same way. */
   async moveDaemon(daemon: string, team: string | null) {
     let pin: TeamPin | null = null;
     if (team) {
@@ -2013,10 +1345,7 @@ export class ControlSession {
       if (!t) throw new Error("only the team's owners and editors add machines to it");
       pin = t.pin;
     }
-    const at = Date.now();
-    const signs = !!this.enrollment && !this.rootMismatch;
-    const sig = signs ? await signText(this.keys, moveBody(daemon, pin, at)) : "";
-    await api(`/api/daemons/${daemon}/team`, { team: pin, at, by: signs ? this.keys.id : "", sig });
+    await api(`/api/daemons/${daemon}/team`, { team: pin, at: Date.now(), by: "", sig: "" });
     await this.refresh();
   }
 
@@ -2032,7 +1361,7 @@ export class ControlSession {
   /** Turn a daemon's join down: it stops waiting. */
   /** M48: a desktop app asking to sign in as this account (`#app=`):
    * where it asked from, and whether that's this browser's network. An
-   * app from #758 on sends its device keys; one from before has a code. */
+   * app from before #758 has a code. */
   async showAppLogin(id: string): Promise<AppLogin> {
     // One lookup per page load: the prompt mounts afresh when the page
     // picks a machine (`ControlRoot` is keyed by the client's base), and
@@ -2046,20 +1375,6 @@ export class ControlSession {
     return p;
   }
   private appLogins = new Map<string, Promise<AppLogin>>();
-
-  /** Whether this device may approve one of `kind` (`Kind::certifies`):
-   * the desktop app, its devices from before it had a kind, and anything
-   * they certified approve machines, CLIs and apps, not browsers, phones
-   * or recovery codes; but an app window from before it had a kind counts
-   * just above a browser it approved back then (`legacyAppChildren`). */
-  canApprove(kind: Kind): boolean {
-    const me = this.enrollment?.cert;
-    if (!me || !certifies(me.kind, kind)) return false;
-    if (kind !== "browser" && kind !== "recovery") return true;
-    // A browser's own all the way back to the root, as control asks.
-    const e = this.enrollment;
-    return !!e && browserOrLegacyChained({ account: e.account, root: e.root }, this.certs, me.device, this.legacyAppChildren);
-  }
 
   /** Allow it: control answers with the app's loopback address, which this
    * browser hands the grant to (only the app on this computer hears it).
@@ -2086,16 +1401,13 @@ export class ControlSession {
   }
 
   async rejectJoin(code: string) {
-    await api(`/api/joins/${code}/reject`, { device: this.keys.id });
+    await api(`/api/joins/${code}/reject`, {});
   }
 
-  /** Remove one of the account's machines. A device signs its removal,
-   * which machines from before tokens check; with no device key, control
-   * takes it on the account's word (`DELETE /api/daemons/{id}`, #1017):
-   * the machine leaves the directory and the relay, and its key never joins
-   * again. */
+  /** Remove one of the account's machines, on the account's word
+   * (`DELETE /api/daemons/{id}`, #1017): the machine leaves the directory
+   * and the relay, and its key never joins again. */
   async removeMachine(id: string) {
-    if (this.enrollment && !this.rootMismatch && this.trusted.get(id)?.kind === "daemon") return this.revoke(id);
     const res = await fetch(`/api/daemons/${encodeURIComponent(id)}`, { method: "DELETE" });
     if (!res.ok) {
       const j = (await res.json().catch(() => ({}))) as { error?: string; reason?: string };
@@ -2104,16 +1416,8 @@ export class ControlSession {
     await this.refresh();
   }
 
-  async revoke(id: string) {
-    const r: Revocation = { v: 1, account: this.account, device: id, at: Date.now(), by: this.keys.id, sig: "" };
-    r.sig = await signText(this.keys, revocationBody(r));
-    await api("/api/revocations", { revocation: r });
-    await this.refresh();
-  }
-
-  async signOut(forgetDevice: boolean) {
+  async signOut() {
     await api("/auth/logout", {}).catch(() => {});
-    if (forgetDevice) await forget(location.origin);
     location.href = "/";
   }
 }

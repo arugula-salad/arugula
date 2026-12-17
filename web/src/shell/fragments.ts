@@ -31,8 +31,7 @@ export interface Fragment {
 export const FRAGMENTS: Fragment[] = [
   // ---- secrets: never a path
   { route: "#link=", why: "A share link's machine, key and token (S16): whoever has it gets in, so no server may see it.", where: ["shell/main.tsx"] },
-  { route: "#join=", why: "A machine's join code with its secret (#760): the secret proves the approval, and control never sees it.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
-  { route: "#device=", why: "A waiting device's code with its secret (#761), the same way.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
+  { route: "#join=", why: "A machine's join code with its secret (#760): the secret proves the Add, and control never sees it.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#pinvite=", why: "A team invite's one-time seed (aru-060): its key admits whoever holds it.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#askinvite=", why: "An invite that asks an owner first (#762), with its seed.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#invite=", why: "An invite from before #762, with its code.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
@@ -53,7 +52,7 @@ export const FRAGMENTS: Fragment[] = [
   { route: "#developer", why: "The developer settings dialog.", where: ["shell/ui/developer.tsx"] },
   {
     route: "#settings=push",
-    why: "Phones and browsers (Arugula #1110): a device turns its notifications on with its own keys, so it stays on control's page. The rest of `#settings` is the app's /settings; a daemon's own page, with no app, keeps it all.",
+    why: "Phones and browsers (Arugula #1110): a device turns its notifications on with its own push keys, so it stays on control's page. The rest of `#settings` is the app's /settings; a daemon's own page, with no app, keeps it all.",
     where: ["shell/ui/settings-route.ts", "shell/ui/settings-page.tsx", "shell/ui/app.tsx"],
   },
   { route: "#account", why: "Sign-in and account: adding or removing a passkey and linking GitHub take control's own origin until the single origin (aru-141), so the app's Settings links here.", where: ["shell/trust/overlay.tsx"] },
@@ -62,7 +61,6 @@ export const FRAGMENTS: Fragment[] = [
   { route: "#app-done", why: "The desktop app's sign-in finished (M48).", where: ["shell/trust/overlay.tsx"] },
   { route: "#github-link=", why: "Back from linking GitHub to the account signed in (#208): what happened, for Sign-in and account to say.", where: ["shell/trust/overlay.tsx", "shell/trust/account.tsx"] },
   { route: "#email=", why: "Back from an email's verify link (#1609): what happened, for Sign-in and account to say.", where: ["shell/trust/overlay.tsx", "shell/trust/email.tsx"] },
-  { route: "#reset", why: "Back from the fresh GitHub sign-in a reset of your devices took (#1582). The device reset ended with aru-141, and nothing reads this now; the passkey reset that stays has no fragment.", where: ["shell/trust/reset.tsx"] },
   { route: "#add-passkey", why: "Back from signing in with GitHub again to add a passkey to an account with none: the page offers it.", where: ["shell/trust/overlay.tsx", "shell/control.ts"] },
 ];
 
@@ -73,7 +71,7 @@ export const HASH_LISTENERS: { where: string; why: string }[] = [
   { where: "shared/telemetry.ts", why: "Notes which view is open (M103), never the fragment itself." },
   { where: "shell/main.tsx", why: "Reads `#pane=`, `#machine=` and `#link=`, and redirects the platform's old routes." },
   { where: "shell/views.tsx", why: "An old `#swarm` or `#agents`, landing on the panes." },
-  { where: "shell/trust/gate.tsx", why: "The sign-in screens follow `#join=`, `#device=` and invites." },
+  { where: "shell/trust/gate.tsx", why: "The sign-in screens follow `#join=` and invites." },
   { where: "shell/trust/machines.tsx", why: "No machines yet: a `#join=` on the page hides the steps to add one and the word on teams (Arugula #2160)." },
   { where: "shell/trust/overlay.tsx", why: "The overlay's prompts follow the secret fragments above." },
   { where: "shell/ui/app.tsx", why: "Redraws on the shell's places." },

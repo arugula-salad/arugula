@@ -9,10 +9,7 @@
 //   (`event.origin`), and only for that frame's block.
 // - Each answer is a new X25519 key and a grant for it. The hub signs it
 //   (#1001: `{"block_token"}`, for that block and key) when the daemon
-//   takes the hub's grants and this page gets them; else this device's key
-//   does, its expiry by the daemon's clock, from the device channel's
-//   message 2 (`{"now"}`), a few minutes ahead and never more than ten.
-//   Nothing the frame says sets a time.
+//   takes the hub's grants. Nothing the frame says sets a time.
 // - The route is the relay, or the daemon's own `wss://…/e2e` when this page
 //   reached it directly, except in WebKit (Safari, iOS, the desktop app's
 //   WebKitGTK), which stays on the relay until its direct path is measured
@@ -25,18 +22,11 @@
 //   the relay unasked. That's for showing only (block-route.ts).
 
 import { hex } from "../e2e/cert.ts";
-import { daemonNow, type DaemonClock, type DaemonRef } from "../e2e/channel.ts";
-import { signText, type DeviceKeys } from "../e2e/keys.ts";
+import type { DaemonClock, DaemonRef } from "../e2e/channel.ts";
 import type { BlockGrants } from "../e2e/machine-token.ts";
 import { newKeyPair, publicRaw } from "../e2e/noise.ts";
-import type { Creds, Grant, Route } from "../block/channel.ts";
+import type { Creds, Route } from "../block/channel.ts";
 import { TAG, VERSION } from "../block/page.ts";
-
-/** How far ahead a grant's expiry is put, by the daemon's clock. The
- * daemon refuses more than ten minutes (`arugula_e2e::block::MAX_LIFE_MS`);
- * this leaves room for the clock estimate to be off. */
-export const GRANT_LIFE_MS = 5 * 60 * 1000;
-export const MAX_LIFE_MS = 10 * 60 * 1000;
 
 /** What a block's frame is allowed beyond its block's own `allow`: Chrome's
  * Local Network Access (#849). A tailnet's 100.64.0.0/10 and a LAN are
@@ -81,35 +71,6 @@ export function blockSrc(src: string, origin: string): string {
 export function isWebKit(ua: string, touchMac = false): boolean {
   if (/iPhone|iPad|iPod/.test(ua) || touchMac) return true;
   return /AppleWebKit/.test(ua) && !/Chrome|Chromium|Edg\//.test(ua);
-}
-
-/** `arugula_e2e::block::Grant::body`. Frozen once shipped (frozen.rs). */
-export function grantBody(g: Omit<Grant, "sig">): string {
-  return `arugula block grant v1\ndaemon ${g.daemon}\nblock ${g.block}\nkey ${g.key}\nexpires ${g.expires}\nby ${g.by}\n`;
-}
-
-/** A grant's expiry: `GRANT_LIFE_MS` past the daemon's now. */
-export function grantExpiry(daemonNowMs: number): number {
-  return Math.round(daemonNowMs) + Math.min(GRANT_LIFE_MS, MAX_LIFE_MS);
-}
-
-export interface Mint {
-  keys: DeviceKeys;
-  daemon: DaemonRef;
-  block: string;
-  /** The daemon's now, ms (`daemonNow` of the device channel's clock). */
-  now: number;
-  route: string;
-}
-
-/** A new block key and a grant for it. */
-export async function mint(m: Mint): Promise<Creds> {
-  const kp = await newKeyPair("X25519", true, ["deriveBits"]);
-  const pkcs8 = await crypto.subtle.exportKey("pkcs8", kp.privateKey);
-  const pub = hex(await publicRaw(kp.publicKey));
-  const body = { daemon: m.daemon.id, block: m.block, key: pub, expires: grantExpiry(m.now), by: m.keys.id };
-  const grant: Grant = { ...body, sig: await signText(m.keys, grantBody(body)) };
-  return { daemon: { id: m.daemon.id, noise: m.daemon.noise }, key: { pkcs8, pub }, grant, route: m.route };
 }
 
 /** A new block key, and a grant for it from the hub (#1001). */
@@ -203,7 +164,7 @@ export interface BlockClient {
   /** Control's block domain, when this page reaches the daemon through a
    * control that serves block origins. */
   blockDomain(): string | null;
-  e2e?: { daemon: DaemonRef; keys?: DeviceKeys; blockGrants?: BlockGrants };
+  e2e?: { daemon: DaemonRef; blockGrants?: BlockGrants };
   /** The daemon takes the hub's block grants (`features.block_grants`). */
   takesBlockGrants?(): boolean;
   /** The daemon's clock, from this page's channel to it. */
@@ -220,21 +181,10 @@ export async function credsFor(c: BlockClient, block: string, ua = navigator.use
   if (!clock) throw new Error("this machine isn't connected, or its Arugula is too old to show blocks here: update it");
   const direct = c.directE2E();
   const route = direct && !isWebKit(ua, touchMac) ? direct : "relay";
-  // The hub's grant where the daemon takes one (#1001). A device's grant
-  // still works where the hub gives none (a control from before them, or
-  // one that signs no tokens), and on a daemon from before them.
-  const hub = c.e2e.blockGrants && c.takesBlockGrants?.() ? c.e2e.blockGrants : undefined;
-  if (hub) {
-    try {
-      return await fromHub(hub, c.e2e.daemon, block, route);
-    } catch (e) {
-      if (!c.e2e.keys) throw e;
-    }
-  }
-  if (!c.e2e.keys) {
-    throw new Error(c.e2e.blockGrants ? "this machine's Arugula is too old to show blocks to a browser signed in with Arugula cloud: update it" : "Arugula cloud gives no grants for blocks here, and this browser isn't one of your devices");
-  }
-  return mint({ keys: c.e2e.keys, daemon: c.e2e.daemon, block, now: daemonNow(clock), route });
+  // The hub's grant (#1001), where the daemon takes one.
+  if (!c.e2e.blockGrants) throw new Error("Arugula cloud gives no grants for blocks here");
+  if (!c.takesBlockGrants?.()) throw new Error("this machine's Arugula is too old to show blocks to a browser signed in with Arugula cloud: update it");
+  return fromHub(c.e2e.blockGrants, c.e2e.daemon, block, route);
 }
 
 function isTouchMac(): boolean {

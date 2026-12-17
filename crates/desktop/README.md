@@ -51,9 +51,10 @@ macOS may ask, once, for a keychain password because "Arugula wants to
 use your confidential information stored in 'Arugula WebCrypto Master
 Key'". The item isn't Arugula's: WKWebView makes it in the login keychain
 (account `com.apple.WebKit.WebCrypto.master+io.arugula.desktop`) to wrap
-the WebCrypto keys a page keeps in IndexedDB, here the device key
-(`web/src/shell/e2e/keys.ts`). Its access list names the build that made
-it. Apps up to 0.27.0 were ad-hoc signed, so on a Mac that ran one, the
+the WebCrypto keys a page keeps in IndexedDB: control's page kept the
+window's device key there until device keys went (#1007), and keeps none
+now, so a window that never read the item again doesn't ask. Its access
+list names the build that made it. Apps up to 0.27.0 were ad-hoc signed, so on a Mac that ran one, the
 item names that build by its cdhash, and the first Developer ID build to
 read it asks. Every release since 0.27.4 is signed with the same Developer
 ID (team HNDPMQPF22, `scripts/macos-sign`), whose designated requirement
@@ -68,14 +69,11 @@ What to tell someone who sees it:
   and click **Always Allow**. The app may ask a second time, to add our
   team to the item's partition list; **Always Allow** again. It doesn't
   come back.
-- **Deny** or **Cancel**: the page can't read the keys it kept, and the
-  app asks again at its next launch (restarting it brings the prompt back
-  for **Always Allow**). Until it's allowed, this device may not unlock
-  its key, and may need approving again.
+- **Deny** or **Cancel**: nothing the app uses now is behind it; the app
+  may ask again at its next launch.
 - Not knowing the password: quit the app, delete **Arugula WebCrypto
   Master Key** from the login keychain in Keychain Access, and open the
-  app. WebKit makes a new item with no prompt, but the device key it
-  wrapped is gone: sign in to control again and approve the device.
+  app. WebKit makes a new item with no prompt if a page ever needs one.
 
 Seen on lex00's Mac on 2026-10-27, `log show --predicate 'process ==
 "securityd"'`: the item, made 2026-10-07 by app 0.26.1 (ad-hoc, cdhash

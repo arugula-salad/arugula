@@ -11,8 +11,8 @@
 // The platform page used to be fenced off from device keys too ("The
 // platform page is on app.arugula.io, not on the keys' origin", aru-079).
 // That record is superseded by aru-141 (the hub's tokens replace device
-// keys), so the app's bundle may hold the shell. It still may not hold
-// shell/trust/: signing in, passkeys and approving devices stay on
+// keys, which went with #1007), so the app's bundle may hold the shell. It
+// still may not hold shell/trust/: signing in and passkeys stay on
 // control.arugula.io.
 //
 // Every import counts: static, dynamic, `export … from`, `import type`,
@@ -29,17 +29,6 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-
-/** The modules that hold or use device keys, or reach machines with them:
- * platform/'s pages never load one (only app/ puts them beside the shell).
- * Paths under src, a trailing "/" for a folder. */
-export const KEY_MODULES = {
-  "shell/e2e/": "the key code: device keys, cert signing, the noise channel",
-  "shell/block/": "block origins' channel, which signs with device keys",
-  "shell/client.ts": "the daemon client",
-  "shell/control.ts": "control's trust client (device-signed calls)",
-  "shell/fleet.ts": "the fleet",
-};
 
 const posix = (p) => p.split(sep).join("/");
 const SPEC = /(?:\b(?:import|export)\s[^;]*?\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|@import\s+(?:url\()?)(["'])([^"']+)\1/g;
@@ -77,8 +66,6 @@ export function graph(src) {
 }
 
 const side = (p) => p.split("/")[0];
-const keyOf = (p) => Object.keys(KEY_MODULES).find((k) => (k.endsWith("/") ? p.startsWith(k) : p === k));
-const why = (p) => (keyOf(p) ? ` (${KEY_MODULES[keyOf(p)]})` : "");
 
 /** The rule over a source tree: a list of what breaks it, empty when none. */
 export function checkSource(src) {
@@ -93,26 +80,9 @@ export function checkSource(src) {
     for (const d of deps) {
       if (d.startsWith("?")) continue;
       const to = side(d);
-      if (from === "shared" && to !== "shared") bad.push(`${f} imports ${d}${why(d)}: shared/ imports neither shell/ nor platform/`);
-      if (from === "platform" && to === "shell") bad.push(`${f} imports ${d}${why(d)}: platform/ imports only platform/ and shared/`);
+      if (from === "shared" && to !== "shared") bad.push(`${f} imports ${d}: shared/ imports neither shell/ nor platform/`);
+      if (from === "platform" && to === "shell") bad.push(`${f} imports ${d}: platform/ imports only platform/ and shared/`);
       if (from !== "app" && to === "app") bad.push(`${f} imports ${d}: only app/ imports app/`);
-    }
-  }
-  // The whole graph: no platform file reaches a key module by any path.
-  for (const f of Object.keys(g).filter((f) => side(f) === "platform")) {
-    const seen = new Map([[f, null]]);
-    const queue = [f];
-    while (queue.length) {
-      const at = queue.shift();
-      for (const d of g[at] ?? []) {
-        if (d.startsWith("?") || seen.has(d)) continue;
-        seen.set(d, at);
-        if (keyOf(d)) {
-          const path = [d];
-          for (let p = at; p; p = seen.get(p)) path.unshift(p);
-          bad.push(`${f} reaches ${d}${why(d)}: ${path.join(" → ")}`);
-        } else queue.push(d);
-      }
     }
   }
   return [...new Set(bad)];
@@ -160,7 +130,7 @@ export function checkBundle(modules, forbid, src) {
     const clean = posix(id.replace(/^\0/, "").replace(/\?.*$/, ""));
     const rel = posix(relative(src, clean));
     if (rel.startsWith("..")) continue;
-    if (forbid === "trust" && rel.startsWith("shell/trust/")) bad.push(`the build holds ${rel} (control's trust pages: signing in, passkeys, devices)`);
+    if (forbid === "trust" && rel.startsWith("shell/trust/")) bad.push(`the build holds ${rel} (control's trust pages: signing in, passkeys)`);
     if (forbid === "platform" && side(rel) === "platform") bad.push(`the build holds ${rel} (the platform's)`);
     if (forbid === "platform" && side(rel) === "app") bad.push(`the build holds ${rel} (the app's)`);
   }

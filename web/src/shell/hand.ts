@@ -33,8 +33,6 @@ export interface HandSource {
   subscribe(fn: () => void): () => void;
   /** Start reading the machines, if the source waits to be told (the app's). */
   start?(): unknown;
-  /** This device's enrollment, which names it (control's page only). */
-  enrollment?: { cert: { name: string } };
 }
 
 /** How long "for 15 minutes" lasts. */
@@ -332,8 +330,6 @@ class Hand {
   }
 
   private name(): string {
-    const cert = this.session?.enrollment?.cert.name;
-    if (cert) return cert;
     const ua = navigator.userAgent;
     return /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android phone" : "a browser";
   }

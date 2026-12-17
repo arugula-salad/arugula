@@ -6,8 +6,8 @@
 //! WebKitGTK upgrades a profile's storage as it opens it, and an older one
 //! can't read the result: after the .deb ran on WebKitGTK 2.52, the
 //! AppImage's 2.50 fails to open control's IndexedDB ("Unable to establish
-//! IDB database file"), where the device keys live, so control's page
-//! breaks on every launch. The local daemon's page keeps no IndexedDB and
+//! IDB database file"), where the page keeps what its service worker
+//! reads, so control's page breaks on every launch. The local daemon's page keeps no IndexedDB and
 //! still worked.
 //!
 //! So the profile records the newest WebKitGTK that opened it

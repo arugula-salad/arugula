@@ -159,7 +159,7 @@ function PasskeyButtons({ github }: { github: boolean }) {
                 class="link"
                 data-signup-elsewhere
                 disabled={!name.trim()}
-                onClick={() => void go(() => passkeyRegister(name, undefined, true))}
+                onClick={() => void go(() => passkeyRegister(name, true))}
               >
                 Keep the passkey on your phone or a security key
               </button>{" "}

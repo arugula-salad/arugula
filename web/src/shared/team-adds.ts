@@ -21,8 +21,8 @@ export function movesInto(t: TeamPlace): boolean {
   return t.role === "owner" || (t.role === "editor" && !t.locked);
 }
 
-/** A join added in one click, with no device key (aru-141), or a join
- * token: control's `may_add_to`. Its owners and editors, and only its
+/** A join added in one click (aru-141), or a join token: control's
+ * `may_add_to`. Its owners and editors, and only its
  * owners while it's locked; a viewer never does. */
 export function addsInOneClick(t: TeamPlace): boolean {
   return t.role === "owner" || (t.role === "editor" && !t.locked);
@@ -36,7 +36,5 @@ export function cantAdd(name: string, t: TeamPlace | null): { note: string; erro
   if (t?.locked && t.role !== "owner") return { note: "locked", error: `${name} is locked: only its owners add machines to it. ${ask}` };
   if (t?.role === "viewer")
     return { note: "viewers can't add machines", error: `Viewers can't add machines to ${name}: only its owners and editors do. ${ask}` };
-  // An owner or editor whose roster this device couldn't check.
-  if (t?.role) return { note: "not checked here", error: `${name}'s roster didn't check out on this browser, so it can't add machines to it. Approve it on another device, or pick Just me.` };
   return { note: "you're not in it", error: `Only ${name}'s owners and editors add machines to it. ${ask}` };
 }

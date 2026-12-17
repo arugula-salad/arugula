@@ -53,10 +53,9 @@ import {
 import { decompress } from "fzstd";
 import { SCROLLBACK, TerminalView } from "./terminal-view";
 import { makeBlockView, type BlockView } from "./blocks";
-import { E2ESocket, connectWith, type DaemonClock, type DaemonRef } from "./e2e/channel.ts";
+import { E2ESocket, type DaemonClock, type DaemonRef, type LinkKey } from "./e2e/channel.ts";
 import type { WakeSaid } from "./e2e/relaymux.ts";
 import { e2eRoutes, wentDirect } from "./e2e/routes.ts";
-import type { DeviceKeys } from "./e2e/keys.ts";
 import type { BlockGrants, MachineTokens } from "./e2e/machine-token.ts";
 import { pick, upload } from "./upload";
 import { offered } from "./hints/attach";
@@ -175,11 +174,9 @@ export interface E2ETarget {
    * when set, the relayed way is a channel inside the page's one socket to
    * control, not a socket of its own. */
   mux?: string;
-  /** This browser's device keys, when it's one of the account's devices:
-   * its channels open with them unless `tokens` is set, and block grants
-   * are signed with them (M50). A read-only link's one-off key (`link`). */
-  keys?: DeviceKeys;
-  /** aru-141: open channels with machine tokens from control instead. */
+  /** A read-only link's one-off key (M19): its channel opens with it. */
+  link?: LinkKey;
+  /** aru-141: every other channel opens with machine tokens from control. */
   tokens?: MachineTokens;
   /** #1001: block grants from control, so a block's frame needs no device
    * key here. */
@@ -257,7 +254,11 @@ class E2ELink implements Link {
    * asleep is woken, and `onWake` hears what control says of its box. */
   constructor(target: E2ETarget, onPath: (how: "direct" | "relayed") => void, wake = false, onWake?: (w: WakeSaid) => void) {
     Promise.resolve(target.own ?? false)
-      .then((own) => connectWith(e2eRoutes(target, own, wake, onWake), target.daemon, target.tokens, target.keys))
+      .then((own) => {
+        const cred = target.tokens ?? target.link;
+        if (!cred) throw new Error("no token and no link to reach it with");
+        return E2ESocket.connect(e2eRoutes(target, own, wake, onWake), target.daemon, cred);
+      })
       .then(
         (sock) => {
           if (this.closed) return sock.close();
@@ -1302,9 +1303,8 @@ export class Client {
       this.connected = false;
       this.clientId = null;
       this.asked = 0;
-      // A read-only link's key is either live on its machine or over: there's
-      // no certificate on its way, as there may be for a device (#913).
-      if (link.refused && this.e2e?.keys?.id === "link") this.revoked = true;
+      // A read-only link's key is either live on its machine or over.
+      if (link.refused && this.e2e?.link) this.revoked = true;
       // Control's relay is full (#344): say so, and wait half a minute or
       // so (spread out, as everyone's page is waiting) rather than seconds.
       const hold = link instanceof E2ELink ? link.hold : undefined;
