@@ -79,6 +79,10 @@ data class ProposalRead(
                 }
             }
 
+        /** An open start's word that its agent has no browser (Arugula #2354: no Claude in Chrome, #1854), as the web's card says it. */
+        val noBrowser: String?
+            get() = if (word == "waiting" && action !in listOf("close", "run_board", "todo", "dismiss_asks", "guided_findings")) ProposalRead.NO_BROWSER else null
+
         /** What it asks for, as its heading says it. */
         val what: String
             get() = when (action) {
@@ -91,6 +95,8 @@ data class ProposalRead(
     }
 
     companion object {
+        const val NO_BROWSER = "No browser: it can't use your Chrome, so it hands any browser steps to you."
+
         private fun JSONObject.text(key: String): String? = if (isNull(key)) null else getString(key)
 
         fun of(o: JSONObject) = ProposalRead(

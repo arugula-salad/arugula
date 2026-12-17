@@ -3,7 +3,7 @@
 // as an ask. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askOfMessage, boardAskSource, opensBoard, proposalNeed, proposalTitle } from "../src/shared/chat/ask-need.ts";
+import { askOfMessage, boardAskSource, NO_BROWSER, noBrowser, opensBoard, proposalNeed, proposalTitle } from "../src/shared/chat/ask-need.ts";
 
 const proposal = (over = {}) => ({
   id: "prp_1",
@@ -100,4 +100,11 @@ test("which platform messages are asks: a board ask's too", () => {
   // Someone's own message is never an ask's.
   assert.equal(askOfMessage(m("ask:ask_1", "acct_a")), null);
   assert.equal(askOfMessage({ author: "", via: null }), null);
+});
+
+test("an open start or task card says its agent has no browser (#2354); no other card does", () => {
+  assert.equal(noBrowser(proposal()), NO_BROWSER);
+  assert.equal(noBrowser(proposal({ action: "task", issue: null })), NO_BROWSER);
+  for (const action of ["close", "run_board", "dismiss_asks", "todo", "guided_findings"]) assert.equal(noBrowser(proposal({ action })), null, action);
+  assert.equal(noBrowser(proposal({ state: "approved" })), null);
 });

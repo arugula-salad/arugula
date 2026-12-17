@@ -176,4 +176,12 @@ class ProposalReadTest {
         // A long line counts the lines it wraps to.
         assertEquals(3, PromptFold.lines("x".repeat(81)))
     }
+
+    @Test
+    fun anOpenStartSaysItsAgentHasNoBrowser() {
+        assertEquals(ProposalRead.NO_BROWSER, proposal("open").noBrowser)
+        assertNull(proposal("approved").noBrowser)
+        val close = ProposalRead.proposal(JSONObject().put("id", "prp_2").put("action", "close").put("state", "open"))
+        assertNull(close.noBrowser)
+    }
 }

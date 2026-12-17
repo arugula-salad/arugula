@@ -34,6 +34,8 @@ func checkProposals() throws {
     }
     try checkRunBoard()
     try checkPrompt()
+    let open = try proposal("open"), done = try proposal("approved")
+    checkProposal(open.noBrowser == ProposalRead.Proposal.noBrowserLine && done.noBrowser == nil, "an open start says its agent has no browser")
     checkProposal(cardPage(base: "https://c.example", room: "dm_cos", seq: 2, project: "t")?.absoluteString == "https://c.example/p/t/chat/dm_cos?msg=2", "a card links to its page on the web")
     checkProposal(cardPage(base: nil, room: "dm_cos", seq: 2, project: "t") == nil, "no link where control's address isn't known")
 }

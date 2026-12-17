@@ -59,6 +59,10 @@ struct ProposalCardView: View {
                         .buttonStyle(AnswerButton())
                         .accessibilityIdentifier("proposal-prompt-fold")
                 }
+                if let line = p.noBrowser {
+                    Text(line).font(Face.ui(14)).foregroundStyle(Palette.dim)
+                        .accessibilityIdentifier("proposal-no-browser")
+                }
                 if p.word != "waiting" || !(read?.open ?? false) {
                     Text(p.line).font(Face.ui(14)).foregroundStyle(Palette.subtle)
                         .accessibilityIdentifier("proposal-line")

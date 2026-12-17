@@ -70,6 +70,14 @@ extension ProposalRead.Proposal {
 }
 
 extension ProposalRead.Proposal {
+    static let noBrowserLine = "No browser: it can't use your Chrome, so it hands any browser steps to you."
+
+    /// An open start's word that its agent has no browser (Arugula #2354: no Claude in Chrome, #1854), as the web's card says it.
+    var noBrowser: String? {
+        guard word == "waiting", !["close", "run_board", "todo", "dismiss_asks", "guided_findings"].contains(action) else { return nil }
+        return Self.noBrowserLine
+    }
+
     /// Its prompt, when it says something.
     var shownPrompt: String? {
         guard let prompt, !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
