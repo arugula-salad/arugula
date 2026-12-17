@@ -283,14 +283,12 @@ pub fn remote_input_said(state_dir: &Path) -> Option<bool> {
 }
 
 /// What a finished join, or a move into a team, sets [`remote_input`] to
-/// when nobody said as it joined (Arugula issue
-/// iss_d8ce0c357cf0902c51dec39378ef7a1b): nothing on a machine whose owner
-/// already said; nothing on the account's own machine either, so it stays
-/// on and its owner types from their phone; off on a team's, where
-/// teammates watch until the owner turns it on here. `None`: leave the
-/// file alone.
-pub fn joined_sets(said: Option<bool>, team: bool) -> Option<bool> {
-    (said.is_none() && team).then_some(false)
+/// when nobody said as it joined (Arugula #2320): nothing on a machine
+/// whose owner already said; off on any other, the account's own as a
+/// team's, so people (its owner from their phone included) watch until
+/// the owner turns it on here. `None`: leave the file alone.
+pub fn joined_sets(said: Option<bool>) -> Option<bool> {
+    said.is_none().then_some(false)
 }
 
 /// Turns remote input on or off, keeping the rest of the file.
@@ -388,16 +386,14 @@ mod tests {
         fs::remove_dir_all(&d).unwrap();
     }
 
-    /// A join nobody answered leaves the account's own machine on and
-    /// turns a team's off; whatever the owner said before stands.
+    /// A join nobody answered turns typing off, on the account's own
+    /// machine as on a team's (Arugula #2320); whatever the owner said
+    /// before stands.
     #[test]
-    fn an_unanswered_join_is_on_for_the_account_and_off_for_a_team() {
-        assert_eq!(joined_sets(None, false), None, "the account's own: on, as unsaid");
-        assert_eq!(joined_sets(None, true), Some(false), "a team's: off");
-        for team in [false, true] {
-            for said in [false, true] {
-                assert_eq!(joined_sets(Some(said), team), None, "said before: as it was");
-            }
+    fn an_unanswered_join_is_off() {
+        assert_eq!(joined_sets(None), Some(false), "unsaid: off");
+        for said in [false, true] {
+            assert_eq!(joined_sets(Some(said)), None, "said before: as it was");
         }
         let d = dir("said");
         assert_eq!((remote_input_said(&d), remote_input(&d)), (None, true));

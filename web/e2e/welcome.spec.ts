@@ -109,11 +109,11 @@ test("the cloud step is one click in Arugula cloud, then joined", async ({ page 
   await page.evaluate(() => dispatchEvent(new CustomEvent("arugula:getting-started", { detail: "cloud" })));
   const panel = page.getByRole("dialog", { name: "Add a machine" });
   await expect(panel.locator("[data-start-join-how]")).toContainText("Click Add there");
-  // Nothing asked about typing before sign-in: the join settles it, on for
-  // your account (from your phone too) and off for a team (Arugula issue
-  // iss_d8ce0c357cf0902c51dec39378ef7a1b).
-  await expect(panel.locator("[data-start-remote-input]")).toContainText("type into");
-  await expect(panel.locator("[data-start-remote-input]")).toContainText("from your phone");
+  // Nothing asked about typing before sign-in: the join settles it, off
+  // for your account as for a team, and it says how to turn it on (Arugula
+  // #2320).
+  await expect(panel.locator("[data-start-remote-input]")).toContainText("people watch");
+  await expect(panel.locator("[data-start-remote-input]")).toContainText("arugulad sharing remote-input on");
   await expect(panel.locator("input[type=radio]")).toHaveCount(0);
   await panel.locator("[data-start-connect]").click();
   await expect.poll(() => asked).toEqual({ url });

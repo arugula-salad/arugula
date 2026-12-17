@@ -38,8 +38,8 @@ impl Handle for SetupControl {
             ));
         }
         // Unanswered (Getting started doesn't ask), it's settled when the
-        // join lands: on for the account's own machine, off for a team's
-        // (`control::Approved::save`).
+        // join lands: off, the account's own machine as a team's (Arugula
+        // #2320, `control::Approved::save`).
         if let Some(on) = req.remote_input {
             let dir = cx.app.control.state_dir();
             sharing::set_remote_input(dir, on)

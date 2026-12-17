@@ -148,7 +148,7 @@ test("a pane waited while the page was idle: the offer on return wraps at 360px,
   state = "joined";
   const qr = page.locator("[data-phone-qr]");
   await expect(qr).toContainText("Open Arugula on your phone", { timeout: 10_000 });
-  await expect(qr).toContainText("you can answer and type from your phone");
+  await expect(qr).toContainText("To answer and type from it, run arugulad sharing remote-input on here");
   await expect(qr.getByRole("img", { name: "QR code for https://app.arugula.io" })).toBeVisible();
   await expect(qr).toContainText("app.arugula.io");
   await qr.locator("[data-phone-done]").click();

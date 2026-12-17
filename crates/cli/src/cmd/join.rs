@@ -20,8 +20,8 @@ pub struct Args {
     #[arg(long, value_name = "FINGERPRINT")]
     account: Option<String>,
     /// Whether people who reach it through control may type there.
-    /// Without it, a machine joining your account is on and a team's is
-    /// off, unless it was set before, which stands.
+    /// Without it, it's off once it joins, your account's machine as a
+    /// team's, unless it was set before, which stands.
     #[arg(long, value_name = "on|off", value_parser = ["on", "off"])]
     remote_input: Option<String>,
 }

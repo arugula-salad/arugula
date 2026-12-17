@@ -78,8 +78,8 @@ pub enum Command {
         #[arg(long, value_name = "FINGERPRINT")]
         account: Option<String>,
         /// Whether people who reach this machine through control may type
-        /// here (`arugulad sharing remote-input`). Without it, a machine
-        /// joining your account is on and a team's is off, unless it was
+        /// here (`arugulad sharing remote-input`). Without it, it's off
+        /// once it joins, your account's machine as a team's, unless it was
         /// set before, which stands.
         #[arg(long, env = "ARUGULA_REMOTE_INPUT", value_name = "on|off", value_parser = ["on", "off"])]
         remote_input: Option<String>,
