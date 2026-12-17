@@ -6,7 +6,8 @@
 // change (the stream hears it for those machines alone: `showAgents`), a
 // new agent's message (its dot mounting), the page shown again, and a
 // resync. Control keeps the answer a moment per room, and `since` says
-// none from before the change it heard.
+// none from before the change it heard. A thread's strip hears the same
+// events for its own machines (`hear`, Arugula #2286).
 
 import type { ChatAgent, ChatLive, ChatOpenAgent, ChatThreadAgent, ChatThreadAgents, ChatThreadAgentState } from "../proto";
 import { call, chat, ChatError } from "../chat-store";
@@ -27,8 +28,14 @@ type Room = {
   dots: Map<string, number>;
 };
 
+/** One that hears a room's machines' changes without drawing dots: a
+ * thread's strip (Arugula #2286). `heard` gets the change's `at` (ms), or 0
+ * for a resync or the page shown again. */
+type Hearer = { room: string; machines: string[]; heard: (at: number) => void };
+
 class AgentsLive {
   private rooms = new Map<string, Room>();
+  private hearers = new Set<Hearer>();
   private listeners = new Set<() => void>();
   /** Control answered 404: one from before the route, asked no more. */
   private none = false;
@@ -69,6 +76,19 @@ class AgentsLive {
     };
   }
 
+  /** Hear `machines`' changes in `room` (Arugula #2286: a thread's strip
+   * reads itself again on them): the stream is told of them as of a dot's. */
+  hear(room: string, machines: string[], heard: (at: number) => void): () => void {
+    this.hook();
+    const h: Hearer = { room, machines, heard };
+    this.hearers.add(h);
+    if (machines.length) this.tell();
+    return () => {
+      this.hearers.delete(h);
+      if (machines.length) this.tell();
+    };
+  }
+
   /** Read `room` again soon, from after `since` (ms) when a change was heard. */
   soon(room: string, since = 0) {
     const r = this.rooms.get(room);
@@ -92,6 +112,7 @@ class AgentsLive {
     chat.onLive((ev: ChatLive) => {
       if (ev.type === "agents") {
         for (const [room, r] of this.rooms) if (r.dots.has(ev.machine)) this.soon(room, ev.at);
+        for (const h of [...this.hearers]) if (h.machines.includes(ev.machine)) h.heard(ev.at);
       } else if (ev.type === "resync") this.all();
     });
     document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && this.all());
@@ -99,12 +120,18 @@ class AgentsLive {
 
   private all() {
     for (const room of this.rooms.keys()) this.soon(room);
+    for (const h of [...this.hearers]) h.heard(0);
   }
 
-  /** Tell control which machines' dots are drawn, room by room. */
+  /** Tell control which machines' dots are drawn, or a strip shows, room
+   * by room. */
   private tell() {
     const pairs: ChatOpenAgent[] = [];
-    for (const [room, r] of this.rooms) for (const machine of r.dots.keys()) pairs.push({ room, machine });
+    const add = (room: string, machine: string) => {
+      if (!pairs.some((p) => p.room === room && p.machine === machine)) pairs.push({ room, machine });
+    };
+    for (const [room, r] of this.rooms) for (const machine of r.dots.keys()) add(room, machine);
+    for (const h of this.hearers) for (const machine of h.machines) add(h.room, machine);
     chat.showAgents(pairs);
   }
 

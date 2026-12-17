@@ -2272,8 +2272,12 @@ pub struct ChatPostTarget {
 
 /// `GET /api/chat/rooms/{id}/threads/{seq}/agents`: the agents in a thread
 /// and what each is doing now (#645), for the strip at its top. Whoever sees
-/// the room may ask. Control keeps none of the live part: it asks each
+/// the room may ask. Control stores none of the live part: it asks each
 /// machine's daemon, and what that shows is the owner's `agent_sessions`.
+/// A page reads it when the thread opens and on events, never on a timer
+/// (Arugula #2286), so control keeps the machines' answers a few seconds
+/// and readers that ask at once share them. `?since=MS`
+/// ([`ChatAgentsLiveQuery`]): no answer worked out before then.
 pub fn chat_thread_agents(room: &str, seq: i64) -> String {
     format!("/api/chat/rooms/{room}/threads/{seq}/agents")
 }
@@ -2586,10 +2590,11 @@ pub struct ChatOpen {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub thread: Option<i64>,
-    /// The agents whose dots the page shows, by room and machine (Arugula
-    /// #2185): the stream hears [`ChatLive::Agents`] for those machines.
-    /// Control keeps a pair only when the machine's agents posted in the
-    /// room lately; at most [`OPEN_AGENTS_MAX`].
+    /// The agents whose dots or thread strip the page shows, by room and
+    /// machine (Arugula #2185, #2286): the stream hears [`ChatLive::Agents`]
+    /// for those machines. Control keeps a pair only when the machine's
+    /// agents posted or were told in the room lately; at most
+    /// [`OPEN_AGENTS_MAX`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub agents: Option<Vec<ChatOpenAgent>>,

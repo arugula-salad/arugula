@@ -389,6 +389,63 @@ test("an agent's dot in a DM says what it's doing (Arugula #2185): read when dra
   expect(await reads()).toBe(before + 2);
 });
 
+test("a thread's strip says what its agent is doing on its machine's `agents` events, never on a 15 s poll (Arugula #2286): working, then it needs you, then it's idle", async ({ page }) => {
+  const doing = (state: string) => [{ name: "Design lift", id: "m_dust", machine_name: "dust", owner: "acct_a", owner_name: "Sam", hosted: false, state, waiting: 0, lead: true }];
+  await page.clock.install();
+  await page.addInitScript(
+    (agents) => (window.__fxLive = { online: ["m_dust"], rooms: {}, reads: [], opened: [], threads: { "ob_00000001/2": agents }, threadReads: [] }),
+    doing("working"),
+  );
+  await open(page, `/p/${P}/chat/${AGENTS}`);
+  await page.locator('[data-thread-footer="2"]').click();
+  const strip = page.locator('[data-thread-panel="2"] [data-thread-agents="one"]');
+  const reads = () => page.evaluate(() => window.__fxLive!.threadReads!.length);
+  // Control says it changed: the strip's next read is from after then.
+  const changed = async (state: string, at: number) => {
+    await page.evaluate((agents) => (window.__fxLive!.threads!["ob_00000001/2"] = agents), doing(state));
+    await page.evaluate((at) => window.__fx.live({ type: "agents", machine: "m_dust", at }), at);
+    await page.clock.runFor(1_100);
+  };
+  await expect(strip.locator(".thread-agent-state")).toHaveText("Working");
+  await expect(strip.locator(".thread-agent")).toHaveClass(/\bworking\b/);
+
+  // The stream says which machines the strip shows, so control tells it of them.
+  await page.evaluate(() => window.__fx.live({ type: "hello", stream: "st_2286" }));
+  await expect.poll(() => page.evaluate(() => window.__fxLive!.opened.at(-1)?.agents)).toContainEqual({ room: AGENTS, machine: "m_dust" });
+  // No timer: a minute with no event reads nothing, and another machine's change is nothing to it.
+  await page.clock.runFor(1_100);
+  const before = await reads();
+  await page.clock.runFor(60_000);
+  await page.evaluate(() => window.__fx.live({ type: "agents", machine: "m_other", at: 1 }));
+  await page.clock.runFor(1_100);
+  expect(await reads()).toBe(before);
+
+  await changed("needs_you", 2286);
+  await expect(strip.locator(".thread-agent-state")).toHaveText("Needs you");
+  expect(await page.evaluate(() => window.__fxLive!.threadReads!.at(-1))).toEqual({ room: AGENTS, parent: 2, since: 2286 });
+
+  await changed("idle", 2287);
+  await expect(strip.locator(".thread-agent-state")).toHaveText("Idle");
+  expect(await reads()).toBe(before + 2);
+
+  // A reply came in: who waits and how far each read moved.
+  await page.evaluate(() => {
+    const r = window.__fx.replies["ob_00000001/2"];
+    r.push({ ...r[r.length - 1], seq: 10, text: "One more thing." });
+    window.__fx.live({ type: "reply", room: "ob_00000001", parent: 2, seq: 10 });
+  });
+  await expect(page.locator('[data-thread-panel="2"] [data-msg="10"]')).toBeVisible();
+  await page.clock.runFor(1_100);
+  await expect.poll(reads).toBe(before + 3);
+
+  // A resync may have missed one: it reads again, once.
+  await page.evaluate(() => window.__fx.live({ type: "resync" }));
+  await page.clock.runFor(1_100);
+  await expect.poll(reads).toBe(before + 4);
+  await page.clock.runFor(60_000);
+  expect(await reads()).toBe(before + 4);
+});
+
 test.describe("Agents (Arugula #1522)", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

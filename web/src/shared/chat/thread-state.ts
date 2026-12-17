@@ -155,9 +155,11 @@ export class ThreadState {
     this.soon();
   }
 
-  /** The agents in a thread and what each is doing (#646). */
-  agents(room: string, parent: number): Promise<ChatThreadAgents> {
-    return this.call<ChatThreadAgents>("GET", `/api/chat/rooms/${enc(room)}/threads/${parent}/agents`);
+  /** The agents in a thread and what each is doing (#646); with `since`
+   * (ms, an `agents` event's `at`), none control kept from before then
+   * (Arugula #2286). */
+  agents(room: string, parent: number, since = 0): Promise<ChatThreadAgents> {
+    return this.call<ChatThreadAgents>("GET", `/api/chat/rooms/${enc(room)}/threads/${parent}/agents${since ? `?since=${since}` : ""}`);
   }
 
   /** Follow or stop: it shows at once, and the server's answer replaces it. */

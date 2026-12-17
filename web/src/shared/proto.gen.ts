@@ -2183,10 +2183,11 @@ export type ChatOpen = { stream: string, room: string | null, more?: Array<strin
  */
 thread?: number, 
 /**
- * The agents whose dots the page shows, by room and machine (Arugula
- * #2185): the stream hears [`ChatLive::Agents`] for those machines.
- * Control keeps a pair only when the machine's agents posted in the
- * room lately; at most [`OPEN_AGENTS_MAX`].
+ * The agents whose dots or thread strip the page shows, by room and
+ * machine (Arugula #2185, #2286): the stream hears [`ChatLive::Agents`]
+ * for those machines. Control keeps a pair only when the machine's
+ * agents posted or were told in the room lately; at most
+ * [`OPEN_AGENTS_MAX`].
  */
 agents?: Array<ChatOpenAgent>, };
 
