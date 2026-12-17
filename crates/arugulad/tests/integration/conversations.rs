@@ -348,7 +348,7 @@ fn continue_here_resumes_in_a_terminal_in_its_folder() {
             r#"#!/bin/sh
 printf '%s|%s\n' "$(pwd -P)" "$*" >> {ran}
 s=$({start}); printf '{{"pid":%s,"sessionId":"%s","procStart":"%s","kind":"interactive","entrypoint":"cli","status":"idle"}}' $$ "$2" "$s" > {f}.tmp && mv {f}.tmp {f}
-exec sleep 60
+sleep 60
 "#,
             ran = ran.display(),
             f = held.display()
@@ -454,6 +454,63 @@ fn continue_here_finds_a_claude_only_the_rc_file_puts_on_path() {
         let screen = d.get(&format!("/api/panes/{pane}/capture"));
         assert!(!screen.as_str().unwrap_or_default().contains("not found"), "{shell}: {screen}");
     }
+}
+
+/// Arugula #2330: Continue here's Claude Code is in front of a shell, as one
+/// typed there would be: the pane reads as Claude Code without hooks, so
+/// its permission prompt offers them (the `claude-hooks` chip), and once
+/// they're in, Restart Claude stops it and starts it again in the same
+/// pane. Run by itself, the shell `exec`d it: no agent in front, no chip,
+/// and no shell to start it again in. The stand-in `claude` stays itself
+/// (a script's argv), holds the session, and lets go of it on `^C`.
+#[test]
+fn continue_here_runs_claude_in_front_of_a_shell() {
+    let c = Claude::new("front");
+    c.seed(ID, "heron", "cli");
+    std::fs::remove_dir_all(c.agents.join("claude")).unwrap();
+    let bin = c.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let (ran, held) = (c.root.join("ran"), c.dir.join("sessions/front.json"));
+    let start = PROC_START.replace("$1", "$$");
+    let fake = bin.join("claude");
+    std::fs::write(
+        &fake,
+        format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> {ran}
+s=$({start}); printf '{{"pid":%s,"sessionId":"%s","procStart":"%s","kind":"interactive","entrypoint":"cli","status":"idle"}}' $$ "$2" "$s" > {f}.tmp && mv {f}.tmp {f}
+sleep 600 &
+trap 'kill $!; rm -f {f}; exit 0' INT TERM
+wait
+"#,
+            ran = ran.display(),
+            f = held.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let mut env = c.env();
+    env.push(("PATH", path));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let d = Daemon::child_env(&[], &env);
+    let info = |pane: u64| -> Value {
+        d.get("/api/panes").as_array().unwrap().iter().find(|p| p["id"] == pane).cloned().unwrap_or_default()
+    };
+    let runs = || std::fs::read_to_string(&ran).unwrap_or_default().lines().count();
+
+    let pane = d.post("/api/conversations/continue", json!({ "id": ID }))["pane"].as_u64().unwrap();
+    d.wait_for("claude --resume", || held.exists());
+    d.wait_for("Claude Code without hooks in front", || info(pane)["unhooked"] == true);
+    d.wait_for("the pane holds it", || conversations(&d, "live=1").first().is_some_and(|c| c["live"]["pane"] == pane));
+    let read = || d.get(&format!("/api/panes/{pane}/conversation"));
+    d.wait_for("the pane's conversation", || read().get("session").and_then(Value::as_str) == Some(ID));
+
+    let (status, body) = d.raw("POST", &format!("/api/panes/{pane}/restart-agent"), Some(json!({})));
+    assert_eq!(status, 200, "{body}");
+    d.wait_for("started again", || runs() == 2);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("--resume {ID}\n--resume {ID}\n"));
+    d.wait_for("in the same pane", || held.exists() && info(pane)["unhooked"] == true);
 }
 
 /// Under systemd (#82), where panes and agents run in scopes: a Claude Code

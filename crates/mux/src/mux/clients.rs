@@ -348,14 +348,20 @@ impl Daemon {
                     }
                     let (start, hold, cwd) = match self.next_spawn.take() {
                         // A command from `run`: fill in the pane id it gets.
-                        Some((mut spawn, Some(text))) => {
+                        Some((mut spawn, Some(text), then_shell)) => {
                             spawn.env.retain(|(k, _)| k != "ARUGULA_PANE" && k != "ARUGULA_EXEC");
                             spawn.env.push(("ARUGULA_PANE".into(), pane.to_string()));
                             if host.is_some() {
                                 spawn.env.push(("ARUGULA_EXEC".into(), exec_tag(&self.config.daemon_id, pane)));
                             }
                             let cwd = spawn.cwd.clone();
-                            (Start::Run { spawn, text }, true, cwd)
+                            // An agent's ends in a shell: its first prompt
+                            // ends the record, and the pane closes with it.
+                            if then_shell {
+                                (Start::Rerun { spawn, text }, false, cwd)
+                            } else {
+                                (Start::Run { spawn, text }, true, cwd)
+                            }
                         }
                         _ => {
                             let cwd = match (host, asked.clone()) {
