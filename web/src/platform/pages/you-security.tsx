@@ -7,7 +7,7 @@
 // (sign one out, or everywhere), and deleting the account.
 
 import { useEffect, useState } from "preact/hooks";
-import { describeAgent, LINKED, passkeyName, type AccountCall, type Passkeys, type SessionRow } from "../../shared/account";
+import { describeAgent, LINKED, passkeyName, shortSignIn, type AccountCall, type Passkeys, type SessionRow } from "../../shared/account";
 import { platformFetch, refusalOf } from "../../shared/maintenance";
 import { EmailSection } from "../../shared/ui/account-email";
 import { ConfirmRemove } from "../../shared/ui/confirm";
@@ -157,7 +157,7 @@ export function SignInAndSecurity() {
                 {x.current ? " (this browser)" : ""}
               </span>
               <span class="dim">
-                signed in <Time at={x.created} on />
+                signed in <Time at={x.created} on /> · <span data-session-short title="This sign-in, as a machine's Remote sessions name it">{shortSignIn(x.id)}</span>
               </span>
               {x.current ? (
                 <span />

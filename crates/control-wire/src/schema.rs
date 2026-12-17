@@ -108,7 +108,7 @@ fn files() -> Vec<(&'static str, &'static [&'static str], fn(&mut SchemaGenerato
             machine::MachineRename,
         ],
         "machine_token" => [
-            machine_token::TokenRole, machine_token::MachineClaims, machine_token::MachineTokenResponse, machine_token::TokenHello, machine_token::TokensEnded, machine_token::BlockGrantRequest, machine_token::BlockClaims, machine_token::BlockGrantResponse, machine_token::BlockTokenHello, machine_token::Jwk, machine_token::Jwks,
+            machine_token::TokenRole, machine_token::MachineClaims, machine_token::SignInKind, machine_token::MachineTokenResponse, machine_token::TokenHello, machine_token::TokensEnded, machine_token::BlockGrantRequest, machine_token::BlockClaims, machine_token::BlockGrantResponse, machine_token::BlockTokenHello, machine_token::Jwk, machine_token::Jwks,
         ],
         "overview_seen" => [
             overview_seen::OverviewSeen, overview_seen::OverviewSeenPut,

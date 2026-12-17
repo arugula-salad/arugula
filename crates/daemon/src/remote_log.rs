@@ -44,6 +44,13 @@ pub struct Entry<'a> {
     /// or `window`: a token from one of this machine's own windows
     /// (Arugula #1861).
     pub by: &'static str,
+    /// A token's sign-in, by the short id the hub lists the account's
+    /// sign-ins by, and how it signed in (`browser`, `cli`, `app` or
+    /// `phone`), when the token says (Arugula #2312).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub via: Option<&'a str>,
     /// For a close: how long it was open, in seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub secs: Option<u64>,
@@ -120,6 +127,10 @@ struct Line {
     #[serde(default)]
     by: String,
     #[serde(default)]
+    sid: Option<String>,
+    #[serde(default)]
+    via: Option<String>,
+    #[serde(default)]
     secs: Option<u64>,
 }
 
@@ -140,6 +151,8 @@ pub fn sessions(dir: &Path, running: bool, limit: usize) -> Vec<RemoteSession> {
         role: l.role.clone(),
         path: l.path.clone(),
         by: l.by.clone(),
+        sid: l.sid.clone(),
+        via: l.via.clone(),
         opened_ms,
         closed_ms: None,
         open: false,
@@ -207,6 +220,8 @@ mod tests {
             role: "editor",
             path: "relay",
             by: "token",
+            sid: None,
+            via: None,
             secs: None,
         };
         append(&dir, &e);
@@ -237,6 +252,8 @@ mod tests {
             role: "viewer",
             path: "relay",
             by: "token",
+            sid: None,
+            via: None,
             secs,
         };
         // Nothing yet, and no start line for an empty log.
@@ -266,6 +283,36 @@ mod tests {
         // With the daemon down, nothing is open; and the limit keeps the newest.
         assert!(!sessions(&dir, false, 10)[0].open);
         assert_eq!(sessions(&dir, true, 1).len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tokens_sign_in_is_kept_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("arugula-remote-sign-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let e = Entry {
+            event: "open",
+            at: 1_000,
+            client: 1,
+            account: "acct",
+            name: "ann",
+            role: "owner",
+            path: "relay",
+            by: "token",
+            sid: Some("0123456789abcdef"),
+            via: Some("cli"),
+            secs: None,
+        };
+        append(&dir, &e);
+        // A line from before them, or one a link opened, has neither.
+        append(&dir, &Entry { client: 2, sid: None, via: None, ..e.clone() });
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!((first["sid"].as_str(), first["via"].as_str()), (Some("0123456789abcdef"), Some("cli")));
+        assert!(!text.lines().nth(1).unwrap().contains("sid"));
+        let got: Vec<_> = sessions(&dir, true, 10).into_iter().map(|s| (s.sid, s.via)).collect();
+        assert!(got.contains(&(Some("0123456789abcdef".into()), Some("cli".into()))) && got.contains(&(None, None)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

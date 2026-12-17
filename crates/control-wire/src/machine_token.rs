@@ -101,6 +101,43 @@ pub struct MachineClaims {
     /// [`TokensEnded`] names it when that sign-in ends.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
+    /// How that sign-in, or the signature, came in, to show beside `sid`
+    /// in the machine's record of who reached it. None from a hub before
+    /// it, and for a machine's token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<SignInKind>,
+}
+
+/// What a person signed in with, as a machine token says it
+/// ([`MachineClaims::via`]): for the machine's owner to tell one of their
+/// sign-ins from another in its record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "lowercase")]
+pub enum SignInKind {
+    /// A web browser.
+    Browser,
+    /// The command line, `arugula`.
+    Cli,
+    /// The desktop app's window.
+    App,
+    /// The phone app, or its Settings.
+    Phone,
+    /// A kind this build doesn't know.
+    #[serde(other)]
+    Other,
+}
+
+impl SignInKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SignInKind::Browser => "browser",
+            SignInKind::Cli => "cli",
+            SignInKind::App => "app",
+            SignInKind::Phone => "phone",
+            SignInKind::Other => "other",
+        }
+    }
 }
 
 /// `"tokens.ended"`: serializes as it, and parses only from it.
@@ -335,6 +372,7 @@ mod tests {
             jti: "j".into(),
             from: None,
             sid: None,
+            via: None,
         };
         let v = serde_json::to_value(&c).unwrap();
         assert_eq!(v["use"], "machine");
@@ -342,12 +380,28 @@ mod tests {
         assert_eq!(serde_json::from_value::<MachineClaims>(v.clone()).unwrap(), c);
         assert!(v.get("from").is_none(), "a person's token names no machine");
         assert!(v.get("sid").is_none(), "nor a sign-in, when it has none");
+        assert!(v.get("via").is_none());
         for (r, spelt) in [(TokenRole::Agents, "agents"), (TokenRole::Drives, "drives")] {
             assert_eq!(serde_json::to_value(r).unwrap(), spelt);
             assert!(r.is_machine());
         }
         assert!(!TokenRole::Owner.is_machine() && !TokenRole::Guest.is_machine());
         assert_eq!(machine_token_path("m1"), "/api/machines/m1/machine-token");
+    }
+
+    #[test]
+    fn a_sign_in_kind_is_spelt_and_one_unknown_still_reads() {
+        for k in [SignInKind::Browser, SignInKind::Cli, SignInKind::App, SignInKind::Phone] {
+            assert_eq!(serde_json::to_value(k).unwrap(), k.as_str());
+            assert_eq!(serde_json::from_value::<SignInKind>(k.as_str().into()).unwrap(), k);
+        }
+        // A kind from a newer hub: the token still reads.
+        let v = serde_json::json!({
+            "iss": "i", "sub": "a", "aud": "m", "use": USE, "role": "owner", "name": "n",
+            "iat": 1, "exp": 301, "jti": "j", "sid": "0123456789abcdef", "via": "watch",
+        });
+        let c = serde_json::from_value::<MachineClaims>(v).unwrap();
+        assert_eq!((c.sid.as_deref(), c.via), (Some("0123456789abcdef"), Some(SignInKind::Other)));
     }
 
     #[test]
@@ -364,6 +418,7 @@ mod tests {
             jti: "j".into(),
             from: None,
             sid: sid.map(Into::into),
+            via: None,
         };
         let all = TokensEnded::new("a", None, 100);
         assert!(all.ends(&token("a", Some("s1"), 100)) && all.ends(&token("a", None, 5)));

@@ -175,6 +175,8 @@ pub(crate) async fn serve(
             role,
             path: if relayed { "relay" } else { "direct" },
             by: "block-grant",
+            sid: None,
+            via: None,
             secs,
         };
         let client = app.new_client_id();

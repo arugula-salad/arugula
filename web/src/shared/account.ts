@@ -33,6 +33,25 @@ export interface DeletePreview {
   stays_in: string[];
 }
 
+/** A sign-in's short id, as both a machine's Remote sessions and "Where
+ * you're signed in" show it: the start of the id `GET /api/me/sessions`
+ * gives, which the machine tokens it made carry (`sid`), so its owner can
+ * tell which of their sign-ins reached a machine. */
+export function shortSignIn(id: string): string {
+  return id.slice(0, 8);
+}
+
+const SIGNED_IN_WITH: Record<string, string> = { browser: "browser", cli: "CLI", app: "desktop app", phone: "phone app" };
+
+/** "CLI sign-in 0123abcd": the sign-in a machine token came from, by how
+ * it signed in (its `via`) and its short id; "" when the token said
+ * neither. */
+export function signInLine(via?: string | null, sid?: string | null): string {
+  if (!via && !sid) return "";
+  const kind = via ? SIGNED_IN_WITH[via] : undefined;
+  return [kind ? `${kind} sign-in` : "sign-in", sid ? shortSignIn(sid) : ""].filter(Boolean).join(" ");
+}
+
 /** A call to control's `/api/me/*`: its answer, or its `{error}` thrown.
  * Each page sends it its own way (the hub's page, or the app's host). */
 export type AccountCall = <T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown) => Promise<T>;

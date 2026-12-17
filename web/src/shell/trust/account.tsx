@@ -14,7 +14,7 @@ import { appOrigin, type PagesFlag } from "../app-redirect";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { Time } from "../../shared/ui/time";
 import { EmailSection, shellCall } from "./email";
-import { describeAgent, LINKED, passkeyName, type Passkeys, type SessionRow } from "../../shared/account";
+import { describeAgent, LINKED, passkeyName, shortSignIn, type Passkeys, type SessionRow } from "../../shared/account";
 import { DeleteAccountSteps } from "../../shared/ui/delete-account";
 import { PasskeyResetOffer } from "./reset";
 
@@ -165,7 +165,7 @@ export function AccountPanel({ s, close, linked, emailBack }: { s: ControlSessio
               {x.current ? " (this browser)" : ""}
             </span>
             <span class="dim">
-              signed in <Time at={x.created} on />
+              signed in <Time at={x.created} on /> · <span data-session-short title="This sign-in, as a machine's Remote sessions name it">{shortSignIn(x.id)}</span>
             </span>
             {x.current ? (
               <span />

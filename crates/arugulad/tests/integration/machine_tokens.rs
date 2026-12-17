@@ -584,8 +584,14 @@ async fn the_remote_sessions_log_is_the_owners_to_read() {
         log.lines().any(|l| l.contains(r#""event":"close""#))
     });
     // The owner, through control, reads them back: newest first, each open
-    // paired with its close, and whether they may type.
-    let (mut owner, och, _) = open(&r, token(&r, "owner", "l3", &k, |_| {})).await;
+    // paired with its close, and whether they may type. The owner's token
+    // names its sign-in and how it signed in, and the log keeps both
+    // (Arugula #2312).
+    let signed_in = |c: &mut Value| {
+        c["sid"] = json!("0123456789abcdef");
+        c["via"] = json!("cli");
+    };
+    let (mut owner, och, _) = open(&r, token(&r, "owner", "l3", &k, signed_in)).await;
     let (status, v) = ask_json(&mut owner, &och, 1, "GET", "/api/remote-sessions").await;
     assert_eq!(status, 200, "{v}");
     assert_eq!(v["remote_input"], true);
@@ -611,6 +617,9 @@ async fn the_remote_sessions_log_is_the_owners_to_read() {
             ("viewer", "bee", "direct", false, true),
         ]
     );
+    let sessions = v["sessions"].as_array().unwrap();
+    assert_eq!((sessions[0]["sid"].as_str(), sessions[0]["via"].as_str()), (Some("0123456789abcdef"), Some("cli")));
+    assert!(sessions[1].get("sid").is_none() && sessions[1].get("via").is_none(), "{v}");
     // The owner at the machine reads the same, and so does the CLI there.
     let here = r.d.get("/api/remote-sessions");
     assert_eq!(here["sessions"].as_array().map(Vec::len), Some(3), "{here}");
@@ -623,7 +632,8 @@ async fn the_remote_sessions_log_is_the_owners_to_read() {
     let text = String::from_utf8_lossy(&out.stdout);
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 3, "{text}");
-    assert!(lines[0].starts_with("bee") && lines[0].contains("owner") && lines[0].ends_with("open now"), "{text}");
+    assert!(lines[0].starts_with("bee") && lines[0].contains("owner") && lines[0].contains("open now"), "{text}");
+    assert!(lines[0].ends_with(", a CLI sign-in 0123456789abcdef") && lines[1].ends_with("open now"), "{text}");
     assert!(lines[2].contains("viewer") && lines[2].contains(", for "), "{text}");
     drop(editor);
 }

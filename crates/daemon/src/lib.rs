@@ -690,11 +690,37 @@ fn remote_log_cli(dir: &std::path::Path) {
             (false, None) => "until the daemon stopped".to_owned(),
         };
         let how = format!("{} by {}", s.path, s.by);
-        println!("{:width$}  {:6}  {:15}  opened {}, {till}", who(s), s.role, how, mcp::tools::ago(s.opened_ms));
+        let sign_in = remote_sign_in(s).map(|w| format!(", {w}")).unwrap_or_default();
+        println!(
+            "{:width$}  {:6}  {:15}  opened {}, {till}{sign_in}",
+            who(s),
+            s.role,
+            how,
+            mcp::tools::ago(s.opened_ms)
+        );
     }
     if sessions.len() == REMOTE_SESSIONS_SHOWN {
         println!("The newest {REMOTE_SESSIONS_SHOWN}; every line is in {}.", file.display());
     }
+}
+
+/// The sign-in a remote session's token came from (Arugula #2312), as
+/// `a CLI sign-in 0123456789abcdef`: what the account's list of sign-ins
+/// shows it as, to match. None when its token didn't say.
+fn remote_sign_in(s: &arugula_proto::sharing::RemoteSession) -> Option<String> {
+    let kind = match s.via.as_deref() {
+        Some("browser") => "a browser",
+        Some("cli") => "a CLI",
+        Some("app") => "the desktop app",
+        Some("phone") => "the phone app",
+        Some(_) => "a",
+        None if s.sid.is_some() => "a",
+        None => return None,
+    };
+    Some(match &s.sid {
+        Some(sid) => format!("{kind} sign-in {sid}"),
+        None => format!("{kind} sign-in"),
+    })
 }
 
 /// How long something lasted, in a few characters: `40s`, `12m`, `3h`, `2d`.
