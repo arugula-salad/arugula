@@ -11,7 +11,10 @@ name: arugula-testnet-forges
 services:
   forgejo:
     profiles: [forgejo]
-    image: codeberg.org/forgejo/forgejo:16.0.5
+    # From Forgejo's own registry, by digest: Codeberg's keeps only the
+    # newest patches of a minor and dropped 16.0.5's platform manifests
+    # ("manifest unknown", #2397). The same digest on both.
+    image: data.forgejo.org/forgejo/forgejo:16.0.5@sha256:cf5f5ae6acf2ababca0ee3d255705b83a47f35b25e07fc931d694d60664053fe
     hostname: forgejo
     environment:
       USER_UID: "1000"
@@ -42,7 +45,7 @@ services:
   # and a few minutes to start.
   gitlab:
     profiles: [gitlab]
-    image: ${ARUGULA_IMAGES:-ghcr.io/arugula-salad/ci}/gitlab/gitlab-ce:18.4.1-ce.0
+    image: ${ARUGULA_IMAGES:-ghcr.io/arugula-salad/ci}/gitlab/gitlab-ce:18.4.1-ce.0@sha256:d24a77b3743174e055646c523b65862587e4fd44ed8aec8fa8a7dd2321299ebd
     hostname: gitlab
     shm_size: 256m
     environment:
@@ -79,6 +82,6 @@ services:
   # A shell-executor runner, so a pipeline can go red and be retried.
   gitlab-runner:
     profiles: [gitlab]
-    image: ${ARUGULA_IMAGES:-ghcr.io/arugula-salad/ci}/gitlab/gitlab-runner:v18.4.0
+    image: ${ARUGULA_IMAGES:-ghcr.io/arugula-salad/ci}/gitlab/gitlab-runner:v18.4.0@sha256:4411906ada6b40b2ca259a72549a0c83883649d7b1e4c634d4d0dadf41b00785
     hostname: gitlab-runner
     entrypoint: ["sleep", "infinity"]
