@@ -212,7 +212,7 @@ type Conv = { c: Conversation; host: string };
 
 /** Where a conversation runs that isn't here, for people: the terminal
  * app the daemon named (iTerm, Ghostty…), else what it came from. */
-function elsewhere(c: Conversation): string {
+export function elsewhere(c: Conversation): string {
   if (c.live?.terminal) return c.live.terminal;
   if (c.source === "desktop") return "the Claude desktop app";
   if (c.source === "vscode") return "VS Code";
