@@ -28,6 +28,8 @@ Prompts:
                  "ENV NAME unset"), #379
   expired        fails the turn as claude-agent-acp does on a stale login:
                  authRequired (-32000), #379
+  …auth-expired… a prompt (or a mention) with it in fails the turn so too,
+                 Arugula #2365
   …no-credit…    a prompt (or a mention) with it in fails the turn as
                  claude-agent-acp does on a billing error: internalError
                  (-32603) with the API's words, Arugula #1822
@@ -770,7 +772,7 @@ def prompt(mid, p):
         save(sid, s)
         send({"id": mid, "error": {"code": -32603, "message": "Internal error: Credit balance is too low"}})
         return
-    elif text == "expired":
+    elif text == "expired" or "auth-expired" in text:
         msg("Failed to authenticate: OAuth session expired and could not be refreshed")
         save(sid, s)
         send({"id": mid, "error": {"code": -32000, "message": "Authentication required"}})

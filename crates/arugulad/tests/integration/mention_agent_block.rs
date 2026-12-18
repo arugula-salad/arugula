@@ -40,6 +40,8 @@ pub(super) struct Fake {
     /// The staff room's lead, as control answers the room (Arugula #2234):
     /// null, nobody leads it.
     pub(super) staff_lead: Arc<Mutex<Value>>,
+    /// The machines control's directory lists (Arugula #2365): null, none.
+    pub(super) directory: Arc<Mutex<Value>>,
 }
 
 async fn dial(State(f): State<Fake>, up: WebSocketUpgrade) -> Response {
@@ -78,6 +80,10 @@ pub(super) fn serve(rt: &tokio::runtime::Runtime, f: Fake) -> String {
             .route("/api/daemon/push-subs", get(|| async { Json(json!({ "subs": [] })) }))
             .route("/api/daemon/access", post(|| async { Json(json!({})) }))
             .route("/api/relay/dial", get(dial))
+            .route(
+                "/api/directory",
+                get(|State(f): State<Fake>| async move { Json(json!({ "daemons": f.directory.lock().unwrap().clone() })) }),
+            )
             .route(
                 "/api/daemon/boards/brd_1/lead",
                 post(|State(f): State<Fake>, Json(b): Json<Value>| async move {
