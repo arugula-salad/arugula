@@ -237,6 +237,81 @@ test("two people in one call: each hears the other, sees who's talking, mute and
   await bar(sam).locator("[data-call-leave]").click();
 });
 
+// The dock (Arugula #2385): at first top right, under the bar, where it
+// covers no composer, so the room's box takes a click and typing; dragged
+// by its line, with a mouse or a finger, it snaps to the nearest corner,
+// and the corner is kept through a reload. Its ⋯ moves it by key.
+for (const [on, device] of [
+  ["desktop", undefined],
+  ["a phone at 390px", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+] as const) {
+  test(`the call's dock covers no composer, and is dragged to a corner it keeps, on ${on} (Arugula #2385)`, async ({ browser }) => {
+    test.setTimeout(90_000);
+    const sam = await person(browser, "acct_a", "Sam", [], false, undefined, device);
+    const dock = sam.locator(`[data-call-dock="${GENERAL}"]`);
+    const away = async () => {
+      await join(sam);
+      // A phone's room takes the screen: back to the list, in the page.
+      if (device) await sam.evaluate((to) => (history.pushState(null, "", to), dispatchEvent(new PopStateEvent("popstate"))), `/p/${P}/chat`);
+      const row = sam.locator('[data-chat-room="ch_00000002"]');
+      await (device ? row.tap() : row.click());
+      await expect(sam.locator('[data-room-view="ch_00000002"]')).toBeVisible();
+      await expect(dock).toBeVisible({ timeout: 15_000 });
+    };
+    await away();
+    await expect(dock).toHaveAttribute("data-call-dock-corner", "top-right");
+    // Under the page's top bar, where chat's search is, when it has one.
+    const top = sam.locator("[data-top]");
+    if (await top.isVisible()) expect((await dock.boundingBox())!.y).toBeGreaterThanOrEqual((await top.boundingBox())!.y + (await top.boundingBox())!.height);
+
+    // The composer is clear of it, and takes a click and typing.
+    const box = sam.locator('[data-room-view="ch_00000002"]').getByRole("textbox", { name: "Message #design" });
+    const [d, b] = [(await dock.boundingBox())!, (await box.boundingBox())!];
+    expect(d.y + d.height <= b.y || b.y + b.height <= d.y || d.x + d.width <= b.x || b.x + b.width <= d.x, "the dock overlaps the composer").toBe(true);
+    await box.click();
+    await sam.keyboard.type("still typing");
+    await expect(box).toHaveValue("still typing");
+
+    // Dragged by "On the call" toward the bottom left, it snaps there and
+    // stays docked (the drag isn't a click on it).
+    const grip = (await dock.locator("[data-call-open]").boundingBox())!;
+    const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+    const { width, height } = sam.viewportSize()!;
+    const [tx, ty] = [Math.min(x, width * 0.3), height * 0.75];
+    if (device) {
+      const cdp = await sam.context().newCDPSession(sam);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + ((tx - x) * i) / 10, y: y + ((ty - y) * i) / 10 }] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } else {
+      await sam.mouse.move(x, y);
+      await sam.mouse.down();
+      await sam.mouse.move(tx, ty, { steps: 10 });
+      await sam.mouse.up();
+    }
+    await expect(dock).toHaveAttribute("data-call-dock-corner", "bottom-left");
+    await expect(dock).not.toHaveAttribute("data-call-dock-dragging");
+    const after = (await dock.boundingBox())!;
+    expect(after.x).toBeLessThan(width / 2);
+    expect(after.y + after.height).toBeGreaterThan(height - 40);
+
+    // A reload ends the call; the next one's dock is where it was put.
+    await sam.goto(`/p/${P}/chat/${GENERAL}`);
+    await expect(sam.locator(`[data-room-view="${GENERAL}"]`)).toBeVisible();
+    await away();
+    await expect(dock).toHaveAttribute("data-call-dock-corner", "bottom-left");
+
+    // Its ⋯ moves it back by key.
+    await dock.locator("[data-call-dock-menu]").focus();
+    await sam.keyboard.press("Enter");
+    await expect(sam.locator('[data-call-dock-to="top-right"]')).toBeVisible();
+    await sam.locator('[data-call-dock-to="top-right"]').focus();
+    await sam.keyboard.press("Enter");
+    await expect(dock).toHaveAttribute("data-call-dock-corner", "top-right");
+    await dock.locator("[data-call-leave]").click();
+  });
+}
+
 test("one person in two tabs is two joins, shown once, and neither is kicked; the newest speaks, and Use this device takes it back (Arugula #2153)", async ({ browser }) => {
   test.setTimeout(90_000);
   const laptop = await person(browser, "acct_a", "Sam");

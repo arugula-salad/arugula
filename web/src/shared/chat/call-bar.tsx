@@ -24,9 +24,14 @@
 // A character asked on says "Chief is joining…" until its talker is on,
 // then why if it's slow, on which machine when it says (Arugula #2303),
 // and while it reads its notes (Arugula #2285).
+// The dock sits in a corner (Arugula #2385): dragged by its line, mouse or
+// touch, it snaps to the nearest one, and its ⋯ moves it by key; each
+// account's corner is kept in this browser. Top right at first, under
+// the bar: every composer (a room's, the thread's beside it, the agent
+// panel's) is at the foot of its column.
 // The call itself is ./call's.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ChatRoomCall, Inbox } from "../proto.gen";
 import { usePlatformApi } from "../platform-api";
 import { Avatar } from "../kit/avatar";
@@ -35,7 +40,7 @@ import { control } from "../controls";
 import { openMicSettings } from "../desktop";
 import { useBinding } from "../keys";
 import { useSubscribe } from "../ui/hooks";
-import { ChevronIcon, MicIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
+import { ChevronIcon, MicIcon, MoreIcon, PhoneIcon, PhoneOffIcon } from "../ui/icons";
 import { openMenu } from "../ui/menu";
 import "./threads.css";
 import {
@@ -177,18 +182,153 @@ export function CallBar({ room }: { room: string }) {
   return <CallStrip call={call} />;
 }
 
+/** A corner of the page the dock sits in (Arugula #2385). */
+export type Corner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+const CORNERS: [Corner, string][] = [
+  ["top-left", "Top left"],
+  ["top-right", "Top right"],
+  ["bottom-left", "Bottom left"],
+  ["bottom-right", "Bottom right"],
+];
+const FIRST_CORNER: Corner = "top-right";
+/** How far a press moves before it's a drag, not a click. */
+const DRAG_PX = 5;
+
+const cornerKey = (me: string) => (me ? `arugula.call.dock:${me}` : "arugula.call.dock");
+
+function keptCorner(key: string): Corner {
+  try {
+    const v = localStorage.getItem(key);
+    return CORNERS.some(([c]) => c === v) ? (v as Corner) : FIRST_CORNER;
+  } catch {
+    return FIRST_CORNER;
+  }
+}
+
+function keepCorner(key: string, c: Corner) {
+  try {
+    localStorage.setItem(key, c);
+  } catch {
+    // private window: it lasts for this page only
+  }
+}
+
+/** The foot of the page's bars (the top with chat's search, a phone's
+ * views): where a top corner starts. */
+const underBars = () => Math.round(Math.max(0, ...[...document.querySelectorAll("[data-top], .platform-bar")].map((b) => b.getBoundingClientRect()).filter((r) => r.height > 0 && r.top < innerHeight / 2).map((r) => r.bottom)));
+
+/** The corner nearest the dock's middle, dropped at `box`. */
+const nearest = (box: DOMRect): Corner => {
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  return `${y < innerHeight / 2 ? "top" : "bottom"}-${x < innerWidth / 2 ? "left" : "right"}`;
+};
+
 /** The call bar on the page while the call's room isn't on screen. */
 export function CallDock({ open }: { open?: (room: string) => void }) {
   const call = useCall();
+  const api = usePlatformApi();
   useSubscribe((fn) => {
     shownListeners.add(fn);
     return () => void shownListeners.delete(fn);
   });
-  if (!call || shown.has(call.room)) return null;
+  const me = api.inbox?.me() ?? call?.people.find((p) => p.me)?.account ?? "";
+  const key = cornerKey(me);
+  const [corner, setCorner] = useState<Corner>(() => keptCorner(key));
+  useEffect(() => setCorner(keptCorner(key)), [key]);
+  const [top, setTop] = useState(0);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const dragged = useRef(false);
+  const docked = !!call && !shown.has(call.room);
+  useLayoutEffect(() => {
+    if (!docked) return;
+    const measure = () => setTop(underBars());
+    measure();
+    addEventListener("resize", measure);
+    return () => removeEventListener("resize", measure);
+  }, [docked]);
+  if (!call || !docked) return null;
+  const move = (c: Corner) => {
+    setCorner(c);
+    keepCorner(key, c);
+  };
+  const [v, h] = corner.split("-");
+  const style = at
+    ? { left: `${at.x}px`, top: `${at.y}px` }
+    : { [v]: v === "top" ? `calc(${top}px + var(--gap))` : "var(--gap)", [h]: "var(--gap)", maxHeight: `calc(100dvh - ${top}px - 2 * var(--gap))`, overflowY: "auto" };
   return (
-    <div class="chat-call-dock" data-call-dock={call.room}>
-      <CallStrip call={call} open={open} />
+    <div
+      class="chat-call-dock"
+      data-call-dock={call.room}
+      data-call-dock-corner={corner}
+      data-call-dock-dragging={at ? "" : undefined}
+      style={style}
+      // Pressed on its line (not a control in it, but "On the call"), the
+      // dock follows the pointer; let go, it snaps to the nearest corner.
+      onPointerDown={(e) => {
+        const t = e.target as Element;
+        if (e.button !== 0 || !t.closest(".chat-call-dock > .chat-call > .chat-call-line") || t.closest("button:not([data-call-open]), a, input")) return;
+        // The page's, not the dock's: a mouse soon leaves it, and capturing
+        // it would take "On the call"'s click.
+        const el = e.currentTarget;
+        const box = el.getBoundingClientRect();
+        const [x, y, dx, dy, id] = [e.clientX, e.clientY, e.clientX - box.left, e.clientY - box.top, e.pointerId];
+        let moved = false;
+        const follow = (m: PointerEvent) => {
+          if (m.pointerId !== id || (!moved && Math.hypot(m.clientX - x, m.clientY - y) < DRAG_PX)) return;
+          moved = true;
+          setAt({ x: m.clientX - dx, y: m.clientY - dy });
+        };
+        const end = (u: PointerEvent) => {
+          if (u.pointerId !== id) return;
+          removeEventListener("pointermove", follow);
+          removeEventListener("pointerup", end);
+          removeEventListener("pointercancel", end);
+          if (moved && u.type === "pointerup") {
+            dragged.current = true;
+            move(nearest(el.getBoundingClientRect()));
+          }
+          setAt(null);
+        };
+        addEventListener("pointermove", follow);
+        addEventListener("pointerup", end);
+        addEventListener("pointercancel", end);
+      }}
+      // A drag that ends on "On the call" doesn't open the room too.
+      onClickCapture={(e) => {
+        if (!dragged.current) return;
+        dragged.current = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+    >
+      <CallStrip call={call} open={open} corner={{ at: corner, move }} />
     </div>
+  );
+}
+
+/** The dock's ⋯ (Arugula #2385): moves it to another corner, by key. */
+function DockMenu({ corner }: { corner: { at: Corner; move: (c: Corner) => void } }) {
+  return (
+    <Button
+      aria-haspopup="menu"
+      aria-label="Move the call"
+      title="Move the call to another corner"
+      data-call-dock-menu
+      onClick={(e) => {
+        const at = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        openMenu(
+          { clientX: at.right, clientY: at.bottom + 4, preventDefault: () => e.preventDefault() },
+          [
+            { header: "Move the call" },
+            ...CORNERS.map(([c, label]) => ({ label, current: c === corner.at, run: () => corner.move(c), attrs: { "data-call-dock-to": c } })),
+          ],
+          { from: e.currentTarget as HTMLElement, end: true, label: "Move the call" },
+        );
+      }}
+    >
+      <MoreIcon />
+    </Button>
   );
 }
 
@@ -199,7 +339,7 @@ const PHASE: Record<CallState["phase"], string> = {
   ended: "Disconnected",
 };
 
-function CallStrip({ call, open }: { call: CallState; open?: (room: string) => void }) {
+function CallStrip({ call, open, corner }: { call: CallState; open?: (room: string) => void; corner?: { at: Corner; move: (c: Corner) => void } }) {
   const on = call.phase === "on" || call.phase === "reconnecting";
   useBinding(on ? { ...control("chat.call-mute"), run: () => void setCallMuted(!call.muted) } : null, [on, call.muted]);
   useBinding(call.phase !== "ended" ? { ...control("chat.call-leave"), run: () => void leaveCall() } : null, [call.phase]);
@@ -246,7 +386,8 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           </Button>
         </p>
       )}
-      <div class="chat-call-line">
+      {/* Docked, the line is the grip: a touch on it drags, not scrolls. */}
+      <div class="chat-call-line" style={corner ? { touchAction: "none" } : undefined}>
         <span class="chat-call-state" aria-live="polite">
           <PhoneIcon size="sm" />
           {open ? (
@@ -284,6 +425,7 @@ function CallStrip({ call, open }: { call: CallState; open?: (room: string) => v
           {talking.length ? `${talking.map((p) => (p.me ? "You" : p.name)).join(", ")} talking` : ""}
         </span>
         <span class="chat-call-actions">
+          {corner && <DockMenu corner={corner} />}
           {on && <GuidedStartButton room={call.room} act={act} />}
           {on && <AddCharacter call={call} act={act} />}
           {on && character && call.transcriber && !call.transcriber.pausedBy && (
