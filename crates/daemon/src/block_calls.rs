@@ -172,6 +172,8 @@ mod tests {
             ("start", D),
             ("resume", D),
             ("fork", D),
+            // Arugula #2289: its process stopped and started again, as `start` starts it.
+            ("restart", "yyydn by"),
             ("forget", W),
             ("set_title", W),
             ("set_work", W),
