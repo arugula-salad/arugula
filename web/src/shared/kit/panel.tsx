@@ -1,19 +1,20 @@
 // Panel (kit §4.1, 9): the agent panel on the right (Lift 4, #1480). A
 // column: whatever a place puts over it (`above`: the Overview's Needs you),
-// then the panel, which takes the rest. The panel is its tabs (the chief of
-// staff first, a visitor in italics with its ×), a head (the agent's mark,
-// name, state, rung and machine; Transcript, or the chief of staff's Chat,
-// or Terminal; its ⋯; ⤢ the floor), the
-// body (a transcript or a well, with a thread drawn over it while one is
-// open), and its foot (the composer, or why there is none).
+// then the panel, which takes the rest. The panel is its tabs, one style
+// (the chief of staff first, a visitor in italics with its ×; Arugula
+// #2387), the agent's row under them (Chat or Agent first, then the
+// agent's mark, name, state, rung and machine, its buttons, its ⋯ and ⤢
+// the floor), the body (a room, with a thread drawn over it while one is
+// open, or the agent itself), and its foot (the composer, or why there is
+// none).
 //
 // The frame owns its width (420 by default; `[` narrower to 320, `]` wider
 // to 600, `\` a thin strip and back), kept per person in this browser (a
 // place that starts it `folded`, a Doc's page, keeps its own fold); the
-// floor (`f`: its body, the transcript or the terminal, over the whole page;
+// floor (`f`: its body, the room or the agent, over the whole page;
 // ⤢ or Esc leaves it, and its tabs, head and composer stay where they were); and its keys,
 // in the one key table: `l` focuses the panel, `s` flips to the chief of
-// staff and back (#1534), `v` Transcript (or Chat) or Terminal. What a tab shows is the
+// staff and back (#1534), `v` Chat or Agent. What a tab shows is the
 // page's: `AgentPanel` (app/panel.tsx) draws agents, rooms and threads in
 // it, and a place reaches that through `usePanel()`.
 
@@ -34,7 +35,7 @@ import { Tabs, type TabItem } from "./tabs";
 import { CHIEF_KEY, type PanelTarget } from "./panel-key";
 import "./kit.css";
 
-export { CHIEF_KEY, chiefTarget, panelKey, type PanelTarget } from "./panel-key";
+export { CHIEF_KEY, chiefTarget, panelKey, type AgentTarget, type PanelTarget } from "./panel-key";
 
 export interface AgentPanelProps {
   /** The project's chief of staff is always the first tab, added by the panel. */
@@ -52,10 +53,6 @@ export interface AgentPanelProps {
   onPick?: (key: string) => void;
   /** A tab's ×; without it, a target's tab has no ×. */
   onClose?: (key: string) => void;
-  /** The chief of staff's tab as ✦ alone while another is in front, to leave the width to the place's tab (a board, #1520); in front, "✦ Chief of staff" (#1617). */
-  chiefIcon?: boolean;
-  /** A switch right after one tab (`key`, its panelKey): a board's ⇄ between its lead and its channel. */
-  toggle?: { key: string; label: string; title: string; run: () => void };
 }
 
 /** The page's agent panel, where it has one (the app's, over its machines). */
@@ -82,11 +79,12 @@ export interface PanelHead {
   chief?: ChiefLive;
 }
 
-/** What a tab's body shows: an agent's transcript, the chief of staff's
- * room (its chat), or the agent's own terminal. */
-export type PanelView = "transcript" | "chat" | "terminal";
+/** What a tab's body shows (Arugula #2387): its room (Chat), or the agent
+ * itself (Agent): an agent block as its block draws it, a terminal's
+ * screen. */
+export type PanelView = "chat" | "agent";
 
-const VIEW_LABEL: Record<PanelView, string> = { transcript: "Transcript", chat: "Chat", terminal: "Terminal" };
+const VIEW_LABEL: Record<PanelView, string> = { chat: "Chat", agent: "Agent" };
 
 const WIDTHS = [320, 420, 600] as const;
 const STORE = "arugula.panel";
@@ -113,7 +111,7 @@ export function Panel({
   head,
   view,
   onView,
-  views = ["transcript", "terminal"],
+  views = ["chat", "agent"],
   more,
   tools,
   floors = true,
@@ -134,20 +132,19 @@ export function Panel({
   onClose?: (id: string) => void;
   /** Who it is; or the place's own head, drawn as it is. */
   head: PanelHead | VNode;
-  /** Transcript (or Chat) or Terminal, where the tab has both (`onView`). */
+  /** Chat or Agent (`onView`), first in the agent's row. */
   view?: PanelView;
   onView?: (v: PanelView) => void;
   /** The views it flips between, in order (`v` goes to the next). */
   views?: readonly PanelView[];
-  /** The head's ⋯: what else the tab does, out of the way (Restart). */
+  /** The head's ⋯: what else the tab does, out of the way. */
   more?: MenuItem[];
-  /** The place's own buttons in the head, before its ⋯ (a room's 📞). */
+  /** The place's own buttons in the head, before its ⋯ (Restart, a room's call). */
   tools?: ComponentChildren;
   /** Whether it goes full screen (`f`). */
   floors?: boolean;
-  /** Drilled into something (a thread): the way back, also Esc, and what
-   * else it does in a ⋯ beside it (Follow). */
-  back?: { label: string; go: () => void; more?: MenuItem[] };
+  /** Drilled into something (a thread, which draws its own row): Esc goes back. */
+  back?: () => void;
   above?: ComponentChildren;
   foot?: ComponentChildren;
   /** Over the body, under the head: what the agent needs before you write to it (start it, restart it). */
@@ -237,7 +234,7 @@ export function Panel({
         !escapeTaken(e) &&
         !document.querySelector(OWNS_ESCAPE) &&
         !document.activeElement?.closest(".xterm, .msg-edit"),
-      run: () => (now.current.floor ? setFloor(false) : now.current.back?.go()),
+      run: () => (now.current.floor ? setFloor(false) : now.current.back?.()),
     },
   ];
   useBindings(keys, []);
@@ -265,6 +262,15 @@ export function Panel({
           <header class="k-panel-head">{head}</header>
         ) : (
         <header class="k-panel-head" data-panel-head={head.name} data-panel-state={head.status} data-chief-live={head.chief}>
+          {onView && (
+            <div class="k-panel-views" role="group" aria-label="Show">
+              {views.map((v) => (
+                <button key={v} type="button" aria-pressed={view === v} data-panel-view={v} onClick={() => onView(v)}>
+                  {VIEW_LABEL[v]}
+                </button>
+              ))}
+            </div>
+          )}
           {!head.person && <Avatar name={head.name} agent mark={head.chief ? "✦" : undefined} />}
           <div class="k-panel-who">
             <b>{head.name}</b>
@@ -275,15 +281,6 @@ export function Panel({
               ))}
             </span>
           </div>
-          {onView && (
-            <div class="k-panel-views" role="group" aria-label="Show">
-              {views.map((v) => (
-                <button key={v} type="button" aria-pressed={view === v} data-panel-view={v} onClick={() => onView(v)}>
-                  {VIEW_LABEL[v]}
-                </button>
-              ))}
-            </div>
-          )}
           {tools}
           {more?.length ? (
             <IconButton
@@ -305,27 +302,6 @@ export function Panel({
             </IconButton>
           )}
         </header>
-        )}
-        {back && (
-          <div class="k-panel-back">
-            <button type="button" data-panel-back onClick={back.go}>
-              <ChevronIcon dir="left" size="xs" /> {back.label}
-            </button>
-            {back.more?.length ? (
-              <IconButton
-                class="k-panel-tool"
-                label="More"
-                title="More"
-                data-panel-more
-                onClick={(e) => {
-                  const from = e.currentTarget;
-                  openMenu(menuBelow(from, true), back.more!, { from, end: true, label: back.label });
-                }}
-              >
-                <MoreIcon />
-              </IconButton>
-            ) : null}
-          </div>
         )}
         {lede && <div class="k-panel-lede">{lede}</div>}
         <div class={flush ? "k-panel-body is-flush" : "k-panel-body"} data-panel-body>

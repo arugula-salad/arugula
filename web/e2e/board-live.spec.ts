@@ -214,41 +214,50 @@ test.describe("on a computer", () => {
 test.describe("its lead", () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test("your own lead whose pane is here: Lead 🔒 in the agent panel, on its terminal, with Transcript too (#1520, #1617), and not in the title block (#1571)", async ({ page }, info) => {
+  test("your own lead whose pane is here: the board's one tab, Chat its channel and Agent its lead, live (#1520, Arugula #2387), and not in the title block (#1571)", async ({ page }, info) => {
     await openBoard(page, (pane) => ({ machine: "m_suite", machine_name: "suite-box", session: "Product Improvements", pane, at: 1 }));
     await expect(page.locator("[data-board-head]")).not.toContainText("suite-box");
     await expect(page.locator("[data-board-head]")).not.toContainText(/\blead\b/);
     const side = page.locator(".board-desk-side [data-kit=panel]");
-    // The board's channel first; ⇄ to its lead.
+    // The board's tab, on its channel; no switch beside it.
     await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("# Launch");
-    await side.locator("[data-panel-toggle]").click();
-    await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("Lead 🔒");
-    await expect(side.locator("[data-panel-toggle]")).toHaveText("⇄ channel");
-    // Its pane is here: the panel opens on its terminal, and shows its transcript too.
-    await expect(side.locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(side.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
+    // Chat is off on this page: the channel says so, and no terminal.
+    await expect(side.locator("[data-panel-body]")).toContainText("Rooms come with chat");
+    await expect(side.locator("[data-panel-terminal]")).toHaveCount(0);
+    // Agent: its lead, live in a well; Chat again, its channel.
+    await side.locator('[data-panel-view="agent"]').click();
+    await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("# Launch");
+    await expect(side.locator("[data-kit=well] [data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
     await page.screenshot({ path: info.outputPath("board-lead.png") });
-    await side.locator('[data-panel-view="transcript"]').click();
-    await expect(side.locator('[data-panel-view="transcript"]')).toHaveAttribute("aria-pressed", "true");
+    await side.locator('[data-panel-view="chat"]').click();
+    await expect(side.locator("[data-panel-terminal]")).toHaveCount(0);
   });
 
-  test("a lead whose pane isn't here, or a teammate's, is still the board's Lead 🔒 tab", async ({ page }) => {
+  test("a lead whose pane isn't here, or a teammate's: Agent says why", async ({ page }) => {
     // Its pane is gone from your machine.
     await openBoard(page, (pane) => ({ machine: "m_suite", machine_name: "suite-box", session: "lead", pane: pane + 1000, at: 1 }));
     const side = page.locator(".board-desk-side [data-kit=panel]");
-    await side.locator("[data-panel-toggle]").click();
-    await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("Lead 🔒");
+    await side.locator('[data-panel-view="agent"]').click();
+    await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("# Launch");
+    await expect(side.locator("[data-panel-agent-why]")).toBeVisible();
     // A teammate's machine, which this page doesn't reach.
     await openBoard(page, () => ({ machine: "m_team", machine_name: "jos-box", session: "Jo's lead", pane: 99_999, at: 1 }));
-    await side.locator("[data-panel-toggle]").click();
-    await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("Lead 🔒");
+    await side.locator('[data-panel-view="agent"]').click();
+    await expect(side.locator("[data-panel-agent-why]")).toBeVisible();
   });
 
-  test("a board no one leads has its channel alone, with no switch", async ({ page }) => {
+  test("a board no one leads: its row says so, and Agent says how it gets one (Arugula #2387)", async ({ page }) => {
     await openBoard(page);
     await expect(page.locator("[data-board-heading]")).toHaveText("Launch");
     const side = page.locator(".board-desk-side [data-kit=panel]");
     await expect(side.locator("[role=tab][aria-selected=true]")).toHaveText("# Launch");
-    await expect(side.locator("[data-panel-toggle]")).toHaveCount(0);
+    await expect(side.locator("[data-panel-head]")).toHaveAttribute("data-panel-head", "No lead yet");
+    await side.locator('[data-panel-view="agent"]').click();
+    await expect(side.locator("[data-panel-no-lead]")).toBeVisible();
+    // Ask your chief of staff: its tab.
+    await side.locator("[data-panel-no-lead-ask]").click();
+    await expect(side.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
   });
 });
 

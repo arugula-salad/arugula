@@ -1,7 +1,7 @@
 // A board's page and a card on a phone, under a finger (Arugula #1619, the
 // #1550 audit's batch 3): portrait 390×844 and landscape 844×390. The board's
-// side (Needs you, then the agent panel with the board's Lead 🔒 ⇄ # channel
-// tab) sits under the lanes and has a height of its own; the desk's chrome
+// side (Needs you, then the agent panel with the board's tab, Chat its
+// channel and Agent its lead) sits under the lanes and has a height of its own; the desk's chrome
 // before the board is the tab strip and the panes, no more; the card's
 // labels are sentence case, its Relations are the kit's, and its state is a
 // mark and a word; the top bar's ⌕ goes to the board by Go to… (#1611). On
@@ -149,7 +149,7 @@ test("a board's Lanes | Steps | Channel sit in a row under the top bar, each rea
   }
 });
 
-test("the board's Lead ⇄ channel panel has a height under the lanes, portrait and landscape, and a tap flips it", async ({ page }, info) => {
+test("the board's panel has a height under the lanes, portrait and landscape, and a tap flips Chat and Agent", async ({ page }, info) => {
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await openDesk(page);
@@ -161,15 +161,16 @@ test("the board's Lead ⇄ channel panel has a height under the lanes, portrait 
     expect(box.height, size.name).toBeGreaterThan(Math.min(size.height * 0.6, 280));
     const needs = (await side.locator("[data-needs-list]").boundingBox())!;
     expect(needs.y + needs.height).toBeLessThanOrEqual(box.y + 1);
-    // The board's tab is in front on its channel (#1617); a tap on ⇄ flips it to its lead, privately, and back.
+    // The board's tab is in front on its channel (#1617); a tap on Agent shows its lead, and Chat its channel again (Arugula #2387).
     const tabs = panel.locator("[role=tab]");
     await expect(tabs.nth(1)).toHaveText("# Product improvements");
     await page.screenshot({ path: info.outputPath(`board-side-${size.name}.png`) });
-    await panel.locator("[data-panel-toggle]").tap();
-    await expect(tabs.nth(1)).toHaveText("Lead 🔒");
-    expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
-    await panel.locator("[data-panel-toggle]").tap();
+    await panel.locator('[data-panel-view="agent"]').tap();
+    await expect(panel.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
     await expect(tabs.nth(1)).toHaveText("# Product improvements");
+    expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
+    await panel.locator('[data-panel-view="chat"]').tap();
+    await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
     // Collapsed, it's a bar across the column; a tap opens it again.
     await panel.locator("[data-panel-collapse]").tap();
     const bar = side.locator("[data-panel-open]");

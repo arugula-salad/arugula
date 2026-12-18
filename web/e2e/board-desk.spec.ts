@@ -124,7 +124,7 @@ test("collapsing the side hands its width to the board; opening it takes the wid
   expect(Math.abs(await width(".board-desk-main") - wide)).toBeLessThan(2);
 });
 
-test("the right third is the agent panel (#1520): ✦ alone until it's in front, and the board's one tab opening on # channel and flipping ⇄ Lead 🔒 (#1617); Also leads names its other boards", async ({ page }, info) => {
+test("the right third is the agent panel (#1520): one tab style, ✦ Chief of staff always named, and the board's one tab, Chat its channel and Agent its lead, with what else it leads (Arugula #2387)", async ({ page }, info) => {
   await openDesk(page);
   // The same lead (claude@dust on mch_dust) leads another board of the project.
   const other = { ...VIEW.board, id: "brd_0d02", title: "One Inbox" };
@@ -133,34 +133,30 @@ test("the right third is the agent panel (#1520): ✦ alone until it's in front,
   const side = page.locator(".board-desk-side");
   const tabs = side.locator("[data-kit=panel] [role=tab]");
   await expect(tabs).toHaveCount(2);
-  // ✦: an icon, named for the chief of staff.
-  await expect(tabs.first()).toHaveAttribute("aria-label", "Chief of staff");
-  await expect(tabs.first()).toHaveText("✦");
+  // The chief of staff's tab is named, whatever's in front.
+  await expect(tabs.first()).toHaveText("✦Chief of staff");
   // The board's tab, in front: its channel, its thread.
   await expect(tabs.nth(1)).toHaveText("# Product improvements");
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   await expect(side.locator("[data-needs-list]")).toBeVisible();
-  // ⇄ flips it to its lead, privately, with what else it leads; clicking the tab again flips it back.
-  const toggle = side.locator("[data-panel-toggle]");
-  await expect(toggle).toHaveText("⇄ lead");
-  await toggle.click();
-  await expect(tabs.nth(1)).toHaveText("Lead 🔒");
-  await expect(toggle).toHaveText("⇄ channel");
+  await expect(side.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
+  // No switch in the tab row; Agent is its lead, with what else it leads, and the tab stays.
+  await expect(side.locator("[data-panel-toggle]")).toHaveCount(0);
+  await side.locator('[data-panel-view="agent"]').click();
+  await expect(tabs.nth(1)).toHaveText("# Product improvements");
   await expect(side.locator("[data-panel-note]")).toHaveText("Also leads: One Inbox");
   await page.screenshot({ path: info.outputPath("board-panel-lead.png") });
-  await tabs.nth(1).click();
-  await expect(tabs.nth(1)).toHaveText("# Product improvements");
-  // ✦ the chief of staff, in front with its name; the board's tab stays, with no ×.
+  // The ⋯ on Chat has the lead, privately: Agent.
+  await side.locator('[data-panel-view="chat"]').click();
+  await side.locator("[data-panel-head-more]").click();
+  await page.getByRole("menuitem", { name: /^Message the lead privately/ }).click();
+  await expect(side.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
+  // The chief of staff in front; the board's tab stays, with no ×, and keeps its Agent.
   await tabs.first().click();
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
-  await expect(tabs.first()).toHaveText("✦Chief of staff");
   await expect(side.locator("[data-tab-x]")).toHaveCount(0);
-  // Another in front again, it's ✦ alone.
   await tabs.nth(1).click();
-  await expect(tabs.first()).toHaveText("✦");
-  // No key of its own (#1534): the switch is clicked.
-  const ids = await page.evaluate(() => (window as unknown as { __arugulaKeys(): string[] }).__arugulaKeys());
-  expect(ids.filter((k) => /toggle|channel/.test(k))).toEqual([]);
+  await expect(side.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
 });
 
 test("the red alert strip says how long main has been red, with a mark and an edge and no fill", async ({ page }) => {
@@ -623,7 +619,7 @@ test("an ask's link in the board's channel unfurls into the ask (#1581): answere
   await expect(receipt.locator("[data-row-title]")).toBeVisible();
   await expect(receipt.locator(".k-row-meta").first()).toBeVisible();
   expect((await receipt.boundingBox())!.width).toBeGreaterThan(200);
-  await side.locator("[data-panel-toggle]").click();
+  await side.locator('[data-panel-view="agent"]').click();
   await expect(page.locator('[data-needs-list] [data-need-item="ask_1"]')).toHaveCount(0);
   await expect(page.locator("[data-board-meta]")).not.toContainText("asks you");
 });

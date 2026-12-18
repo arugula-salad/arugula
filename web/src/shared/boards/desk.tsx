@@ -24,7 +24,7 @@ import { RoomBody } from "../chat/room";
 import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
-import { CHIEF_KEY, Panel, panelKey, usePanel, type PanelTarget } from "../kit/panel";
+import { CHIEF_KEY, Panel, panelKey, usePanel, type AgentTarget, type PanelTarget } from "../kit/panel";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
@@ -204,18 +204,16 @@ export function workerOf(r: BoardRow, board: string): PanelTarget | null {
   const w = liveSessions(r, waitingOf(r))[0];
   if (w?.kind !== "block" || !w.machine) return null;
   const pane = Number(String(w.pane).replace(/^%/, ""));
-  return { kind: "agent", role: "worker", machine: w.machine, pane: Number.isFinite(pane) ? pane : undefined, board, row: r.id, title: r.live && "number" in r.live ? `#${r.live.number}` : w.name };
+  // Its Chat: its issue's thread (Arugula #2387).
+  const room = r.pointer.kind === "issue" ? r.pointer.id : undefined;
+  return { kind: "agent", role: "worker", machine: w.machine, pane: Number.isFinite(pane) ? pane : undefined, board, row: r.id, title: r.live && "number" in r.live ? `#${r.live.number}` : w.name, room };
 }
 
-/** The board's right third under Needs you (#1520): the agent panel, with ✦ and the board's tab (# channel first, ⇄ Lead 🔒), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
-export function BoardSide({ view, id, phone, above, peek, onPeekClose, write: asked }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
+/** The board's right third under Needs you (#1520): the agent panel, with the chief of staff and the board's tab (its channel in Chat, its lead in Agent; Arugula #2387), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
+export function BoardSide({ view, id, phone, above, peek, onPeekClose, write }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
   const AgentPanel = usePanel();
-  // Opened to write in (a phone's Tell a board, #1819): the channel's box takes focus as it opens, once; ⇄ lets it go.
-  const [write, setWrite] = useState(!!asked);
   const b = view.board;
   const lead = b.lead;
-  // The channel first (#1617); ⇄ goes to the lead.
-  const [side, setSide] = useState<"lead" | "channel">("channel");
   // The other boards this lead leads: one session, so the same conversation on each.
   const [also, setAlso] = useState<string[]>([]);
   useEffect(() => {
@@ -227,18 +225,12 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose, write: as
     );
     return () => void (live = false);
   }, [b.project, lead?.session, lead?.machine]);
-  const leadT: PanelTarget | null = lead ? { kind: "agent", role: "lead", machine: lead.machine, session: lead.session, pane: lead.pane, board: b.id, title: b.title, label: "Lead 🔒", note: also.length ? `Also leads: ${also.join(", ")}` : undefined } : null;
-  const channelT: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}`, autofocus: write || undefined };
-  const board = side === "lead" && leadT ? leadT : channelT;
+  const leadT: AgentTarget | null = lead ? { kind: "agent", role: "lead", machine: lead.machine, session: lead.session, pane: lead.pane, board: b.id, title: b.title, note: also.length ? `Also leads: ${also.join(", ")}` : undefined } : null;
+  // Opened to write in (a phone's Tell a board, #1819): the channel's box takes focus as it opens.
+  const board: PanelTarget = { kind: "thread", room: b.id, title: `# ${b.title}`, autofocus: write || undefined, agent: leadT };
   const boardKey = panelKey(board);
   /** The tab in front: the board's (its key), a peeked worker's, or the chief of staff (undefined). */
   const [front, setFront] = useState<string | undefined>(boardKey);
-  const flip = () => {
-    const next = side === "lead" ? "channel" : "lead";
-    setSide(next);
-    setWrite(false);
-    setFront(panelKey(next === "lead" && leadT ? leadT : channelT));
-  };
   // A worker peeked comes to the front; let go, the board's tab is.
   const peekKey = peek ? panelKey(peek) : undefined;
   useEffect(() => setFront(peekKey ?? boardKey), [peekKey]);
@@ -255,9 +247,7 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose, write: as
       above={above}
       targets={[board, ...(peek ? [peek] : [])]}
       current={shown}
-      chiefIcon
-      toggle={leadT ? { key: boardKey, label: side === "lead" ? "channel" : "lead", title: side === "lead" ? `The board's channel, # ${b.title}` : "The lead, privately", run: flip } : undefined}
-      onPick={(k) => (k === CHIEF_KEY ? setFront(undefined) : k === boardKey && shown === boardKey && leadT ? flip() : setFront(k))}
+      onPick={(k) => setFront(k === CHIEF_KEY ? undefined : k)}
       onClose={peek ? (k) => k === peekKey && onPeekClose?.() : undefined}
     />
   );

@@ -508,7 +508,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
         {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
       </div>
       {AgentPanel && !pane && (author || byChief) && (
-        <AgentPanel project={project} targets={author ? [author] : []} current={tab?.doc === doc ? tab.key : author ? panelKey(author) : undefined} onPick={(key) => setTab({ doc, key })} chiefIcon folded />
+        <AgentPanel project={project} targets={author ? [author] : []} current={tab?.doc === doc ? tab.key : author ? panelKey(author) : undefined} onPick={(key) => setTab({ doc, key })} folded />
       )}
     </div>
   );

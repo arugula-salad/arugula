@@ -240,3 +240,16 @@
 .thread-to-label {
   color: var(--ink-dim);
 }
+
+/* The agent panel's thread row (Arugula #2387): its agents' cards in an overlay. */
+.thread-bots {
+  position: relative;
+}
+.thread-bots-pop {
+  position: absolute;
+  z-index: 3;
+  top: 100%;
+  right: 0;
+  width: min(340px, 86vw);
+  padding: 0;
+}

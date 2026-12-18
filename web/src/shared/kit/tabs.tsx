@@ -22,10 +22,6 @@ export interface TabItem {
   closes?: boolean;
   /** Something new or waiting on you is in it, and you haven't looked. */
   dot?: boolean;
-  /** Its icon alone: the title is its name and tooltip (the board's ✦, the chief of staff). */
-  bare?: boolean;
-  /** A control right after it (the board's ⇄ lead / channel). */
-  after?: ComponentChildren;
   /** A visitor, not one of the place's own (the agent panel's peeked agent): its title in italics. */
   peek?: boolean;
   /** F2 starts renaming it. */
@@ -112,10 +108,10 @@ export function Tabs({
               <RenameField title={t.title} renaming={t.renaming} />
             </span>
           ) : (
-            <button key={t.id} type="button" class={cls} role="tab" data-tab={t.id} aria-selected={on} aria-label={t.bare ? t.title : undefined} title={t.bare ? t.title : undefined} tabIndex={on ? 0 : -1} onClick={() => onPick(t.id)} onKeyDown={(e) => key(e, i)} {...t.attrs}>
+            <button key={t.id} type="button" class={cls} role="tab" data-tab={t.id} aria-selected={on} tabIndex={on ? 0 : -1} onClick={() => onPick(t.id)} onKeyDown={(e) => key(e, i)} {...t.attrs}>
               {t.icon}
               {t.mark && <Mark state={t.mark} />}
-              {!t.bare && <span class="k-tab-title">{t.title}</span>}
+              <span class="k-tab-title">{t.title}</span>
               {t.count ? <span class="m-meta">{t.count}</span> : null}
               {t.dot && <span class="k-pane-dot" aria-label="New" data-tab-dot />}
               {t.extra}
@@ -140,7 +136,6 @@ export function Tabs({
       })}
       {marker !== undefined && marker !== null && marker >= tabs.length ? <span class="k-tab-marker" aria-hidden="true" /> : null}
       </div>
-      {tabs.map((t) => (t.after ? <span key={`${t.id}-after`} class="k-tab-after">{t.after}</span> : null))}
     </div>
   );
 }

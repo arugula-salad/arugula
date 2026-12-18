@@ -1,8 +1,8 @@
 // The agent panel's boxes (Arugula #1555, #1556), on a board (its lead) and
-// on the Overview (a peeked worker): in the Terminal view only the
-// terminal's own scrollback scrolls, not the page, the panel's body or the
-// terminal's slot; the terminal fits its slot, its pane taking that size;
-// the Transcript fills the same box; and the tab row never scrolls.
+// on the Overview (a peeked worker): in Agent only the terminal's own
+// scrollback scrolls, not the page, the panel's body or the terminal's
+// slot; the terminal fits its slot, its pane taking that size (Arugula
+// #2388); Chat fills the same box; and the tab row never scrolls.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { panes, reset } from "./helpers";
@@ -36,18 +36,18 @@ async function boardLedBy(page: Page, pane: number): Promise<Locator> {
   const board = { id: B, project: P, title: "Launch", created_by: "acct_a", created_at: 1, updated_at: 1, goal: "", done_note: "", closed_by: "", progress: { done: 0, total: 0, proven: 0, review: 0, doing: 0 }, lead };
   await page.route(new RegExp(`/api/boards/${B}$`), (r) => r.fulfill({ json: { board, zones: [], groups: [], docs: [] } }));
   await page.goto(`/p/${P}/boards/${B}`);
-  // The board's channel is in front (#1617): ⇄ to its lead.
+  // The board's channel is in front (#1617): Agent is its lead (Arugula #2387).
   const panel = page.locator(".board-desk-side [data-kit=panel]");
-  await panel.locator("[data-panel-toggle]").click();
+  await panel.locator('[data-panel-view="agent"]').click();
   return panel;
 }
 
-/** What overflows: each box from the terminal (or the transcript) up to the page, and the tab row. */
+/** What overflows: each box from the terminal (or Chat) up to the page, and the tab row. */
 const overflows = (panel: Locator) =>
   panel.evaluate((p) => {
     const out: string[] = [];
-    const from = p.querySelector("[data-panel-terminal] .xterm") ?? p.querySelector("[data-panel-transcript]");
-    // The panel's body is the transcript's one scroller; a terminal's is its own.
+    const from = p.querySelector("[data-panel-terminal] .xterm") ?? p.querySelector("[data-panel-room], [data-panel-no-room], [data-panel-chat-off]");
+    // The panel's body is Chat's one scroller; a terminal's is its own.
     const scroller = p.querySelector("[data-panel-terminal]") ? null : p.querySelector("[data-panel-body]");
     for (let el = from?.parentElement ?? null; el; el = el.parentElement) {
       if (el === scroller) continue;
@@ -79,9 +79,9 @@ const screenOf = (page: Page, pane: number) => page.evaluate(async (p) => (await
 /** Where the terminal's own scrollbar is: its slider's top. */
 const slider = (panel: Locator) => panel.evaluate((p) => p.querySelector<HTMLElement>("[data-panel-terminal] .xterm .scrollbar.vertical .slider")?.offsetTop ?? -1);
 
-/** Terminal, then Transcript: one scroller each, the terminal fitted and its pane that size, the wheel over its text scrolling it, the page still. */
+/** Agent, then Chat: one scroller each, the terminal fitted and its pane that size, the wheel over its text scrolling it, the page still. */
 async function oneScroller(page: Page, panel: Locator, pane: number, shot: string) {
-  await panel.locator('[data-panel-view="terminal"]').click();
+  await panel.locator('[data-panel-view="agent"]').click();
   await expect(panel.locator("[data-panel-terminal] .xterm")).toBeVisible({ timeout: 20_000 });
   // The head names its machine; the terminal's frame doesn't again (#1572).
   await expect(panel.locator(".k-well-label")).toHaveCount(0);
@@ -107,8 +107,8 @@ async function oneScroller(page: Page, panel: Locator, pane: number, shot: strin
   await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
   await page.mouse.wheel(0, -600);
   await expect.poll(() => slider(panel)).toBeLessThan(before);
-  await panel.locator('[data-panel-view="transcript"]').click();
-  await expect(panel.locator("[data-panel-transcript]")).toBeVisible();
+  await panel.locator('[data-panel-view="chat"]').click();
+  await expect(panel.locator("[data-panel-room], [data-panel-no-room], [data-panel-chat-off]")).toBeVisible();
   await expect.poll(() => overflows(panel)).toEqual([]);
 }
 
@@ -116,7 +116,7 @@ for (const width of [1440, 1200]) {
   test(`a board's lead at ${width}×900: one scroller, the terminal fitted; no scrollbar in the tab row`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     const { panel, pane } = await ledBoard(page);
-    await expect(panel.locator("[role=tab][aria-selected=true]")).toHaveText("Lead 🔒");
+    await expect(panel.locator("[role=tab][aria-selected=true]")).toHaveText("# Launch");
     await oneScroller(page, panel, pane, info.outputPath(`board-${width}.png`));
   });
 
@@ -158,7 +158,7 @@ test("a board's lead: narrow, then wide, then narrow, the window in front sizes 
   });
   const front = (p: Page, on: boolean) => p.evaluate((on) => (window as unknown as { front: (on: boolean) => void }).front(on), on);
   const terminal = async (panel: Locator) => {
-    await panel.locator('[data-panel-view="terminal"]').click();
+    await panel.locator('[data-panel-view="agent"]').click();
     await expect(panel.locator("[data-panel-terminal] .xterm")).toBeVisible({ timeout: 20_000 });
   };
 

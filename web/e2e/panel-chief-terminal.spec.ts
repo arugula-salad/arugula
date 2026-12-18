@@ -1,12 +1,11 @@
-// The chief of staff's Terminal in the agent panel (Arugula #2388), on the
+// The chief of staff's Agent in the agent panel (Arugula #2388, #2387), on the
 // Overview's fixture (./overview-fixture.ts), where its machine `m_suite`
 // is the suite's daemon, reached by the app's own client as another
 // machine is. Control names the staff room's lead by its session alone, no
 // pane, so the page finds its pane by its title, in a tab group it shares
-// with other Claude Code terminals. Terminal draws the lead's own TUI,
-// never a neighbour's, and holds one link while it's open; a chief of staff
-// that is an agent block has no screen, so its tab offers no Terminal,
-// whatever runs beside it.
+// with other Claude Code terminals. Agent draws the lead's own TUI, never a
+// neighbour's, and holds one link while it's open; a chief of staff that is
+// an agent block is its block's own view, whatever runs beside it.
 import {
   chmodSync,
   mkdirSync,
@@ -133,7 +132,7 @@ async function twoInOneGroup(page: Page): Promise<[number, number]> {
   return [term, next];
 }
 
-test("a chief of staff in a terminal beside another Claude Code terminal: Terminal draws its own TUI, on one link (Arugula #2388)", async ({
+test("a chief of staff in a terminal beside another Claude Code terminal: Agent draws its own TUI, on one link (Arugula #2388)", async ({
   page,
 }) => {
   await staffRoomOn(page, null, ({ host }) => ({
@@ -162,10 +161,10 @@ test("a chief of staff in a terminal beside another Claude Code terminal: Termin
       [chief, "Chief of staff · tidy up", "agent"],
     ]);
   await expect(panel(page).locator("[data-panel-view]")).toHaveText(
-    ["Chat", "Terminal"],
+    ["Chat", "Agent"],
     { timeout: 20_000 },
   );
-  await panel(page).locator('[data-panel-view="terminal"]').click();
+  await panel(page).locator('[data-panel-view="agent"]').click();
   const well = panel(page).locator("[data-kit=well] [data-panel-terminal]");
   await expect(well).toHaveAttribute("data-panel-terminal", String(chief));
   await expect(well.locator(`[data-live-slot="${chief}"] .xterm`)).toBeVisible({
@@ -204,7 +203,7 @@ test("a chief of staff in a terminal beside another Claude Code terminal: Termin
   expect(await shown(page, chief)).not.toContain("NEIGHBOUR-TUI");
 });
 
-test("a chief of staff that is an agent block, in a tab group with a Claude Code terminal, offers no Terminal (Arugula #2388, #1793)", async ({
+test("a chief of staff that is an agent block, in a tab group with a Claude Code terminal: Agent is its own block, never the terminal (Arugula #2388, #2387)", async ({
   page,
 }) => {
   await staffRoomOn(page, null, ({ host }) => ({
@@ -252,7 +251,11 @@ test("a chief of staff that is an agent block, in a tab group with a Claude Code
       [block, "agent"],
     ]);
   await expect(panel(page).locator('[data-ov-staff="dm_cos"]')).toBeVisible();
-  await page.waitForTimeout(1_000);
-  await expect(panel(page).locator("[data-panel-view]")).toHaveCount(0);
-  await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
+  await panel(page).locator('[data-panel-view="agent"]').click();
+  const well = panel(page).locator("[data-kit=well] [data-panel-terminal]");
+  await expect(well).toHaveAttribute("data-panel-terminal", String(block));
+  await expect(well.locator(".agent .agent-composer")).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(well.locator(".xterm")).toHaveCount(0);
 });

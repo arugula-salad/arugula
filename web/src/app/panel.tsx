@@ -3,40 +3,40 @@
 // A place reaches it through `usePanel()`; the Overview draws it in its
 // right third, below Needs you.
 //
+// Every tab is Chat or Agent (Arugula #2387, #2388), flipped in its row
+// (`v`), and keeps each: Agent and back is where chat was, its thread too.
+//
 // - The chief of staff is always the first tab: the reader's staff room
-//   with its own agents (#1275), its messages and its box: Chat, and
-//   Terminal where its lead runs in a terminal (an agent block has none,
-//   #1793). Its head says where it runs and whether a message is heard now
-//   (#1342); while it's asleep or no session leads it, the room offers to
-//   run it elsewhere (#1453, #1472), and while it runs, Restart is in its ⋯
-//   (#1500, #1793); with no room yet, Start (#1341, ./panel-staff.tsx).
-// - An agent's tab is its session: its transcript, drawn as its agent
-//   block draws it (AgentLog, #1793), read from its machine through the
-//   page's own connection while the tab is open, never through control
-//   (#1271): an agent block's state; Claude Code in a terminal, its
-//   conversation, read from its transcript file (#1591), never its screen;
-//   a terminal's shell, its last lines in a well. Terminal (`v`) shows the pane itself, live, in a well: only a
-//   terminal's, as an agent block runs its agent with no screen. It stays
-//   where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
-//   agent block's call, a terminal typed with Enter, a
-//   cloud workspace's session in its thread; Silence and Stop sit beside
-//   it, and an agent block's Restart (#2289). A teammate's session, or one on a machine this page doesn't reach,
-//   is read only, and says why. A session that ended is its transcript,
-//   read only, ending in when it ended; on a to-do of the reader's, the
-//   line says Done carries on with their note, over the note (checked for
+//   with its own agents (#1275), its messages and its box. Its row says
+//   where it runs and whether a message is heard now (#1342); while it's
+//   asleep or no session leads it, the room offers to run it elsewhere
+//   (#1453, #1472), and while it runs, Restart is in its ⋯ (#1500, #1793);
+//   with no room yet, Start (#1341, ./panel-staff.tsx).
+// - A room with its agent (a board's channel and its lead) is one tab:
+//   Chat is the room, Agent its lead; with no lead, Agent says so.
+// - An agent's tab is its session; Chat is its room where it has one (its
+//   issue's thread).
+// - Agent is the agent itself, live in a well as Machines draws it, read
+//   from its machine through the page's own connection, never through
+//   control (#1271): an agent block's own view (its turns, permission
+//   cards, queue with Send now, box and Stop), a terminal's screen fitted
+//   to the panel (#1555); a cloud workspace's from its box, else its last
+//   answer. An agent block's Restart (#2289) is in the row, Silence in the
+//   ⋯. A teammate's session is watched, not typed into, and says so. A
+//   session that ended is read only; on a to-do of the reader's, the line
+//   says Done carries on with their note, over the note (checked for
 //   secrets as it's typed) and Done or Can't: answered, the to-do (`POST
-//   /api/inbox/{prp}`) wakes its conversation on its machine with the note,
-//   and the foot is the row's receipt, read from its record (#1462).
-// - A thread's tab is a chat room (a board's thread, an issue's), or one
-//   message's reply thread in it.
+//   /api/inbox/{prp}`) wakes its conversation on its machine with the
+//   note, and the foot is the row's receipt, read from its record (#1462).
 //
 // In any room here, "N replies" and "Reply in thread" open the thread in
-// the panel, over its room, which keeps its place: the one Back (or Esc)
-// returns to it, and its ⋯ has Follow. The page's address doesn't change and nothing opens in Chat.
+// the panel, over its room, which keeps its place: its row has Back to
+// chat (and Esc), its agents and Follow. The page's address doesn't change
+// and nothing opens in Chat.
 
 import type { ComponentChildren } from "preact";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import type { ChatRoom, InboxItem, PaneConversation, SessionView } from "../shared/proto";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ChatRoom, InboxItem, SessionView } from "../shared/proto";
 import { agentName, rungOf } from "../shared/agent-name";
 import { chiefMark, type ChiefLive } from "../shared/chief-of-staff";
 import { boards } from "../shared/boards/store";
@@ -46,13 +46,13 @@ import { RoomBody } from "../shared/chat/room";
 import { CallBar, CallButton, CallLive, callOn, useInCall } from "../shared/chat/call-bar";
 import { call, saidOf } from "../shared/chat/session-card";
 import { TodoAnswer } from "../shared/chat/todo-answer";
-import { followThread, followingThread, ThreadPanel } from "../shared/chat/thread-panel";
+import { ThreadPanel } from "../shared/chat/thread-panel";
 import { Button } from "../shared/kit/button";
 import { pastedName } from "../shared/chat/files";
 import { upload } from "../shared/chat/files-upload";
 import { Composer } from "../shared/kit/composer";
 import { receiptLine, type Receipt } from "../shared/kit/need-row";
-import { CHIEF_KEY, Panel, PanelNote, panelKey, chiefTarget, type AgentPanelProps, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
+import { CHIEF_KEY, Panel, PanelNote, panelKey, chiefTarget, type AgentPanelProps, type AgentTarget, type PanelHead, type PanelTarget, type PanelView } from "../shared/kit/panel";
 import type { State } from "../shared/kit/state-mark";
 import type { TabItem } from "../shared/kit/tabs";
 import { Well } from "../shared/kit/well";
@@ -64,12 +64,10 @@ import { lastLines } from "../shared/transcript";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { useBackCloses } from "../shared/ui/back-closes";
 import type { MenuItem } from "../shared/ui/menu";
+import { IconButton, ReloadIcon } from "../shared/ui/icons";
 import type { Fleet, FleetPane } from "../shell/fleet";
 import { activityOf, kindOf, shortHost } from "../shell/fleet-model";
 import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from "../shell/fleet-overview";
-import { store } from "../shell/upload";
-import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
-import { newestOwn, QueuedLines, type AgentState } from "../shell/blocks/agent";
 import { answerItem, useProjectInbox } from "../platform/inbox";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { session } from "../platform/session";
@@ -83,11 +81,9 @@ import { NeedsYou } from "./needs-list";
 /** The chief of staff's tab, which `onPick` is given for it. */
 export const CHIEF = CHIEF_KEY;
 
-/** How often an open agent's tab reads its lines again. */
-const LINES_EVERY_MS = 3000;
 /** How often a cloud workspace's session is read again. */
 const HOSTED_EVERY_MS = 5000;
-/** How many of its last lines a transcript shows. */
+/** How many of its last lines a parked session's last answer shows. */
 const LINES = 400;
 
 const enc = encodeURIComponent;
@@ -107,12 +103,8 @@ interface Shown {
   body: ComponentChildren;
   foot?: ComponentChildren;
   lede?: ComponentChildren;
-  over?: ComponentChildren;
-  back?: { label: string; go: () => void };
-  flush?: boolean;
-  view?: PanelView;
-  onView?: (v: PanelView) => void;
-  views?: readonly PanelView[];
+  /** Its buttons in the row, before its ⋯ (Restart). */
+  tools?: ComponentChildren;
   more?: MenuItem[];
 }
 
@@ -174,7 +166,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
 }
 
 /** The panel over `fleet`: the chief of staff, then `targets`. */
-export function AgentPanel({ project, above, targets, current, onPick, onClose, folded, chiefIcon, toggle, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
+export function AgentPanel({ project, above, targets, current, onPick, onClose, folded, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
   // The project's characters (Arugula #1908): its tabs and its sessions' names.
@@ -193,56 +185,74 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   const target = current ? tabbed.find((t) => panelKey(t) === current) : undefined;
   const key = target ? panelKey(target) : CHIEF;
 
-  // A room's "N replies" opens its thread here, over the room: by tab, the
-  // thread open in it (null: the room), else the target's own.
-  const [drill, setDrill] = useState<{ key: string; parent: number | null } | null>(null);
-  const [view, setView] = useState<{ key: string; view: PanelView } | null>(null);
-  // Undefined until picked on this tab: each tab says what it opens on.
-  const viewOf = view?.key === key ? view.view : undefined;
-  const pickView = (v: PanelView) => setView({ key, view: v });
+  // Each tab keeps what it shows, Chat or Agent, and the thread open in its
+  // room (a room's "N replies" opens it here, over the room), apart: Agent
+  // and back is where chat was (Arugula #2387, #2388). Undefined until
+  // picked on a tab: each tab says what it opens on.
+  const [views, setViews] = useState<Record<string, PanelView>>({});
+  const [drills, setDrills] = useState<Record<string, number | null>>({});
+  const pickView = (v: PanelView) => setViews((had) => ({ ...had, [key]: v }));
+  const setDrill = (parent: number | null) => setDrills((had) => ({ ...had, [key]: parent }));
 
-  const chief = useChief(target === undefined, place, viewOf, pickView);
-  const agent = useAgent(target?.kind === "agent" ? target : null, place, viewOf, pickView);
-  const thread = useThread(target?.kind === "thread" ? target : null);
-  const room = target === undefined ? chief.room : target.kind === "thread" ? thread.room : null;
-  const parent = drill?.key === key ? drill.parent : target?.kind === "thread" ? (target.parent ?? null) : null;
+  const chief = useChief(target === undefined, place);
+  // The tab's agent: the chief of staff's lead, an agent's own, or a room's
+  // (a board's lead; null, a board with none).
+  const agentT = target === undefined ? chief.agent : target.kind === "agent" ? target : (target.agent ?? null);
+  const agent = useAgent(agentT, place);
+  // The tab's room: the chief of staff's, a room's, else an agent's own (its issue's thread).
+  const roomT = target?.kind === "thread" ? target : target?.kind === "agent" && target.room ? ({ kind: "thread", room: target.room, title: target.title ?? "its room" } as const) : null;
+  const thread = useThread(roomT);
+  const room = target === undefined ? chief.room : thread.room;
+  // A room alone (an issue's thread) has no agent to flip to; every other tab has both.
+  const both = target === undefined || target.kind === "agent" || target.agent !== undefined;
+  const view: PanelView = both ? (views[key] ?? (target?.kind === "agent" ? "agent" : "chat")) : "chat";
+  const onAgent = view === "agent";
+  const parent = key in drills ? (drills[key] ?? null) : target?.kind === "thread" ? (target.parent ?? null) : null;
   // On a phone, Back shuts a thread opened here before it leaves the page (Arugula #1609).
-  useBackCloses(usePhone() && !!room && drill?.key === key && drill.parent !== null, () => setDrill({ key, parent: null }));
-  const shown: Shown = target === undefined ? chief.shown : target.kind === "agent" ? agent : thread.shown;
+  useBackCloses(usePhone() && !!room && !onAgent && parent !== null && key in drills, () => setDrill(null));
 
   // The room's nav, with its threads opening here.
-  const nav = useMemo<ChatNav>(() => ({ ...api.nav, openRoom: (id, msg, t) => (room && id === room.id && t !== undefined ? setDrill({ key, parent: t }) : api.nav.openRoom(id, msg, t)) }), [api.nav, key, room?.id]);
+  const nav = useMemo<ChatNav>(() => ({ ...api.nav, openRoom: (id, msg, t) => (room && id === room.id && t !== undefined ? (setDrill(t), pickView("chat")) : api.nav.openRoom(id, msg, t)) }), [api.nav, key, room?.id]);
   const here = useMemo(() => ({ ...api, nav }), [api, nav]);
   const over =
-    room && parent !== null ? (
+    room && parent !== null && !onAgent ? (
       <PlatformApiContext.Provider value={here}>
-        <ThreadPanel key={`${room.id}/${parent}`} store={chat} room={room} parent={parent} phone={false} inPanel close={() => setDrill({ key, parent: null })} />
+        <ThreadPanel key={`${room.id}/${parent}`} store={chat} room={room} parent={parent} phone={false} inPanel close={() => setDrill(null)} />
       </PlatformApiContext.Provider>
     ) : undefined;
 
   const tabs: TabItem[] = [
-    // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617); with `chiefIcon`, alone while another tab is in front.
+    // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617).
     // Only the chief of staff's has a view yet, so the strip is its tab alone.
-    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span>, bare: chiefIcon && key !== CHIEF })),
+    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span> })),
     ...tabbed.map((t) => {
-      // The place's own tab (named, or with its switch) stays; a visitor is in italics, with its ×.
-      const peek = !(t.kind === "agent" ? t.label : toggle?.key === panelKey(t));
+      // The place's own tab (named, or a room with its agent) stays; a visitor is in italics, with its ×.
+      const peek = !(t.kind === "agent" ? t.label : t.agent !== undefined);
       return {
         id: panelKey(t),
         title: t.kind === "agent" ? (t.label ?? agentName({ role: t.role, title: t.title, session: t.session, machine: hostName(t.machine) ?? null })) : t.title,
         closes: !!onClose && peek,
         peek,
-        after:
-          toggle?.key === panelKey(t) ? (
-            <button type="button" class="k-button is-plain m-meta" title={toggle.title} data-panel-toggle onClick={toggle.run}>
-              ⇄ {toggle.label}
-            </button>
-          ) : undefined,
       };
     }),
   ];
-  const note = target?.kind === "agent" && target.note ? <p class="m-meta" data-panel-note>{target.note}</p> : null;
-  // A room's call (Arugula #1921): its 📞 in the head, its bar under it;
+  // Who the row says: the tab's agent, the chief of staff as it stands, a board with no lead, or the room alone.
+  const head: PanelHead = target === undefined ? chief.head : agentT ? agent.head : target.kind === "thread" && target.agent === null ? { name: "No lead yet", rung: "lead", word: "nobody leads it", status: "none" } : thread.shown.head;
+  const chatBody =
+    target === undefined ? (
+      chief.body
+    ) : roomT ? (
+      thread.shown.body
+    ) : (
+      <PanelNote data-panel-no-room>It has no room of its own here: Agent is where you reach it.</PanelNote>
+    );
+  const agentBody = agentT ? agent.body : target === undefined ? chief.start : <NoLead toChief={() => onPick?.(CHIEF)} />;
+  const note = agentT?.note && (onAgent || target?.kind === "agent") ? <p class="m-meta" data-panel-note>{agentT.note}</p> : null;
+  const lede = onAgent ? agent.lede : target === undefined ? chief.lede : undefined;
+  // A board's lead, privately: its own composer, in Agent (Arugula #2387's choice 3).
+  const privately: MenuItem | null = target?.kind === "thread" && agentT && !onAgent ? { label: "Message the lead privately", hint: "Its own box, in Agent", run: () => pickView("agent") } : null;
+  const more = [...(target === undefined ? chief.more : []), ...(agentT ? (agent.more ?? []) : []), ...(privately ? [privately] : [])];
+  // A room's call (Arugula #1921): its call button in the row, its bar under it;
   // when others are on it and you aren't, who and Join (Arugula #2216).
   const inCall = useInCall(room?.id);
   const callBar = !room ? null : inCall ? <CallBar room={room.id} /> : callOn(room.call) > 0 ? <CallLive room={room.id} now={room.call} /> : null;
@@ -254,36 +264,45 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       onPick={(id) => onPick?.(id)}
       onClose={onClose}
       above={above}
-      head={shown.head}
-      view={shown.view}
-      onView={shown.onView}
-      views={shown.views}
-      more={shown.more}
-      tools={room?.call ? <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" /> : undefined}
+      head={head}
+      view={both ? view : undefined}
+      onView={both ? pickView : undefined}
+      more={more.length ? more : undefined}
+      tools={
+        <>
+          {onAgent && agent.tools}
+          {room?.call && <CallButton room={room.id} now={room.call} keyed={false} class="k-panel-tool" />}
+        </>
+      }
       floors={surfacesFor().floor}
-      lede={note || shown.lede || callBar ? (
+      lede={note || lede || callBar ? (
         <>
           {note}
           {callBar}
-          {shown.lede}
+          {lede}
         </>
       ) : undefined}
-      back={over ? { label: `Back to ${shown.head.name}`, go: () => setDrill({ key, parent: null }), more: room && parent !== null ? threadMore(room.id, parent) : undefined } : undefined}
+      back={over ? () => setDrill(null) : undefined}
       over={over}
-      flush={shown.flush}
-      foot={shown.foot}
+      flush={!onAgent && !!room}
+      foot={onAgent ? agent.foot : undefined}
       folded={folded}
     >
-      <PlatformApiContext.Provider value={here}>{shown.body}</PlatformApiContext.Provider>
+      <PlatformApiContext.Provider value={here}>{onAgent ? agentBody : chatBody}</PlatformApiContext.Provider>
     </Panel>
   );
 }
 
-/** A thread's ⋯ in the panel: Follow, or stop, once it has loaded. */
-function threadMore(room: string, parent: number): MenuItem[] | undefined {
-  const on = followingThread(chat, room, parent);
-  if (on === undefined) return undefined;
-  return [{ label: on ? "Stop following" : "Follow", hint: on ? "You hear its replies" : "Hear its replies", run: () => void followThread(chat, room, parent).catch(() => {}) }];
+/** A board with no lead, in Agent: why, and the way to one. */
+function NoLead({ toChief }: { toChief: () => void }) {
+  return (
+    <PanelNote data-panel-no-lead>
+      No session leads this board yet. An agent leads it once it takes the lead; your chief of staff can start one.{" "}
+      <Button data-panel-no-lead-ask onClick={toChief}>
+        Ask your chief of staff
+      </Button>
+    </PanelNote>
+  );
 }
 
 /** How a lead stands, as chat says it (shared/chief-of-staff.ts). */
@@ -333,34 +352,33 @@ export function chiefLiveOf(project: string, projectName?: (id: string) => strin
   return chiefFleet ? liveOf(chiefLead(chiefFleet, project, projectName).at) : undefined;
 }
 
-/** A pane's terminal, live, in a well: unlabelled, as the panel's head names its machine (#1572). */
+/** A pane, live, in a well, as Machines draws it (`LiveWork`): an agent
+ * block's own view, a terminal's screen fitted to the panel (#1555).
+ * Unlabelled, as the panel's row names its machine (#1572). */
 function TerminalWell({ machine, pane, watch }: { machine: string; pane: number; watch?: boolean }) {
   const { LiveWork } = usePlatformApi();
   return (
     <Well>
-      <div data-panel-terminal={pane}>{LiveWork ? <LiveWork machine={machine} pane={String(pane)} watch={watch} /> : <p>This page doesn't draw terminals.</p>}</div>
+      <div data-panel-terminal={pane}>{LiveWork ? <LiveWork machine={machine} pane={String(pane)} watch={watch} /> : <p>This page doesn't draw agents.</p>}</div>
     </Well>
   );
 }
 
-/** The chief of staff's tab: its room, or Start. */
-function useChief(on: boolean, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): { shown: Shown; room: ChatRoom | null } {
-  // Its room first: it's where you talk to it.
-  const view = picked ?? "chat";
+/** The chief of staff's tab: its room (Chat), its lead (Agent), or Start. */
+function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: PanelHead; body: ComponentChildren; lede?: ComponentChildren; more: MenuItem[]; agent: AgentTarget | null; start: ComponentChildren } {
   const { fleet, project, hostedIn, workspaceOf } = place;
   const { projectName } = usePlatformApi();
   const { r, lead, personal, at } = chiefLead(fleet, project, projectName, on);
   const head = chiefHead(at);
   const pane = lead?.peek.lead;
-  // Its terminal where it runs in one: started as an agent block, it has
-  // none to show (#1793).
-  const block = pane && fleet.panes.find((p) => p.host === pane.host && p.id === pane.id)?.info.type === "agent";
-  const term = on && pane && !block && surfacesFor().terminal ? { machine: pane.machine ?? pane.host, pane: pane.id } : null;
+  // Its lead's pane, which Agent draws: an agent block's own view, or the terminal it runs in.
+  const agent: AgentTarget | null = on && pane ? { kind: "agent", role: "lead", machine: pane.machine ?? pane.host, pane: pane.id, title: head.name } : null;
   const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
   const voice = useStaffVoice(project);
   const grants = useStaffGrants(project, fleet, hostedIn, runs);
-  if (!on) return { shown: { head, body: null }, room: null };
+  const none = { room: null, head, more: [], agent: null };
+  if (!on) return { ...none, body: null, start: null };
   if (!r) {
     // A personal project's home is the reader's own, and needs no team's
     // chat (Arugula #1935): Start, chat on or off.
@@ -372,41 +390,37 @@ function useChief(on: boolean, place: Place, picked: PanelView | undefined, setV
       ) : (
         <PanelNote data-panel-chat-off>Your chief of staff talks with you in a room, and rooms come with chat, which is off for you. You turn it on in Settings › You › Preferences.</PanelNote>
       );
-    return { shown: { head, body }, room: null };
+    return { ...none, body, start: body };
   }
   const why = r.lead
     ? `What you write here goes to ${agentName({ session: r.lead.session, machine: r.lead.machine_name })} on ${r.lead.machine_name || "its machine"}. Only you and your agents read it.`
     : "No session leads this room yet, so what you write waits here. Only you and your agents read it.";
-  const lede =
+  const move =
     (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} />
-    ) : restart.card || voice.card || grants.card ? (
+    ) : null;
+  const lede =
+    move ??
+    (restart.card || voice.card || grants.card ? (
       <>
         {restart.card}
         {voice.card}
         {grants.card}
       </>
-    ) : null;
-  const more = [restart.item, voice.item, grants.item].filter((i): i is MenuItem => !!i);
-  const terminal = term && view === "terminal";
+    ) : null);
   return {
     room: r,
-    shown: {
-      head,
-      lede,
-      more: more.length ? more : undefined,
-      flush: !terminal,
-      view: term ? view : undefined,
-      onView: term ? setView : undefined,
-      views: ["chat", "terminal"],
-      body: terminal ? (
-        <TerminalWell machine={term.machine} pane={term.pane} />
-      ) : (
-        <div class="chat-thread" data-ov-staff={r.id}>
-          <RoomBody key={r.id} room={r} phone={false} embedded target={head.machine ? `staff room · ${head.machine}` : "staff room"} name="Chief of staff" empty={{ title: "Nothing said to your chief of staff yet.", why }} />
-        </div>
-      ),
-    },
+    head,
+    lede,
+    more: [restart.item, voice.item, grants.item].filter((i): i is MenuItem => !!i),
+    agent,
+    // Nothing runs it (Arugula #2387's choice 1): Agent says so, with the way to run it.
+    start: move ?? <PanelNote data-panel-no-agent>Your chief of staff runs in no pane this page sees.</PanelNote>,
+    body: (
+      <div class="chat-thread" data-ov-staff={r.id}>
+        <RoomBody key={r.id} room={r} phone={false} embedded target={head.machine ? `staff room · ${head.machine}` : "staff room"} name="Chief of staff" empty={{ title: "Nothing said to your chief of staff yet.", why }} />
+      </div>
+    ),
   };
 }
 
@@ -441,13 +455,12 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
   );
   const head: PanelHead = { name: t?.title ?? "", rung: t?.parent !== undefined ? "thread" : "room", person: true };
   if (!t) return { shown: { head, body: null }, room: null };
-  if (chat.on === false) return { shown: { head, body: <PanelNote>Rooms come with chat, which is off for you. You turn it on in Settings › You › Preferences.</PanelNote> }, room: null };
+  if (chat.on === false) return { shown: { head, body: <PanelNote data-panel-chat-off>Rooms come with chat, which is off for you. You turn it on in Settings › You › Preferences.</PanelNote> }, room: null };
   if (!room) return { shown: { head, body: <p class="dim">{opened?.error ? `The room didn't load: ${opened.error}` : "Loading the room…"}</p> }, room: null };
   return {
     room,
     shown: {
       head,
-      flush: true,
       body: (
         <div class="chat-thread" data-panel-room={room.id}>
           <RoomBody key={room.id} room={room} phone={false} embedded autofocus={t.autofocus} target={`room · ${t.title}`} name={t.title} empty={{ title: "Nothing said here yet.", why: "Everyone in the project reads it. Write @name to notify someone." }} />
@@ -457,37 +470,13 @@ function useThread(t: Extract<PanelTarget, { kind: "thread" }> | null): { shown:
   };
 }
 
-/** How near the bottom counts as at it, in pixels. */
-const AT_END_PX = 24;
-
-/** A transcript that opens at its newest line and follows it as it grows,
- * while you're at the bottom: scrolled up, it stays where you are (#1591).
- * It follows its size, so a tool call opened at the bottom keeps it there. */
-function Tail({ children }: { children: ComponentChildren }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const atEnd = useRef(true);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const box = el?.closest<HTMLElement>("[data-panel-body]");
-    if (!el || !box) return;
-    const on = () => (atEnd.current = box.scrollHeight - box.scrollTop - box.clientHeight <= AT_END_PX);
-    const follow = () => {
-      if (atEnd.current) box.scrollTop = box.scrollHeight;
-    };
-    follow();
-    box.addEventListener("scroll", on, { passive: true });
-    const grows = new ResizeObserver(follow);
-    grows.observe(el);
-    return () => {
-      box.removeEventListener("scroll", on);
-      grows.disconnect();
-    };
-  }, []);
-  return <div ref={ref}>{children}</div>;
-}
-
-/** An agent's tab: its session, found on the page's machines, else a cloud workspace's. */
-function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Place, picked: PanelView | undefined, setView: (v: PanelView) => void): Shown {
+/** An agent's Agent (Arugula #2387, #2388): the agent itself, live, as
+ * Machines draws it, found on the page's machines, else a cloud
+ * workspace's box: an agent block's own view (its turns, permission cards,
+ * queue with Send now, box and Stop), a terminal's screen fitted to the
+ * panel. Restart is in its row, Silence in its ⋯; ended, it's read only,
+ * with its to-do's answer under it. */
+function useAgent(t: AgentTarget | null, place: Place): Shown {
   const { fleet, project } = place;
   const api = usePlatformApi();
   const key = t ? panelKey(t) : "";
@@ -503,16 +492,6 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const hosted = useHosted(hostedId);
   const box = hosted?.card.machine ? fleet.hostById(hosted.card.machine) : undefined;
   const block = hosted?.card.block && /^\d+$/.test(hosted.card.block) ? Number(hosted.card.block) : null;
-  // Where its lines are read: its pane, else its cloud workspace's block while the box runs.
-  const read = pane ? { host: pane.host, id: pane.id } : box?.state === "connected" && block !== null && !hosted?.card.parked ? { host: box.name, id: block } : null;
-  // An agent block (a cloud workspace's too) is its transcript: the block's
-  // own state, drawn as the block draws it (#1793).
-  const md = pane ? pane.info.type === "agent" : !!hostedId;
-  const blockState = useBlock(fleet, md ? read : null);
-  // Claude Code in a terminal: its conversation, not its screen (#1591).
-  const convoOf = !!pane && !md && kindOf(pane) === "agent";
-  const lines = useLines(fleet, convoOf || md ? null : read);
-  const convo = useConversation(fleet, convoOf ? read : null);
 
   // Ended: its agent exited, its cloud session is done, or its pane is gone from a machine the page reaches.
   const exited = pane?.info.reason?.kind === "exited" ? pane.info.reason.since_ms : undefined;
@@ -521,9 +500,6 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
   const ended = exited !== undefined || hostedEnded !== undefined || gone;
   const endedAt = exited ?? hostedEnded;
   const todo = useTodo(ended && t ? t : null, hostName, project);
-  // Its terminal first (#1617); ended, its transcript, which says when.
-  const view = picked ?? (ended ? "transcript" : "terminal");
-  const said = surfacesFor().transcript === "said";
 
   const [told, setTold] = useState<{ key: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -549,86 +525,6 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
           : { status: far ? "far" : "reading" }),
   };
 
-  // The terminal: the pane itself, live, in a well, where the page draws
-  // one. A terminal's only: an agent block runs its agent with no screen
-  // (an ACP adapter's pipes), so it has none to show (#1793).
-  const term = pane && pane.info.type !== "agent" && surfacesFor().terminal && api.LiveWork ? { machine: t.machine, pane: pane.id } : null;
-  if (term && view === "terminal")
-    return { head, view, onView: setView, body: <TerminalWell machine={term.machine} pane={term.pane} watch={team} /> };
-
-  // Its lines: read from its machine; a cloud workspace's, from its box, else its last answer.
-  let tail = lines;
-  let says = "Reading its last lines…";
-  if (!read) {
-    if (far) {
-      tail = null;
-      says = farWhy(fleet, host, t.machine);
-    } else if (hostedId) {
-      tail = hosted ? lastAnswer(hosted) : null;
-      says = hosted ? "Nothing said yet." : "Reading the session…";
-    } else if (gone) {
-      tail = null;
-      says = "Its pane is gone from its machine, so its lines are too.";
-    }
-  }
-  const text = tail?.join("\n") ?? "";
-  const body = (
-    <>
-      <Tail key={key}>
-        {md && read ? (
-          blockState ? (
-            <div class="agent-log k-panel-log" data-panel-transcript={key} data-panel-live="">
-              <AgentLog entries={blockState.entries} from={blockState.entries_from} id={read.id} folded said={said} />
-              {blockState.status === "working" && !blockState.pending.length && !blockState.asks.some((a) => !a.accepted) && <div class="agent-working">Working…</div>}
-              {/* The panel talks only to your own panes' agents: you're their owner there. */}
-              <QueuedLines s={blockState} me="owner" sendNow={!team && pane ? (q) => void post(`/api/blocks/${pane.id}/call/interrupt`, { id: q }) : undefined} />
-            </div>
-          ) : (
-            <PanelNote data-panel-transcript={key}>Reading its transcript…</PanelNote>
-          )
-        ) : convoOf && read ? (
-          !convo ? (
-            <PanelNote data-panel-conversation="reading">Reading its conversation…</PanelNote>
-          ) : "none" in convo ? (
-            <PanelNote data-panel-conversation="none">
-              {convo.none}{" "}
-              {term && (
-                <Button data-panel-show-terminal onClick={() => setView("terminal")}>
-                  Show the terminal
-                </Button>
-              )}
-            </PanelNote>
-          ) : (
-            <div class="agent-log k-panel-log" data-panel-transcript={key} data-panel-conversation={convo.session} data-panel-live="">
-              <AgentLog entries={convo.entries} id={pane!.id} folded said={said} />
-            </div>
-          )
-        ) : md && tail?.length ? (
-          // A cloud workspace's, its box parked: its last answer.
-          <div class="agent-log k-panel-log" data-panel-transcript={key}>
-            <AgentLog entries={entriesOf(text)} id={0} folded said={said} />
-          </div>
-        ) : (
-          <Well>
-            <pre data-panel-transcript={key} data-panel-live={read ? "" : undefined}>
-              {tail?.length ? text : says}
-            </pre>
-          </Well>
-        )}
-        {ended && (
-          <PanelNote end data-panel-ended>
-            read-only · session ended{age ? ` ${age} ago` : ""}
-          </PanelNote>
-        )}
-      </Tail>
-      {told?.key === key && (
-        <p class="dim" role="status" data-panel-said>
-          {told.text}
-        </p>
-      )}
-    </>
-  );
-
   // With no done word, a success says nothing and clears what was said.
   const post = async (path: string, payload: unknown, done?: string) => {
     setBusy(true);
@@ -647,67 +543,56 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
     }
   };
 
+  // The agent, where the page draws one: its pane, else its cloud workspace's block while the box runs.
+  const draws = !!api.LiveWork && surfacesFor().terminal;
+  const live = pane ? { machine: t.machine, pane: pane.id } : hosted?.card.machine && box?.state === "connected" && block !== null && !hosted.card.parked ? { machine: hosted.card.machine, pane: block } : null;
+  let body: ComponentChildren;
+  if (live && draws) body = <TerminalWell machine={live.machine} pane={live.pane} watch={team || ended} />;
+  else if (hosted && !live) {
+    // A cloud workspace's, its box parked: its last answer.
+    const said = lastAnswer(hosted);
+    body = (
+      <Well>
+        <pre data-panel-last>{said.length ? said.join("\n") : "Nothing said yet."}</pre>
+      </Well>
+    );
+  } else body = <PanelNote data-panel-agent-why>{far ? farWhy(fleet, host, t.machine) : gone ? "Its pane is gone from its machine, so it is too." : !draws ? "This page doesn't draw agents: Machines does." : hostedId ? "Reading the session…" : "Reading it…"}</PanelNote>;
+
+  const lede =
+    told?.key === key || ended ? (
+      <>
+        {ended && (
+          <PanelNote end data-panel-ended>
+            read-only · session ended{age ? ` ${age} ago` : ""}
+          </PanelNote>
+        )}
+        {told?.key === key && (
+          <p class="dim" role="status" data-panel-said>
+            {told.text}
+          </p>
+        )}
+      </>
+    ) : undefined;
+
+  const mine = !!pane && !team && !ended;
+  const up = !!pane && fleet.host(pane.host)?.state === "connected" && !pane.stale;
+  const off = !!pane?.info.mentions_off;
+  // Arugula #2289: as its block's ⋯ Restart agent, on the same conversation.
+  const tools =
+    mine && pane.info.type === "agent" ? (
+      <IconButton class="k-panel-tool" label="Restart" title="Restart: stop it and start it again, on the same conversation" disabled={busy || !up} data-panel-restart onClick={() => void post(`/api/blocks/${pane.id}/call/restart`, {}, "Restarting on the same conversation.")}>
+        <ReloadIcon />
+      </IconButton>
+    ) : undefined;
+  const more: MenuItem[] =
+    mine && kindOf(pane) === "agent" && up
+      ? [{ label: off ? "Allow mentions" : "Silence mentions", hint: off ? "Mentions wake it again" : "Mentions wait until you allow them", run: () => void post(`/api/panes/${pane.id}/mentions`, { on: off }, off ? "Mentions allowed." : "Silenced: mentions wait.") }]
+      : [];
+
   let foot: ComponentChildren;
   if (ended) foot = todo ? <TodoFoot key={todo.id} item={todo} /> : undefined;
-  else if (team) foot = <PanelNote data-panel-readonly>{pane!.person.name}'s session. You see how it stands and its last lines; it takes nothing from you here.</PanelNote>;
-  else if (far) foot = <PanelNote data-panel-readonly>{says}</PanelNote>;
-  else if (pane) {
-    const isBlock = pane.info.type === "agent";
-    const agent = kindOf(pane) === "agent";
-    const up = fleet.host(pane.host)?.state === "connected" && !pane.stale;
-    const off = !!pane.info.mentions_off;
-    // An agent block takes it as its composer does; a terminal has it typed, with Enter.
-    // Files go to its machine first (M70): an agent block gets their paths with
-    // the text, a terminal has them pasted before it.
-    const send = async (text: string, files: File[]) => {
-      let paths: string[] = [];
-      if (files.length) {
-        setBusy(true);
-        try {
-          paths = await store((m, p, b) => fleet.request(pane.host, m, p, b), pane.id, files, say);
-        } catch (e) {
-          say((e as Error).message);
-          return false;
-        } finally {
-          setBusy(false);
-        }
-        if (!isBlock && !(await post(`/api/panes/${pane.id}/paste`, { paths, force: true }, "Pasted."))) return false;
-      }
-      // Sent says nothing: its Queued line shows the message (#2278).
-      if (isBlock) return post(`/api/blocks/${pane.id}/call/send`, { text, files: paths });
-      return post(`/api/panes/${pane.id}/send`, { text, enter: true }, "Typed, with Enter.");
-    };
-    // Stop as the strip's does: an agent block's turn is cancelled, Claude Code gets Escape; a shell, Ctrl-C.
-    const stop = () => (isBlock ? post(`/api/blocks/${pane.id}/call/cancel`, {}, "Stopped.") : post(`/api/panes/${pane.id}/keys`, { keys: [agent ? "Escape" : "C-c"] }, "Stopped."));
-    foot = (
-      <Composer
-        placeholder={!up ? `${shortHost(pane.host)} isn't reachable now` : isBlock || agent ? `Reply to ${name}` : `Type a command for the shell on ${shortHost(pane.host)}`}
-        target={`to ${shortHost(pane.host)}`}
-        disabled={!up}
-        files
-        onSend={send}
-        onSendNow={isBlock && blockState && newestOwn(blockState, "owner") !== undefined ? () => void post(`/api/blocks/${pane.id}/call/interrupt`, { id: newestOwn(blockState, "owner")! }) : undefined}
-        actions={
-          <>
-            {agent && (
-              <Button disabled={busy || !up} data-panel-silence={off ? "allow" : "silence"} onClick={() => void post(`/api/panes/${pane.id}/mentions`, { on: off }, off ? "Mentions allowed." : "Silenced: mentions wait.")}>
-                {off ? "Allow" : "Silence"}
-              </Button>
-            )}
-            <Button disabled={busy || !up} data-panel-stop onClick={() => void stop()}>
-              Stop
-            </Button>
-            {/* Arugula #2289: as its block's ⋯ Restart agent, on the same conversation. */}
-            {isBlock && (
-              <Button disabled={busy || !up} data-panel-restart title="Stop it and start it again, on the same conversation" onClick={() => void post(`/api/blocks/${pane.id}/call/restart`, {}, "Restarting on the same conversation.")}>
-                Restart
-              </Button>
-            )}
-          </>
-        }
-      />
-    );
-  } else if (hosted) {
+  else if (team) foot = <PanelNote data-panel-readonly>{pane!.person.name}'s session. You see it as it goes; it takes nothing from you here.</PanelNote>;
+  else if (hosted) {
     const may = hosted.may;
     const stop = async () => {
       setBusy(true);
@@ -750,7 +635,7 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
         <PanelNote data-panel-readonly>{may ? "Its thread comes with chat, which is off for you." : "You're watching this session: an editor of the project answers it."}</PanelNote>
       );
   }
-  return { head, body, foot, view: term ? view : undefined, onView: term ? setView : undefined };
+  return { head, body, foot, lede, tools, more };
 }
 
 /** A platform time in ms (some say seconds). */
@@ -798,116 +683,6 @@ function useTodo(t: Extract<PanelTarget, { kind: "agent" }> | null, host: string
   const found = items.find((i) => i.kind === "todo" && !i.done_at && i.answer && (i.subject.machine === t.machine || i.subject.machine === host) && String(i.subject.pane ?? "").replace(/^%/, "") === String(t.pane ?? ""));
   if (found) kept.current = { key, item: found };
   return found ?? (kept.current?.key === key ? kept.current.item : null);
-}
-
-/** A terminal's last lines, read from its machine while the tab is open and the page is shown. */
-function useLines(fleet: Fleet, at: { host: string; id: number } | null): string[] | null {
-  const [lines, setLines] = useState<string[] | null>(null);
-  const key = at ? `${at.host}:${at.id}` : "";
-  useEffect(() => {
-    setLines(null);
-    if (!at) return;
-    let live = true;
-    const read = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fleet.request(at.host, "GET", `/api/panes/${at.id}/capture?format=text`);
-        const text = res.ok && res.text ? await res.text() : "";
-        const all = text.split("\n").map((l) => l.trimEnd());
-        while (all.length && !all[all.length - 1]) all.pop();
-        if (live) setLines(lastLines(all, false, LINES));
-      } catch {
-        // Its machine isn't reachable now: the lines it had stay.
-      }
-    };
-    void read();
-    const t = setInterval(() => void read(), LINES_EVERY_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [key]);
-  return lines;
-}
-
-/** An agent block's state (`GET /api/blocks/N`, a viewer's), read from its
- * machine while the tab is open and the page is shown: its entries, as its
- * block draws them (#1793). */
-function useBlock(fleet: Fleet, at: { host: string; id: number } | null): AgentState | null {
-  const [state, setState] = useState<AgentState | null>(null);
-  const key = at ? `${at.host}:${at.id}` : "";
-  useEffect(() => {
-    setState(null);
-    if (!at) return;
-    let live = true;
-    const read = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fleet.request(at.host, "GET", `/api/blocks/${at.id}`);
-        if (!res.ok) return;
-        const d = await res.json<{ state?: AgentState }>();
-        if (live && Array.isArray(d.state?.entries)) setState(d.state);
-      } catch {
-        // Its machine isn't reachable now: what it had stays.
-      }
-    };
-    void read();
-    const t = setInterval(() => void read(), LINES_EVERY_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [key]);
-  return state;
-}
-
-/** A terminal's Claude Code conversation as its machine reads it from the
- * transcript file (`GET /api/panes/N/conversation`, #1591), read again while
- * its tab is open: its Markdown comes again only when it grew. `none` says
- * why there's none to show: no conversation found, or a machine too old to
- * read one. */
-type Convo = { session: string; entries: Entry[] } | { none: string };
-
-function useConversation(fleet: Fleet, at: { host: string; id: number } | null): Convo | null {
-  const [convo, setConvo] = useState<Convo | null>(null);
-  const key = at ? `${at.host}:${at.id}` : "";
-  useEffect(() => {
-    setConvo(null);
-    if (!at) return;
-    let live = true;
-    let rev = "";
-    const read = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fleet.request(at.host, "GET", `/api/panes/${at.id}/conversation${rev ? `?rev=${enc(rev)}` : ""}`);
-        if (!live) return;
-        if (res.status === 404 || res.status === 405) {
-          setConvo({ none: `Arugula on ${shortHost(at.host)} is too old to read Claude Code's conversation here: update it.` });
-          return;
-        }
-        if (!res.ok) return;
-        const c = await res.json<PaneConversation>();
-        if (!live) return;
-        if (!c.session) {
-          rev = "";
-          setConvo({ none: c.why ?? "No Claude Code conversation was found in this terminal." });
-        } else if (c.markdown != null) {
-          rev = c.rev;
-          // Its entries; a machine before #1793 gives only its Markdown.
-          setConvo({ session: c.session, entries: (c.entries as Entry[] | undefined) ?? entriesOf(c.markdown) });
-        }
-      } catch {
-        // Its machine isn't reachable now: what it had stays.
-      }
-    };
-    void read();
-    const t = setInterval(() => void read(), LINES_EVERY_MS);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [key]);
-  return convo;
 }
 
 /** A cloud workspace's session as the platform has it, read again while its tab is open. */

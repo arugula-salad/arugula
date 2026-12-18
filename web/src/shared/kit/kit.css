@@ -1039,9 +1039,6 @@ a.k-ref:hover {
 .k-panel-back > button[data-panel-back]:hover {
   color: var(--ink);
 }
-.k-panel-back > .k-panel-tool {
-  margin: 0;
-}
 .k-panel-body {
   position: relative;
   flex: 1;
@@ -1148,16 +1145,9 @@ a.k-ref:hover {
   flex: 1;
   border-top: 1px solid var(--line);
 }
-/* An agent's transcript: the agent block's own log (shell/blocks/agent-log.tsx,
-   #1793), in the body's scroll and padding rather than its own. */
-.k-panel-body .k-panel-log {
-  flex: none;
-  overflow: visible;
-  padding: 0;
-}
 /* At `MID` (ui/phone.ts), stacked under the page: most of the window, and
-   on a phone on its side all of it under the bar, so the transcript keeps
-   room over the composer (Arugula #1618). */
+   on a phone on its side all of it under the bar, so the body keeps room
+   over the composer (Arugula #1618). */
 @media (max-width: 1000px) {
   .k-panel-col {
     width: auto;
@@ -1216,11 +1206,6 @@ a.k-ref:hover {
 .k-tab-rename {
   width: 14ch;
   font: inherit;
-}
-.k-tab-after {
-  display: flex;
-  align-items: center;
-  margin-bottom: 6px;
 }
 .k-tab-x {
   display: inline-flex;
