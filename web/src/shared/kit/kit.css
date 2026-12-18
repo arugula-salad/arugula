@@ -880,6 +880,8 @@ a.k-ref:hover {
   height: 100%;
   min-height: 0;
 }
+.k-panel-col > .k-tree-divider { margin: calc((var(--gap) + 5px) / -2) 0; outline: 0; cursor: row-resize; touch-action: none; }
+.k-panel-col > :is(.k-needs-list[data-needs-folded], .k-panel-edge) + .k-tree-divider { display: none; }
 .k-panel-col.is-shut {
   width: 36px;
 }
@@ -1343,7 +1345,7 @@ a.k-ref:hover {
   margin: -3px 0;
   cursor: row-resize;
 }
-.k-tree-divider:hover {
+.k-tree-divider:is(:hover, :focus-visible, .dragging) {
   background: var(--line-strong);
 }
 .k-tree-pane {

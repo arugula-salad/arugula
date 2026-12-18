@@ -228,6 +228,48 @@ test("a touch drags its edge too (Arugula #2383), and from the strip opens it", 
   await expect(col(page)).toHaveAttribute("data-panel-width", "356");
 });
 
+test("Needs you against the panel (Arugula #2384): the divider sets its share and Minimize folds it to a line, both kept in the account's prefs", async ({ page }) => {
+  await overview(page);
+  // The account's prefs (shared/seen.ts): this frame keeps them in the browser, as the hub would for the account.
+  const pref = (k: string) => page.evaluate((k) => (JSON.parse(localStorage.getItem("arugula.seen") ?? "{}") as Record<string, unknown>)[k], k);
+  await say(page, Array.from({ length: 14 }, (_, i) => ({ ...paneItem("ws-3", i + 1), title: `Ask number ${i + 1}?`, since: i + 1 })));
+  const list = page.locator("[data-needs-list]");
+  await list.locator("[data-needs-more]").click();
+  await expect(list.locator("[data-need-item]")).toHaveCount(14);
+  const h = async (l = list) => Math.round((await l.boundingBox())!.height);
+  const colH = Math.round((await col(page).boundingBox())!.height);
+  // Half the column at most by default.
+  expect(await h()).toBeLessThanOrEqual(Math.ceil(colH / 2) + 1);
+  const panelBefore = await h(panel(page));
+  const split = page.locator("[data-panel-split]");
+  const b = (await split.boundingBox())!;
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y - 150, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => h()).toBeLessThan(colH / 2 - 120);
+  expect(await h(panel(page))).toBeGreaterThan(panelBefore + 120);
+  await expect.poll(() => pref("panel.above")).toBeLessThan(0.4);
+  // The keyboard: the divider's arrows move it.
+  const before = (await pref("panel.above")) as number;
+  await split.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(() => pref("panel.above")).toBeGreaterThan(before);
+  // Minimize: one line, the divider gone, kept.
+  await list.locator("[data-needs-fold]").click();
+  await expect(list).toHaveAttribute("data-needs-folded", "");
+  await expect(split).toBeHidden();
+  await expect.poll(() => pref("needs.minimized")).toBe(true);
+  // A reload: as it was left.
+  await page.reload();
+  await expect(page.locator("[data-needs-list]")).toHaveAttribute("data-needs-folded", "", { timeout: 20_000 });
+  await page.locator("[data-needs-list] [data-needs-unfold]").click();
+  await expect(page.locator("[data-needs-list]")).not.toHaveAttribute("data-needs-folded", "");
+  await expect.poll(() => pref("needs.minimized")).toBeUndefined();
+  const share = (await pref("panel.above")) as number;
+  await expect(page.locator("[data-needs-list]")).toHaveAttribute("style", new RegExp(`max-height: ${Math.round(share * 1000) / 10}%`));
+});
+
 test("l focuses the panel; h is unbound by default (#1534)", async ({ page }) => {
   await overview(page);
   await blur(page);

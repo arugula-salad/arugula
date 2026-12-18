@@ -59,7 +59,7 @@ test.describe("on a computer", () => {
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
     expect(side!.x).toBeGreaterThan(m!.x + m!.width);
     expect(Math.round(side!.width)).toBe(420);
-    await expect(page.locator("[data-ov-side] [data-panel-col] > [data-needs-list] + [data-kit=panel]")).toHaveCount(1);
+    await expect(page.locator("[data-ov-side] [data-panel-col] > [data-needs-list] + [data-panel-split] + [data-kit=panel]")).toHaveCount(1);
     // Nothing of the old Overview: no zoom pill, no divider, no briefing, no Not on a card.
     await expect(page.locator("[data-ov-levels], [data-ov-split], [data-ov-briefing], [data-ov-loose]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("overview.png") });
