@@ -14,45 +14,31 @@
 //! #2365), for the errors it knows ([`Cause`]): "Chief of staff (Goblin
 //! Trading) couldn't answer: Claude Code on basil is signed out." An error
 //! it doesn't know is said as it came, with "Open its pane". Its chip opens
-//! the session's pane, or for a sign-out a terminal on the machine with
-//! [`SIGN_IN`] typed in, not run: every Claude agent on the machine shares
-//! that login, so one sign-in mends them all. [`words`] has every word a
-//! person reads.
+//! the session's pane. A sign-out says to run [`SIGN_IN`] in a terminal on
+//! the machine: every Claude agent there shares that login, so one sign-in
+//! mends them all. Nothing is opened for it: the page adds "Sign in on
+//! <machine>" to the line where it opens shells there, which opens one with
+//! it typed in, not run, on the person's click (web's `chat/sign-in.tsx`).
+//! [`words`] has every word a person reads.
 //!
 //! [`Followups::failed`]: arugula_mux::mux::Followups::failed
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::sync::Arc;
 
 use arugula_control_wire::{chat::agent_messages, sessions::legacy_character};
-use arugula_proto::{PaneId, api::RunRequest};
+use arugula_proto::PaneId;
 use serde_json::{Value, json};
 use tracing::{info, warn};
 
-use crate::{
-    agent_mentions::MentionTag,
-    mux::{Api, Cmd},
-    server::App,
-};
+use crate::{agent_mentions::MentionTag, mux::Api, server::App};
 
 /// The longest error a line says, in characters.
 const WHY_MAX: usize = 200;
 
-/// What a sign-in terminal has typed in: Claude Code's own sign-in, which
-/// every Claude agent on the machine shares.
+/// Claude Code's own sign-in, which every Claude agent on the machine
+/// shares: what a sign-out line says to run. The page finds the line by it
+/// (web's `chat/sign-in.tsx` `SIGN_IN`), so change both together.
 pub const SIGN_IN: &str = "claude auth login";
-
-/// How long a sign-in terminal is the one to send people to again: other
-/// agents on the machine fail on the same sign-out at about the same time,
-/// and each line's chip opens the one terminal. After this a new one is
-/// opened, as the old one may hold anything by then.
-const SIGN_IN_FRESH: Duration = Duration::from_secs(10 * 60);
-
-/// How long a new terminal's shell has to show its prompt before the
-/// command is typed in anyway.
-const PROMPT_WAIT: Duration = Duration::from_secs(10);
 
 /// A turn that took room mentions failed, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,13 +64,11 @@ enum Cause {
     Unknown,
 }
 
-/// What the line's chip opens for the person, besides the session's pane.
+/// Where a sign-out is mended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fix {
-    /// The session's pane.
-    Pane,
-    /// A terminal on the machine with [`SIGN_IN`] typed in.
-    SignIn,
+    /// In a terminal on the machine, with [`SIGN_IN`].
+    Terminal,
     /// A cloud workspace: its Claude key is the project's, set from the
     /// workspace's page (Arugula #2203), not in a terminal.
     Hosted,
@@ -173,15 +157,13 @@ fn words(who: &str, machine: &str, cause: &Cause, fix: Fix, why: &str) -> String
     let what = match cause {
         Cause::SignedOut => {
             let step = match fix {
-                Fix::SignIn => format!("Sign in again: press Enter on `{SIGN_IN}` in the terminal below."),
-                Fix::Pane => format!("Sign in again: run `{SIGN_IN}` in a terminal on {machine}."),
+                Fix::Terminal => format!(
+                    "Sign in again: run `{SIGN_IN}` in a terminal on {machine}. Every Claude agent on {machine} \
+                     shares this sign-in."
+                ),
                 Fix::Hosted => "Sign in again with Sign in with Claude on its workspace's page.".to_owned(),
             };
-            let shared = match fix {
-                Fix::Hosted => String::new(),
-                _ => format!(" Every Claude agent on {machine} shares this sign-in."),
-            };
-            format!("Claude Code on {machine} is signed out. {step}{shared}")
+            format!("Claude Code on {machine} is signed out. {step}")
         }
         Cause::NoCredit => {
             format!(
@@ -200,35 +182,20 @@ fn words(who: &str, machine: &str, cause: &Cause, fix: Fix, why: &str) -> String
     format!("{who} couldn't answer: {what}")
 }
 
-/// The sign-in terminal opened last, and when.
-type SignedIn = Option<(PaneId, Instant)>;
-
 /// Posts a line for each failed turn the mux tells, as they come.
 pub async fn keep_posting(app: Arc<App>, mut failed: tokio::sync::mpsc::UnboundedReceiver<Failed>) {
-    let mut signin: SignedIn = None;
     while let Some(f) = failed.recv().await {
-        post(&app, &f, &mut signin).await;
+        post(&app, &f).await;
     }
 }
 
-async fn post(app: &App, f: &Failed, signin: &mut SignedIn) {
+async fn post(app: &App, f: &Failed) {
     let Some(e) = app.control.enrolled() else { return };
     let machine = e.keys.id();
     let session = crate::agent_mentions::session_name(app, f.pane).await;
     let conversation = crate::agent_mentions::conversation(app, f.pane).await;
     let cause = cause(&f.why);
-    let mut chip = f.pane;
-    let fix = match cause {
-        Cause::SignedOut if e.saved.is_hosted() => Fix::Hosted,
-        Cause::SignedOut => match sign_in_terminal(app, f.pane, signin).await {
-            Some(t) => {
-                chip = t;
-                Fix::SignIn
-            }
-            None => Fix::Pane,
-        },
-        _ => Fix::Pane,
-    };
+    let fix = if e.saved.is_hosted() { Fix::Hosted } else { Fix::Terminal };
     let project = match session.as_deref().and_then(legacy_character) {
         Some((_, p)) => project_name(app, p).await,
         None => None,
@@ -236,7 +203,7 @@ async fn post(app: &App, f: &Failed, signin: &mut SignedIn) {
     let who = who(session.as_deref(), project.as_deref());
     let text = words(&who, &machine_name(app, &e).await, &cause, fix, &f.why);
     for (room, parent) in rooms(&f.tags) {
-        let body = body(&text, &machine, chip, f.pane, session.as_deref(), conversation.as_deref(), parent);
+        let body = body(&text, &machine, f.pane, session.as_deref(), conversation.as_deref(), parent);
         match app.control.cloud_patient(reqwest::Method::POST, &agent_messages(&room), Some(&body)).await {
             Ok(_) => info!(pane = f.pane, room, ?cause, "said in the room that its turn failed"),
             Err(e) => warn!(pane = f.pane, room, error = %e, "can't say in the room that its turn failed"),
@@ -271,41 +238,6 @@ async fn project_name(app: &App, project: &str) -> Option<String> {
     crate::mcp::issues::project_now(&app.control, project).await.map(|p| p.name).filter(|n| n != project)
 }
 
-/// A terminal on this machine with [`SIGN_IN`] typed in, not run, beside
-/// the session in `pane`: the last one opened while it's fresh and still
-/// open, else a new one. None when none could be opened.
-async fn sign_in_terminal(app: &App, pane: PaneId, signin: &mut SignedIn) -> Option<PaneId> {
-    if let Some((t, at)) = *signin
-        && at.elapsed() < SIGN_IN_FRESH
-        && app.mux.api(|r| Api::Pane(t, r)).await.flatten().is_some_and(|p| p.running())
-    {
-        return Some(t);
-    }
-    let run = RunRequest { from_pane: Some(pane), ..Default::default() };
-    let t = match app.mux.api(|r| Api::Run(run, r)).await {
-        Some(Ok(t)) => t,
-        Some(Err(e)) => {
-            warn!(pane, error = %e, "can't open a terminal to sign in from");
-            return None;
-        }
-        None => return None,
-    };
-    // Typed once the shell shows its prompt, so the shell draws it as its
-    // own; a shell with no integration never says, and gets it anyway.
-    let start = Instant::now();
-    while start.elapsed() < PROMPT_WAIT {
-        match app.mux.api(|r| Api::Pane(t, r)).await.flatten() {
-            Some(p) if p.status().at_prompt => break,
-            Some(_) => tokio::time::sleep(Duration::from_millis(100)).await,
-            None => return None,
-        }
-    }
-    app.mux.send(Cmd::Input { client: None, pane: t, data: SIGN_IN.as_bytes().to_vec() });
-    info!(pane, terminal = t, "opened a terminal to sign Claude Code in from");
-    *signin = Some((t, Instant::now()));
-    Some(t)
-}
-
 /// The rooms a failed turn answered, each once, with the thread to answer
 /// in: a reply's root, or none for a top-level message. A watch's message
 /// is no room's.
@@ -320,19 +252,17 @@ fn rooms(tags: &[MentionTag]) -> Vec<(String, Option<i64>)> {
     out
 }
 
-/// The post: as the session's own (its name, conversation and pane
-/// `from`), so it isn't told to the session, with a chip that opens
-/// `chip`: its pane, or the terminal to sign in from.
+/// The post: as the session's own (its name, conversation and pane), so it
+/// isn't told to the session, with a chip that opens the pane.
 fn body(
     text: &str,
     machine: &str,
-    chip: PaneId,
-    from: PaneId,
+    pane: PaneId,
     session: Option<&str>,
     conversation: Option<&str>,
     parent: Option<i64>,
 ) -> Value {
-    let mut body = json!({ "text": text, "pane": { "machine": machine, "pane": chip.to_string() }, "from_pane": from });
+    let mut body = json!({ "text": text, "pane": { "machine": machine, "pane": pane.to_string() }, "from_pane": pane });
     if let Some(s) = session {
         body["session"] = json!(s);
     }
@@ -409,12 +339,7 @@ mod tests {
     fn a_sign_out_says_where_and_how_to_sign_in_again() {
         let who = "Chief of staff (Goblin Trading)";
         assert_eq!(
-            words(who, "basil", &Cause::SignedOut, Fix::SignIn, "Authentication required"),
-            "Chief of staff (Goblin Trading) couldn't answer: Claude Code on basil is signed out. Sign in again: press \
-             Enter on `claude auth login` in the terminal below. Every Claude agent on basil shares this sign-in."
-        );
-        assert_eq!(
-            words(who, "basil", &Cause::SignedOut, Fix::Pane, "Authentication required"),
+            words(who, "basil", &Cause::SignedOut, Fix::Terminal, "Authentication required"),
             "Chief of staff (Goblin Trading) couldn't answer: Claude Code on basil is signed out. Sign in again: run \
              `claude auth login` in a terminal on basil. Every Claude agent on basil shares this sign-in."
         );
@@ -427,7 +352,7 @@ mod tests {
 
     #[test]
     fn credit_limits_and_overload_say_what_to_do() {
-        let w = |c: Cause| words("Release lead", "basil", &c, Fix::Pane, "x");
+        let w = |c: Cause| words("Release lead", "basil", &c, Fix::Terminal, "x");
         assert_eq!(
             w(Cause::NoCredit),
             "Release lead couldn't answer: the Anthropic account Claude Code uses on basil is out of credit. Add credit \
@@ -449,7 +374,7 @@ mod tests {
 
     #[test]
     fn an_unknown_error_is_said_as_it_came_on_one_line() {
-        let w = |why: &str| words("This agent", "basil", &Cause::Unknown, Fix::Pane, why);
+        let w = |why: &str| words("This agent", "basil", &Cause::Unknown, Fix::Terminal, why);
         assert_eq!(
             w("Server error.\n  Try again."),
             "This agent couldn't answer: Server error. Try again. Open its pane."
@@ -482,17 +407,16 @@ mod tests {
     }
 
     #[test]
-    fn the_post_is_the_sessions_own_and_its_chip_opens_the_fix() {
-        let b = body("x", "m1", 7, 7, Some("Chief of staff"), Some("conv"), Some(3));
+    fn the_post_is_the_sessions_own_and_opens_its_pane() {
+        let b = body("x", "m1", 7, Some("Chief of staff"), Some("conv"), Some(3));
         assert_eq!(
             b,
             json!({ "text": "x", "pane": { "machine": "m1", "pane": "7" }, "from_pane": 7,
                 "session": "Chief of staff", "conversation": "conv", "parent": 3 })
         );
         assert_eq!(
-            body("x", "m1", 9, 7, None, None, None),
-            json!({ "text": "x", "pane": { "machine": "m1", "pane": "9" }, "from_pane": 7 }),
-            "a sign-in terminal's chip, still the session's post"
+            body("x", "m1", 7, None, None, None),
+            json!({ "text": "x", "pane": { "machine": "m1", "pane": "7" }, "from_pane": 7 })
         );
     }
 }

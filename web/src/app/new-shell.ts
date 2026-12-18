@@ -15,3 +15,13 @@ export async function startShell(name: string, ask: Ask): Promise<number> {
   if (!res.ok || typeof v?.pane !== "number") throw new Error(v?.error ?? `${name} said ${res.status}`);
   return v.pane;
 }
+
+/** Type `text` into pane `pane` of machine `name` through `ask`, not run
+ * (Arugula #2365: `claude auth login`, for the person to press Enter on),
+ * once its shell has drawn anything (its prompt), so the shell draws it as
+ * its own; after five seconds without, anyway. */
+export async function typeIn(name: string, ask: Ask, pane: number, text: string): Promise<void> {
+  await ask("GET", `/api/panes/${pane}/wait?until=match&re=%5CS&timeout=5`, undefined).catch(() => null);
+  const res = await ask("POST", `/api/panes/${pane}/send`, { text, enter: false });
+  if (!res.ok) throw new Error(`${name} said ${res.status}`);
+}

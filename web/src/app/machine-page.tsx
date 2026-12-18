@@ -32,7 +32,7 @@ import type { AppSession } from "./session";
 import type { Client } from "../shell/client";
 import { OPS, opPath } from "../shell/ops";
 import type { DocLinkUrl, DocMoveRequest, DocOpened, DocOpenRequest, DocRow } from "../shared/proto.gen";
-import { startShell } from "./new-shell";
+import { startShell, typeIn } from "./new-shell";
 import { isKeptStep, notePane } from "../platform/places-kept";
 import { popOutIn } from "../shell/ui/panes/pop-out";
 import { MachinesList } from "./machines-list";
@@ -243,13 +243,16 @@ export function machinePanes(): MachinePanes[] {
 }
 
 /** A new shell on the reader's own machine `id`: its pane, marked as
- * `place`'s when it's started for one. */
-export async function newShell(id: string, session: AppSession | null, place?: string): Promise<number> {
+ * `place`'s when it's started for one, with `typed` typed in, not run
+ * (Arugula #2365), when it's given. */
+export async function newShell(id: string, session: AppSession | null, place?: string, typed?: string): Promise<number> {
   const h = hostById(id, session);
   if (!h || !up || h.owner || h.state !== "connected") throw new Error("its machine is offline");
   const fleet = up.machines.fleet;
-  const pane = await startShell(h.name, (method, path, body) => fleet.request(h.name, method, path, body));
+  const ask = (method: string, path: string, body: unknown) => fleet.request(h.name, method, path, body);
+  const pane = await startShell(h.name, ask);
   if (place) fleet.clientOf(h.name)?.intent({ op: "set_option", scope: { kind: "pane", id: pane }, name: PLACE_OPTION, value: place });
+  if (typed) await typeIn(h.name, ask, pane, typed);
   return pane;
 }
 

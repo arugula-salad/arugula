@@ -678,6 +678,47 @@ test.describe("Tags (Arugula #1522)", () => {
     await expect(card(4)).toHaveText(["lab working…"]);
   });
 
+  test("a failed turn's sign-out line (Arugula #2365): Sign in on its machine opens a new shell there with the sign-in typed in, only where the page opens shells on that machine, and its chip doesn't say asleep", async ({ page }) => {
+    const text = "Chief of staff (Arugula) couldn't answer: Claude Code on dust is signed out. Sign in again: run `claude auth login` in a terminal on dust. Every Claude agent on dust shares this sign-in.";
+    const pane = { machine: "m_dust", machine_name: "dust", pane: "59", opens: true };
+    await page.addInitScript(
+      ({ text, pane }) => {
+        const agent = { machine: "m_dust", machine_name: "dust", session: "Chief of staff · prj_aaaa0002" };
+        window.__fxMore = { dm_00000003: [{ seq: 12, name: "Chief of staff", text, more: { agent, pane } }, { seq: 13, name: "Chief of staff", text: "Done: the cut is green.", more: { agent, pane } }] };
+        window.__fxShells = { machines: [{ machine: "m_dust", name: "dust" }], started: [], opened: [] };
+      },
+      { text, pane },
+    );
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const line = page.locator('[data-room-view="dm_00000003"] [data-msg="12"]');
+    await expect(line).toContainText("Claude Code on dust is signed out");
+    // Its pane's machine isn't up to this page: still not "asleep" beside a failure.
+    await expect(line.locator(".chat-pane-asleep")).toHaveCount(0);
+    // Another post of the agent's about its pane: no sign-in.
+    await expect(page.locator('[data-room-view="dm_00000003"] [data-msg="13"] [data-sign-in]')).toHaveCount(0);
+    const signIn = line.getByRole("button", { name: "Sign in on dust" });
+    await expect(signIn).toBeVisible();
+    // Nothing opened until the click.
+    expect(await page.evaluate(() => window.__fxShells!.started)).toEqual([]);
+    await signIn.click();
+    await expect.poll(() => page.evaluate(() => window.__fxShells!.opened)).toEqual([{ machine: "m_dust", pane: "60" }]);
+    expect(await page.evaluate(() => window.__fxShells!.started)).toEqual([{ machine: "m_dust", typed: "claude auth login" }]);
+  });
+
+  test("a sign-out line on a machine the page opens no shells on (Arugula #2365) has no Sign in: its words say what to run", async ({ page }) => {
+    await page.addInitScript(() => {
+      const agent = { machine: "m_dust", machine_name: "dust", session: "Chief of staff · prj_aaaa0002" };
+      const text = "Chief of staff (Arugula) couldn't answer: Claude Code on dust is signed out. Sign in again: run `claude auth login` in a terminal on dust. Every Claude agent on dust shares this sign-in.";
+      window.__fxMore = { dm_00000003: [{ seq: 12, name: "Chief of staff", text, more: { agent, pane: { machine: "m_dust", machine_name: "dust", pane: "59", opens: true } } }] };
+      // Shells only on another machine of the reader's.
+      window.__fxShells = { machines: [{ machine: "m_geek", name: "geek" }], started: [], opened: [] };
+    });
+    await open(page, `/p/${P}/chat/dm_00000003`);
+    const line = page.locator('[data-room-view="dm_00000003"] [data-msg="12"]');
+    await expect(line).toContainText("run claude auth login in a terminal on dust");
+    await expect(line.locator("[data-sign-in]")).toHaveCount(0);
+  });
+
   test("a staff room's or an issue thread's plain post shows the lead the room tells once it has read or answered it, or didn't get it, not on its way; a mention always (Arugula #1751, #1877)", async ({ page }) => {
     await open(page, `/p/${P}/chat/dm_00000003`);
     const staff = page.locator('[data-room-view="dm_00000003"]');

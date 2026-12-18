@@ -54,6 +54,7 @@ import { CallSummaryBody } from "./call-summary";
 import { CallItemMessage } from "./call-item";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
 import { dmLabel } from "./members";
+import { SignIn } from "./sign-in";
 import { handled } from "./escape";
 import { savedAnchor, useAnchor } from "./use-anchor";
 import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, Mark, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
@@ -844,6 +845,7 @@ export function RoomMessage({
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
         {!editing && m.text && !m.summary && <MessagePreviews room={room.id} about={room.target} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
+        {m.pane && <SignIn m={m} />}
         {m.pane && <PaneChip pane={m.pane} quote={m.quote} own={m.agent?.machine === m.pane.machine} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
