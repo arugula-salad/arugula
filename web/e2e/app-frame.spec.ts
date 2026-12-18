@@ -360,6 +360,16 @@ test.describe("where you were", () => {
     await page.locator("[data-rail] [data-project-switcher]").click();
     await page.locator(`[data-command="project/${P}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/docs$`));
+    // The shell's Projects (`/?back`) with the list as the last page isn't
+    // the app opening: it stays on the list once your places have loaded
+    // (Arugula #2394).
+    await page.route(/^https?:\/\/[^/]+\/\?back$/, (r) => r.fulfill({ contentType: "text/html", body }));
+    await page.evaluate(() => localStorage.setItem("arugula.platform-last-page", "/"));
+    await page.goto("/?back");
+    await expect(page.locator("[data-platform-home] [data-project]")).toHaveCount(3);
+    await page.locator("[data-rail] [data-project-switcher]").click();
+    await expect(page.locator(`[data-command="project/${P}"]`)).toContainText("Docs");
+    await expect(page).toHaveURL(/^https?:\/\/[^/]+\/$/);
   });
 
   test("signed in for the first time, nothing kept: your one project's Overview; with several, the Projects list (#2077)", async ({ page }) => {
