@@ -503,10 +503,11 @@ export function QueuedLines({ s, me, sendNow }: { s: AgentState; me: string; sen
       {s.queue.map((q) => (
         <div key={q.id} class="agent-note agent-queued" data-queued={q.id}>
           Queued: {q.text}
+          {sendNow && own(q, me) && " · "}
           {sendNow && own(q, me) && (
             <button
               type="button"
-              class="secondary"
+              class="link"
               data-send-now={q.id}
               title={`Stop its turn and send this now${q.id === newest && hint ? ` (${hint} in an empty box)` : ""}`}
               onClick={() => sendNow(q.id)}

@@ -2010,13 +2010,6 @@ button.att {
   text-align: center;
 }
 
-/* Arugula #2279: a queued message's Send now, beside its words. */
-.agent-queued > [data-send-now] {
-  margin-left: 8px;
-  padding: 0 8px;
-  font-size: var(--text-meta);
-}
-
 /* #79: turns Continue won't remember, folded and dimmed. */
 .agent-forgotten {
   border-left: 2px dashed var(--line);
