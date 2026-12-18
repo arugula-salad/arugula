@@ -124,7 +124,8 @@ place's own `tools`, such as Restart or a room's call; its ⋯; ⤢ the floor),
 the body (a room, or the agent itself, live, as Machines draws it), and the
 composer, or a line saying why there's none. A thread opened in a room
 draws one row of its own: Back to chat, its agents and Follow. It owns its
-widths (420; `[` 320, `]` 600, `\` a strip), the floor (`f`, Esc) and `l`/`h`
+width (420; its left edge dragged from 320 to 760, and on past 320 to fold
+it, kept in the account's prefs; `[` 320, `]` 600, `\` a strip), the floor (`f`, Esc) and `l`/`h`
 focus. Don't build a panel of your own: a place draws one with `usePanel()`,
 whose tabs are `PanelTarget`s (an agent with its room, a room with its
 agent, a reply thread), and a reply thread opens inside it. Names come from `agentName()`
