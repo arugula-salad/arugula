@@ -333,6 +333,8 @@ enum Cmd {
     },
     /// Bytes, and who typed them if someone in particular did.
     Input(Vec<u8>, Option<String>),
+    /// What was typed answered the prompt on its agent's screen (#2407).
+    Answered,
     /// Something someone did here that isn't typing (M29: an approval, a
     /// follow-up), for the pane's history.
     Note(String, String, HistoryKind),
@@ -447,6 +449,12 @@ impl PaneHandle {
     /// notes it, and commands carry who started them.
     pub fn input_by(&self, data: Vec<u8>, by: String) {
         let _ = self.tx.send(Cmd::Input(data, Some(by)));
+    }
+    /// What was just typed reached the prompt read off its agent's screen
+    /// (Arugula #2407): the prompt it shows once the agent has drawn again
+    /// is reported anew, even with nothing between the two.
+    pub fn answered(&self) {
+        let _ = self.tx.send(Cmd::Answered);
     }
     /// Record what `by` did here that isn't typing (an approval, a
     /// follow-up to its agent): in its history as theirs, and in `log
@@ -1461,6 +1469,9 @@ struct Watch {
     /// When the screen was last read, and whether output came since.
     looked: Instant,
     dirty: bool,
+    /// Its prompt was answered, and the agent hasn't drawn since: until it
+    /// does, the old prompt is still on the screen.
+    answered: bool,
 }
 
 /// The screen is read at most this often while output flows, and this
@@ -1682,6 +1693,11 @@ fn run(mut st: State, rx: Receiver<Cmd>, program: Receiver<Cmd>) {
                     st.typed_by(by);
                 }
                 st.input(data)
+            }
+            Cmd::Answered => {
+                if let Some(w) = &mut st.watch {
+                    w.answered = true;
+                }
             }
             Cmd::Note(text, by, kind) => st.note(text, by, kind),
             Cmd::Attach { sub, want } => st.attach(sub, want),
@@ -2241,6 +2257,9 @@ impl State {
         }
         if let Some(w) = &mut self.watch {
             w.dirty = true;
+            if std::mem::take(&mut w.answered) {
+                w.debounce.answered();
+            }
         }
         self.look_if_due(false);
     }
@@ -2259,7 +2278,8 @@ impl State {
             return;
         }
         let now = Instant::now();
-        self.watch = agent.map(|agent| Watch { agent, debounce: Debounce::new(now), looked: now, dirty: true });
+        self.watch =
+            agent.map(|agent| Watch { agent, debounce: Debounce::new(now), looked: now, dirty: true, answered: false });
     }
 
     fn detection(&self) -> Option<Detection> {

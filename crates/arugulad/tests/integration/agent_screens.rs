@@ -172,6 +172,77 @@ fn codex_from_its_screen() {
     until(&d, 1, "done");
 }
 
+/// Two prompts back to back (Arugula #2407): Claude Code runs two commands
+/// at once, so answering the first prompt here puts the second straight up.
+/// The second wants you too, and says so.
+fn asked_twice(r: &Replay) {
+    let d = Daemon::child();
+    send(&d, 1, &r.path());
+    r.reached("m blocked", 1);
+    until(&d, 1, "needs_input");
+    keys(&d, 1, &["Down", "Enter"]);
+    r.reached("m idle", 1);
+    until(&d, 1, "idle");
+    send(&d, 1, "In one message, run these two shell commands in parallel: touch first.txt, and touch second.txt");
+    r.reached("m blocked", 2);
+    until(&d, 1, "needs_input");
+    assert_eq!(card(&d, 1)["reason"]["headline"], "Claude Code asks to run `touch first.txt`");
+    keys(&d, 1, &["Enter"]);
+    r.reached("m blocked", 3);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while card(&d, 1)["reason"]["headline"] != "Claude Code asks to run `touch second.txt`" {
+        assert!(
+            Instant::now() < deadline,
+            "the second prompt doesn't want you: {} {}\n{}",
+            attention(&d, 1),
+            card(&d, 1),
+            d.get("/api/panes/1/detection")
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(attention(&d, 1), "needs_input");
+    keys(&d, 1, &["Enter"]);
+    r.reached("m idle", 2);
+    until(&d, 1, "done");
+}
+
+#[test]
+fn a_prompt_right_after_an_answer_wants_you() {
+    // As recorded: 21 ms of its spinner title between the two prompts.
+    let scratch = Scratch::new("replay-claude-twice");
+    asked_twice(&Replay::install(&scratch.join("bin"), "claude", "claude_two_prompts"));
+}
+
+#[test]
+fn a_prompt_right_after_an_answer_wants_you_with_nothing_between() {
+    // The same recording with nothing working between the prompts: what
+    // it drew between them, without its spinner title, in one write.
+    let scratch = Scratch::new("replay-claude-twice-at-once");
+    let r = Replay::install(&scratch.join("bin"), "claude", "claude_two_prompts");
+    let path = r.bin.with_extension("cast");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut lines = text.lines();
+    let header = lines.next().unwrap().to_owned();
+    let events: Vec<Value> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
+    let marker = |e: &Value| e[1] == "m" && e[2] == "blocked";
+    let second = events.iter().enumerate().filter(|(_, e)| marker(e)).nth(1).unwrap().0;
+    let third = events.iter().enumerate().filter(|(_, e)| marker(e)).nth(2).unwrap().0;
+    let answer = second + events[second..].iter().position(|e| e[1] == "i").unwrap();
+    let title = regex::Regex::new("\x1b\\][02];[^\x07]*\x07").unwrap();
+    let between: String = events[answer + 1..third]
+        .iter()
+        .filter(|e| e[1] == "o")
+        .map(|e| title.replace_all(e[2].as_str().unwrap(), "").into_owned())
+        .collect();
+    assert!(between.contains("touch second.txt"), "{between:?}");
+    let mut out = vec![header];
+    out.extend(events[..=answer].iter().map(Value::to_string));
+    out.push(json!([events[answer + 1][0], "o", between]).to_string());
+    out.extend(events[third..].iter().map(Value::to_string));
+    std::fs::write(&path, out.join("\n") + "\n").unwrap();
+    asked_twice(&r);
+}
+
 /// A program that only mentions an agent isn't one: `python -c codex` runs
 /// Python, so its screen isn't read as Codex's (it was, by the word `codex`
 /// among its first three).

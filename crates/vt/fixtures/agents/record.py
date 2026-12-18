@@ -3,6 +3,7 @@
 
     record.py claude_turn [OUT_DIR]     run the real `claude` and record it
     record.py claude_prompt_redraw      the same, resized at a permission prompt
+    record.py claude_two_prompts        the same, two permission prompts back to back
     record.py codex_turn [OUT_DIR]      synthesize Codex from ../screens
 
 Writes OUT_DIR/<name>.cast (default: next to this file): asciicast v2, a
@@ -71,6 +72,34 @@ SCENARIOS = {
             ("expect", r"(?i)showing detailed transcript", "working", 10),
             ("sleep", 1.0),
             ("type", "\x0f"),
+            ("expect", r"\? for shortcuts", "idle", 90),
+            ("sleep", 1.0),
+        ],
+    ),
+    # Two permission prompts back to back (Arugula #2407): two commands
+    # run at once, so answering the first puts the second straight up,
+    # with nothing working between them.
+    "claude_two_prompts": dict(
+        cmd=["claude", "--model", "haiku", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "default"],
+        steps=[
+            ("expect", r"trust this folder", "blocked", 30),
+            ("sleep", 0.5),
+            ("type", "\x1b[B"),
+            ("sleep", 0.3),
+            ("type", "\r"),
+            ("expect", r"\? for shortcuts", "idle", 30),
+            ("sleep", 1.0),
+            ("type", "In one message, run these two shell commands in parallel: touch first.txt, and touch second.txt"),
+            ("sleep", 0.5),
+            ("type", "\r"),
+            ("expect", r"esc to interrupt", "working", 30),
+            ("expect", r"touch (first|second)\.txt[\s\S]*Do you want to proceed\?", "blocked", 90),
+            ("sleep", 1.0),
+            ("type", "\r"),
+            ("sleep", 1.5),
+            ("expect", r"Do you want to proceed\?", "blocked", 30),
+            ("sleep", 1.0),
+            ("type", "\r"),
             ("expect", r"\? for shortcuts", "idle", 90),
             ("sleep", 1.0),
         ],

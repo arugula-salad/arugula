@@ -165,6 +165,39 @@ fn debounce_holds_a_prompt_through_a_redraw() {
 }
 
 #[test]
+fn debounce_reports_the_next_prompt_after_an_answer() {
+    use AgentState::*;
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut d = Debounce::new(t0);
+    assert_eq!(d.see(at(1000), Some(Blocked)), Some(Blocked));
+    // Answered, and the next prompt up with nothing between (Arugula
+    // #2407): it's reported again once it holds.
+    d.answered();
+    assert!(d.pending());
+    assert_eq!(d.see(at(2000), Some(Blocked)), None);
+    assert_eq!(d.see(at(2100), Some(Blocked)), None);
+    assert_eq!(d.see(at(2200), Some(Blocked)), Some(Blocked));
+    assert!(!d.pending());
+    // ...and only once.
+    assert_eq!(d.see(at(2300), Some(Blocked)), None);
+    // Answered, working for 21 ms, the next prompt: an answer cleared Needs
+    // you already, so working shows at once, and blocked after it.
+    d.answered();
+    assert_eq!(d.see(at(3000), Some(Working)), Some(Working));
+    assert_eq!(d.see(at(3021), Some(Blocked)), Some(Blocked));
+    // Answered, the old prompt looked at once more before it went: that
+    // isn't held, so it isn't reported.
+    d.answered();
+    assert_eq!(d.see(at(4000), Some(Blocked)), None);
+    assert_eq!(d.see(at(4010), Some(Working)), Some(Working));
+    // Answering anything but a prompt changes nothing.
+    d.answered();
+    assert!(!d.pending());
+    assert_eq!(d.see(at(5000), Some(Working)), None);
+}
+
+#[test]
 fn what_it_drew_during_the_grace_period_is_still_read() {
     // A dialog drawn at once, then nothing more printed: it wants a look
     // after the grace period, whenever that comes.
@@ -237,6 +270,18 @@ fn a_recorded_claude_code_prompt_redrawn() {
     // permission prompt, its window resized three times, then answered.
     let seen = markers("claude", "claude_prompt_redraw");
     assert!(seen.len() >= 8, "{seen:?}");
+    for (t, want, got) in &seen {
+        assert_eq!(Some(*want), *got, "at {t}s: {seen:?}");
+    }
+}
+
+#[test]
+fn a_recorded_claude_code_asking_twice() {
+    // Real Claude Code 2.1.352 (`record.py claude_two_prompts`): two
+    // commands at once, so answering the first prompt puts the second up
+    // 21 ms later, its spinner title between (Arugula #2407).
+    let seen = markers("claude", "claude_two_prompts");
+    assert!(seen.len() >= 6, "{seen:?}");
     for (t, want, got) in &seen {
         assert_eq!(Some(*want), *got, "at {t}s: {seen:?}");
     }

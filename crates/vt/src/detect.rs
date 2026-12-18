@@ -402,7 +402,8 @@ const CONFIRM_CAP: Duration = Duration::from_millis(700);
 /// Turns what the screen shows, read over and over, into changes worth
 /// reporting: working and blocked at once, idle once it's held, and leaving
 /// blocked once that's held too (Arugula #2406). A dialog's redraw, a resize
-/// say, can be looked at half drawn; that isn't its answer.
+/// say, can be looked at half drawn; that isn't its answer. Once someone
+/// answers a prompt it reported, the next one counts as new (#2407).
 #[derive(Debug)]
 pub struct Debounce {
     started: Instant,
@@ -413,11 +414,15 @@ pub struct Debounce {
     /// A change it waits to see held: the state, seen this many times,
     /// first and last when.
     held: Option<(AgentState, u8, Instant, Instant)>,
+    /// The prompt it reported was answered (Arugula #2407): a prompt seen
+    /// now, the next one or the same one still up, is reported again once
+    /// it holds, and working at once.
+    answered: bool,
 }
 
 impl Debounce {
     pub fn new(now: Instant) -> Self {
-        Self { started: now, looked: false, shown: None, held: None }
+        Self { started: now, looked: false, shown: None, held: None, answered: false }
     }
 
     /// The state last reported.
@@ -426,9 +431,19 @@ impl Debounce {
     }
 
     /// Whether it wants another look soon (it hasn't looked since its grace
-    /// period, or it's waiting to confirm a change).
+    /// period, or it's waiting to confirm a change or see past an answer).
     pub fn pending(&self) -> bool {
-        !self.looked || self.held.is_some()
+        !self.looked || self.held.is_some() || self.answered
+    }
+
+    /// Someone answered the prompt it reported (typed at it), and the agent
+    /// has drawn since. With two prompts back to back the screen never
+    /// leaves blocked, so without this the second would never be reported.
+    pub fn answered(&mut self) {
+        if self.shown == Some(Blocked) {
+            self.answered = true;
+            self.held = None;
+        }
     }
 
     /// What the screen shows at `now` (`None`: can't tell). Returns the new
@@ -442,11 +457,18 @@ impl Debounce {
             self.held = None;
             return None;
         };
-        if Some(seen) == self.shown {
+        if Some(seen) == self.shown && !self.answered {
             self.held = None;
             return None;
         }
-        if self.shown == Some(Blocked) || (seen == Idle && self.shown.is_some()) {
+        let hold = match self.shown {
+            // Answered: Needs you was cleared already, so working can't
+            // blink it.
+            Some(Blocked) => !(self.answered && seen == Working),
+            Some(_) => seen == Idle,
+            None => false,
+        };
+        if hold {
             let (n, first, last) = match self.held {
                 Some((s, n, first, last)) if s == seen && now.duration_since(last) >= CONFIRM_GAP => {
                     (n + 1, first, now)
@@ -461,6 +483,7 @@ impl Debounce {
             }
         }
         self.held = None;
+        self.answered = false;
         self.shown = Some(seen);
         Some(seen)
     }
