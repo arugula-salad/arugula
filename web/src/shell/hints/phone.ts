@@ -1,9 +1,12 @@
 // The phone offer's fact (Arugula issue iss_a2ad28a0f67e61e8fe081d8121e37c3e,
 // the onboarding prototype's tab 4b): a pane sat at a prompt for 5 minutes
 // or more while the person was away (the window hidden or not focused, or
-// no key or pointer for 5 minutes), on a machine with no account. It's said
-// when they come back, once a day at most (its key is the day), and never
-// on a joined machine: there, the phone has it already.
+// no key, click or scroll for 5 minutes), on a machine with no account.
+// It's said when they come back, once a day at most (its key is the day),
+// and never on a joined machine: there, the phone has it already. A pointer
+// only passing over isn't someone back (Arugula #2403): a window that keeps
+// its focus while they're elsewhere (an app in a VM, a second screen) sees
+// it whenever the mouse crosses it on its way somewhere else.
 
 import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
@@ -70,7 +73,7 @@ function away() {
 
 function watch() {
   watching = true;
-  for (const e of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(e, back, { capture: true, passive: true });
+  for (const e of ["keydown", "pointerdown", "wheel"]) addEventListener(e, back, { capture: true, passive: true });
   addEventListener("focus", back);
   addEventListener("blur", away);
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? back() : away()));
