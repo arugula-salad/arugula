@@ -104,6 +104,18 @@ updates of a replay, MS milliseconds apart, as a long conversation's would.
 Only clients that declare elicitation {form: {}, url: {}} get questions; the
 others get "I don't have access to an AskUserQuestion tool" (S13).
 
+MCP sign-ins, as claude-agent-acp 0.85.0 and Claude Code (Arugula #2392):
+$FAKE_ACP_DIR/needs-auth (or fake-needs-auth in the session's cwd, which
+wins) holds [{"name": N, "source": S}, ...], servers
+configured outside the session (S "user", "claudeai") that need a sign-in
+until signed in to ($FAKE_ACP_DIR/authed lists those). A session opened
+with _meta.claudeCode.emitRawSDKMessages gets Claude Code's system/init at
+the start of each turn, as a _claude/sdkMessage notification listing every
+server's status. A session/new, resume or load whose mcpServers names one
+of them that isn't signed in to sends its OAuth link (a URL elicitation
+"Authenticate with MCP server N", elicitationId mcp-oauth-…); accepted, it
+is signed in to and the elicitation completed.
+
 Scripted (--demo FILE, #399's demo fleet): the prompt's text is only shown,
 and each turn of the session plays the next list of steps in FILE
 ({"turns": [[step, ...], ...], "then": [step, ...]}; "then" once the turns
@@ -558,9 +570,65 @@ def demo_turn(mid, sid, s, n):
     return "end_turn"
 
 
+def needs_auth(cwd=None):
+    for p in ([os.path.join(cwd, "fake-needs-auth")] if cwd else []) + [os.path.join(DIR, "needs-auth")]:
+        try:
+            with open(p) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            continue
+    return []
+
+
+def authed():
+    try:
+        with open(os.path.join(DIR, "authed")) as f:
+            return set(f.read().split("\n")) - {""}
+    except OSError:
+        return set()
+
+
+def mcp_init(sid, s):
+    """Claude Code's system/init, forwarded as claude-agent-acp does when the
+    session asked for it."""
+    want = (((s or {}).get("meta") or {}).get("claudeCode") or {}).get("emitRawSDKMessages")
+    if not want:
+        return
+    listed = needs_auth(s.get("cwd"))
+    done, wanting = authed(), {n["name"] for n in listed}
+    status = lambda name: "connected" if name in done or name not in wanting else "needs-auth"
+    servers = [{"name": m["name"], "status": status(m["name"]), "source": "dynamic"} for m in (s.get("mcp") or [])]
+    named = {m["name"] for m in servers}
+    servers += [{"name": n["name"], "status": status(n["name"]), "source": n.get("source")}
+                for n in listed if n["name"] not in named]
+    send({"method": "_claude/sdkMessage", "params": {"sessionId": sid, "message": {
+        "type": "system", "subtype": "init", "tools": ["Bash", "Read"] * 50, "mcp_servers": servers}}})
+
+
+def mcp_oauth(sid, cwd, servers):
+    """Each server the session was opened with that needs a sign-in: its
+    link, then signed in once it's accepted."""
+    if "url" not in (caps.get("elicitation") or {}):
+        return
+    done, wanting = authed(), {n["name"] for n in needs_auth(cwd)}
+    for m in servers or []:
+        name = m.get("name")
+        if name not in wanting or name in done:
+            continue
+        eid = f"mcp-oauth-{name}-{int(time.time() * 1000)}"
+        answer = elicit(sid, {"mode": "url", "message": f"Authenticate with MCP server {name}",
+                              "url": f"https://example.com/oauth/{name}", "elicitationId": eid})
+        if (answer or {}).get("action") == "accept":
+            time.sleep(0.3)
+            with open(os.path.join(DIR, "authed"), "a") as f:
+                f.write(name + "\n")
+            send({"method": "elicitation/complete", "params": {"elicitationId": eid}})
+
+
 def prompt(mid, p):
     sid = p["sessionId"]
     s = load(sid)
+    mcp_init(sid, s)
     blocks = p.get("prompt", [])
     with open(os.path.join(DIR, f"prompt-{sid}.json"), "w") as f:
         json.dump(blocks, f)
@@ -923,6 +991,7 @@ def handle(m):
         with open(os.path.join(DIR, f"mcp-{sid}.json"), "w") as f:
             json.dump(p.get("mcpServers"), f)
         send({"id": mid, "result": {"sessionId": sid, "modes": MODES_STATE}})
+        threading.Thread(target=mcp_oauth, args=(sid, p.get("cwd"), p.get("mcpServers")), daemon=True).start()
     elif method in ("session/load", "session/resume"):
         s = load(p.get("sessionId", ""))
         if s is None:
@@ -946,6 +1015,7 @@ def handle(m):
             for u in s["updates"]:
                 send({"method": "session/update", "params": {"sessionId": p["sessionId"], "update": u}})
         send({"id": mid, "result": {"configOptions": CONFIG_OPTIONS, "modes": MODES_STATE}})
+        threading.Thread(target=mcp_oauth, args=(p["sessionId"], p.get("cwd"), p.get("mcpServers")), daemon=True).start()
     elif method == "session/fork":
         s = load(p.get("sessionId", ""))
         if s is None:

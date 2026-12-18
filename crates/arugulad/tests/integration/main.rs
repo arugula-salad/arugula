@@ -115,6 +115,9 @@ mod local_watches;
 #[cfg(unix)]
 mod machine_tokens;
 mod mcp;
+// Arugula #2392: an agent block's MCP servers that need a sign-in.
+#[cfg(unix)]
+mod mcp_sign_in;
 mod memory;
 mod mention_agent_block;
 mod mention_card;

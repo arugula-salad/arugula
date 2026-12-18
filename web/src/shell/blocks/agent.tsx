@@ -29,6 +29,7 @@ import { CloseIcon, IconButton } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/modal";
 import { control } from "../../shared/controls";
 import { hintOf, pressed } from "../../shared/keys";
+import { McpAuthStrip, type McpAuth } from "./mcp-auth";
 
 export interface Perm {
   id: string;
@@ -108,6 +109,8 @@ export interface AgentState {
   /** What it and its subagents cost at API list prices, from their
    *  transcripts (#398): null before they've used any tokens. */
   estimate?: Estimate | null;
+  /** Its MCP servers that need a sign-in (Arugula #2392): null when none. */
+  mcp_auth?: McpAuth | null;
 }
 
 interface Worn {
@@ -548,6 +551,9 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
   // M33: a conversation opened here, not continued yet.
   const opened = !archived && !!s.import && !s.import.continued;
   const open = s.asks.filter((a) => !a.accepted);
+  // A server's sign-in page is the strip's (Arugula #2392), not a card here.
+  const signIns = new Set(s.mcp_auth?.servers.map((m) => m.ask).filter((a) => a != null));
+  const cards = s.asks.filter((a) => !signIns.has(a.id));
   const call = (method: string, args: unknown) => void client.api(`/api/blocks/${id}/call/${method}`, args, `couldn't ${method}`);
   // M29: who answered last, and whether this person may answer at all.
   const answered = client.info(id)?.answered ?? null;
@@ -620,6 +626,7 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
         )}
       </Bar>
       <WornBar s={s} />
+      {!archived && <McpAuthStrip client={client} id={id} auth={s.mcp_auth} owner={!client.state?.roles} />}
       {opened && (
         <div class="agent-import">
           A Claude Code conversation from {s.import!.source === "desktop" ? "the desktop app" : s.import!.source === "terminal" ? "a terminal" : s.import!.source === "vscode" ? "VS Code" : "elsewhere"}
@@ -664,9 +671,9 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
           </div>
         ),
       )}
-      {s.asks.length > 0 && can && (
+      {cards.length > 0 && can && (
         <div class="agent-asks">
-          {s.asks.map((a) => (
+          {cards.map((a) => (
             <NeedRow
               key={a.id}
               need={askNeed(a, needAge(a.at_ms))}
