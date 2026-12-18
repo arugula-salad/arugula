@@ -25,6 +25,8 @@ import { needAge } from "../shared/needs-you";
 import type { Fleet } from "../shell/fleet";
 import { session as platform } from "../platform/session";
 import { useSubscribe } from "../shared/ui/hooks";
+import { pref, setPref, subscribeSeen } from "../shared/seen";
+import { ABOVE_PREF, abovePct, aboveOf } from "../shared/kit/panel-width";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
 import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
@@ -33,6 +35,8 @@ import { NEED_KINDS, needCounts, needKindOf, needWords, type NeedKind } from "..
 
 /** The rows past which the list folds ("N more ›"), so the panel keeps its room. */
 const SHOWN = 5;
+/** The account's pref (shared/seen.ts): Needs you over the panel minimized to its line. */
+const MINIMIZED = "needs.minimized";
 
 /** A phone's Home's card (Arugula #2113, H1): a chip a kind opens Needs you at it; boards blocked opens Boards. */
 export interface NeedsCard {
@@ -46,7 +50,7 @@ export interface NeedsOnly {
   clear: () => void;
 }
 
-export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fleet, toast, keyed = false, card, only }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; card?: NeedsCard; only?: NeedsOnly | null }) {
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, minimize, fleet, toast, keyed = false, card, only }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; card?: NeedsCard; only?: NeedsOnly | null }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
@@ -54,7 +58,15 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const [more, setMore] = useState(false);
   // Folded to its line until it's clicked open, where the page asks (a Doc's, for reading).
-  const [shut, setShut] = useState(!!oneLine);
+  const [shutHere, setShutHere] = useState(!!oneLine);
+  // Over the panel, minimized or not as the person left it, on every device (Arugula #2384).
+  useSubscribe(subscribeSeen);
+  const kept = !!minimize && !oneLine && !card && !only;
+  const shut = kept ? pref(MINIMIZED) === true : shutHere;
+  const setShut = (v: boolean) => (kept ? setPref(MINIMIZED, v || null) : setShutHere(v));
+  // Over the panel, at most the share of its column its divider keeps (kit/panel.tsx).
+  const share = minimize ? aboveOf(pref(ABOVE_PREF)) : null;
+  const most = share === null ? undefined : { maxHeight: abovePct(share) };
   const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed, refOf: here?.ref });
   const listed = !!open && !!inbox?.items.some((i) => i.id === open);
   // The row a link names, open and in view once the list has it.
@@ -81,7 +93,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
   const folded = next ? 0 : asks.length - shownAsks.length;
   const reviews = next ? [] : toReview;
   const todo = next ? [] : todos;
-  needs.order([...(next ?? []), ...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
+  needs.order(shut && !open ? [] : [...(next ?? []), ...shownAsks, ...reviews, ...todo, ...theirs.flatMap(([who, list]) => (unfolded.has(who) ? list : []))]);
 
   const count = needsCount(live, me) + invites.length;
   // The count going from some to none, in this project, is a win; an ask
@@ -159,7 +171,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
       </div>
     );
   return (
-    <div ref={box} class="k-needs-list" data-needs-list={project}>
+    <div ref={box} class="k-needs-list" style={most} data-needs-list={project}>
       <Surface kind="section" as="section" aria-label="Needs you">
         <header class="k-needs-head">
           <h2>Needs you</h2>
@@ -167,9 +179,9 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, fl
             {count || ""}
           </span>
           {oldest && <span class="k-needs-end m-meta">oldest {oldest}</span>}
-          {oneLine && (
-            <button type="button" class="k-needs-more" aria-expanded data-needs-fold onClick={() => setShut(true)}>
-              Fold <ChevronIcon dir="up" size="xs" />
+          {(oneLine || kept) && (
+            <button type="button" class="k-needs-more" aria-expanded title={kept ? "Minimize Needs you to a line" : undefined} data-needs-fold onClick={() => setShut(true)}>
+              {kept ? "Minimize" : "Fold"} <ChevronIcon dir="up" size="xs" />
             </button>
           )}
         </header>

@@ -43,6 +43,9 @@ export interface NeedsYouProps {
   open?: string;
   /** One line ("Needs you 3" and what's first) until it's clicked open: a page for reading (a Doc's). */
   folded?: boolean;
+  /** Over the agent panel (the Overview's, a board's): a Minimize in its
+   * head folds it to its line, kept per person (Arugula #2384). */
+  minimize?: boolean;
 }
 
 /** One of the reader's machines, by control's id for it. */

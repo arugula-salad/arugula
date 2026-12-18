@@ -991,7 +991,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  const needs = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
+  const needs = <NeedsYou project={project} keyed minimize fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
   // Home (Arugula #1813): each row one tap to its pane or page; its long lists cut short (Arugula #2115).
   const home = phone && (
     <PhoneHome
