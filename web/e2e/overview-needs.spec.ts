@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devices, expect, test, type Page } from "@playwright/test";
+import { devices, expect, test, type Locator, type Page } from "@playwright/test";
 import { asking as asks, board, cli, launch, ME, overview, ovView, P, paneItem, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
@@ -688,7 +688,8 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   await page.route(`**/api/projects/${P}/boards`, (r) => r.fulfill({ json: { project: P, boards: [board(B, "Design lift")] } }));
   await page.route(`**/api/boards/${B}`, (r) => r.fulfill({ json: view() }));
   const short = { ...TODO, id: "prp_short", lines: ["Why: the printer stopped."] };
-  await say(page, [{ ...BOARD_ASK, title: question, answer: { via: "board_answer", options } }, short]);
+  const next = { ...TODO, id: "prp_next", title: "Renew the domain", lines: ["Why: it lapses on Friday."] };
+  await say(page, [{ ...BOARD_ASK, title: question, answer: { via: "board_answer", options } }, short, next]);
   const long = row(page, BOARD_ASK.id);
   const brief = row(page, short.id);
   // Closed: who it's from leads (its board and the agent that asked), not the question.
@@ -702,6 +703,19 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   const below = (await long.locator("[data-need-below]").boundingBox())!;
   const edge = (await long.boundingBox())!;
   expect(below.x + below.width).toBeLessThanOrEqual(edge.x + edge.width);
+  // Within a row its lines sit close; between rows there's clearly more (Arugula #2390):
+  // the kind by the mark, a column down the list, and the summary under the kind, not the title.
+  {
+    const box = (r: Locator, s: string) => r.locator(s).first().evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
+    const [title, sub, kind, mark, edge, after] = await Promise.all([box(brief, "[data-row-title]"), box(brief, "[data-row-sub] > span"), box(brief, ".k-row-kind"), box(brief, ".k-row-line > .k-state"), box(brief, ":scope"), box(row(page, next.id), ":scope")]);
+    expect(sub.top - title.bottom).toBeLessThanOrEqual(4);
+    expect(Math.max(after.top - edge.bottom, edge.top - after.bottom) + (title.top - edge.top)).toBeGreaterThanOrEqual(3 * Math.max(1, sub.top - title.bottom));
+    expect(Math.abs(sub.left - (phone ? title.left : kind.left))).toBeLessThanOrEqual(1);
+    if (!phone) expect(kind.left - mark.right).toBeLessThanOrEqual(10.5);
+    if (!phone) expect((await box(long, ".k-row-kind")).left).toBeCloseTo(kind.left, 0);
+  }
+  // Once the rows have slid in, not faded mid-way.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({ path: shot(`needs-anatomy-closed-${phone ? "phone" : "desktop"}-${scheme}.png`) });
@@ -764,6 +778,14 @@ test.describe("on a computer, its parts", () => {
 
   test("a Needs you item's parts, long and short: a summary marked when there's more, the why open to the cutoff, four answers, Open apart (Arugula #2226)", async ({ page }, info) => {
     await anatomy(page, false, (n) => info.outputPath(n));
+  });
+});
+
+test.describe("on a wide pane, its parts", () => {
+  test.use({ viewport: { width: 1000, height: 900 } });
+
+  test("a Needs you item's parts at full width: the kind by its mark, the summary under it, rows apart (Arugula #2226, #2390)", async ({ page }, info) => {
+    await anatomy(page, false, (n) => info.outputPath(`wide-${n}`));
   });
 });
 
