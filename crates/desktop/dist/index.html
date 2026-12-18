@@ -14,26 +14,90 @@
   button { background: #cba6f7; color: #1e1e2e; border: 0; border-radius: 6px; padding: 8px 14px; font: inherit; font-weight: 600; cursor: pointer; }
   button:disabled { opacity: 0.5; }
   button.quiet { background: transparent; color: #bac2de; border: 1px solid #45475a; margin-left: 8px; }
+  ul { list-style: none; padding: 0; margin: 16px 0; }
+  li { margin: 0 0 12px; line-height: 1.5; color: #bac2de; }
+  li b { color: #cdd6f4; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Setting up Arugula</h1>
-  <p>The app shows <code>arugulad</code>, the daemon on this machine that keeps your terminals running when
+  <h1 id="title">Setting up Arugula</h1>
+  <div id="first" hidden>
+    <p id="lead"></p>
+    <ul>
+      <li><b>arugulad</b>, <span id="daemon"></span></li>
+      <li><b>arugula</b>, <span id="cli"></span></li>
+    </ul>
+  </div>
+  <p id="again">The app shows <code>arugulad</code>, the daemon on this machine that keeps your terminals running when
     windows close. It isn't answering, so the app is starting it, or installing the copy it carries
     (to <code>~/.local/bin</code>, as a service that starts at login). Or the two don't match,
     and one of them needs an update.</p>
   <pre id="why">…</pre>
+  <p id="ready" hidden></p>
+  <button id="next" hidden disabled></button>
   <button id="retry" hidden>Retry</button>
   <button id="fix" hidden></button>
   <button id="skip" class="quiet" hidden></button>
 </main>
 <script>
+  // A first install's words (Arugula #2398), all here. {this}, {startup}
+  // and {where} are the OS's.
+  const WORDS = {
+    title: "Setting up Arugula",
+    done: "Arugula is ready",
+    lead: "You downloaded the Arugula app. It's a window onto two programs it puts on {this}, which do the work:",
+    daemon: "the daemon: runs your terminals and agents, and keeps them running when you close this window or quit the app. {startup}",
+    cli: "the command line: lets you, your scripts and your agents open panes and send them commands from any terminal. {where}",
+    ready: "Both are in place. Next takes you to Your work.",
+    next: "Next",
+    os: {
+      macos: {
+        this: "this Mac",
+        startup: "It starts when you log in: macOS may say a background item was added, and lists it in Login Items.",
+        where: "It goes in ~/.local/bin, which new terminals have on their PATH.",
+      },
+      linux: {
+        this: "this computer",
+        startup: "It starts when you log in, as a systemd user service (arugulad.service).",
+        where: "It goes in ~/.local/bin, which new terminals have on their PATH.",
+      },
+      windows: {
+        this: "this PC",
+        startup: "It starts when you sign in to Windows, as a scheduled task.",
+        where: "It goes beside arugulad, on your PATH.",
+      },
+    },
+  };
   const invoke = window.__TAURI__.core.invoke;
+  const $ = (id) => document.getElementById(id);
   const why = document.getElementById("why");
   const button = document.getElementById("retry");
   const fix = document.getElementById("fix");
   const skip = document.getElementById("skip");
+  const next = $("next");
+  // A first install says what it puts here, and waits for Next when done.
+  let first = false;
+  const words = (s, os) => s.replace(/\{(\w+)\}/g, (_, k) => os[k] ?? "");
+  const firstInstall = (os) => {
+    const w = WORDS.os[os] ?? WORDS.os.linux;
+    $("title").textContent = WORDS.title;
+    $("lead").textContent = words(WORDS.lead, w);
+    $("daemon").textContent = words(WORDS.daemon, w);
+    $("cli").textContent = words(WORDS.cli, w);
+    next.textContent = WORDS.next;
+    $("first").hidden = false;
+    $("again").hidden = true;
+    next.hidden = false;
+  };
+  const ready = () => {
+    $("title").textContent = WORDS.done;
+    $("ready").textContent = WORDS.ready;
+    $("ready").hidden = false;
+    why.hidden = true;
+    next.disabled = false;
+    next.focus();
+  };
   // The daemon and the app don't match (#390): say which is behind, and
   // offer its update when the app can do it.
   const compat = async () => {
@@ -54,7 +118,8 @@
     skip.hidden = true;
     why.textContent = await invoke("daemon_status");
     try {
-      await invoke("retry");
+      await invoke("retry", { wait: first });
+      if (first) ready();
     } catch (e) {
       // Stays here: say why, and offer another go.
       if (await compat()) return;
@@ -80,16 +145,30 @@
     }
     skip.disabled = false;
   };
+  next.onclick = async () => {
+    next.disabled = true;
+    try {
+      await invoke("retry");
+    } catch (e) {
+      why.textContent = String(e);
+      why.hidden = false;
+      next.disabled = false;
+    }
+  };
   button.onclick = go;
-  // As a Mac dialog: Return presses the offered update, Escape Not now.
+  // As a Mac dialog: Return presses Next or the offered update, Escape Not now.
   document.addEventListener("keydown", (e) => {
-    const b = e.key === "Enter" ? fix : e.key === "Escape" ? skip : null;
+    const b = e.key === "Enter" ? (next.hidden ? fix : next) : e.key === "Escape" ? skip : null;
     if (b && !b.hidden && !b.disabled) {
       e.preventDefault();
       b.click();
     }
   });
-  go();
+  invoke("setup").then((s) => {
+    first = s.first;
+    if (first) firstInstall(s.os);
+    go();
+  });
 </script>
 </body>
 </html>
