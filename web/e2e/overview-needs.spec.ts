@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { devices, expect, test, type Locator, type Page } from "@playwright/test";
+import { devices, expect, test, type Page } from "@playwright/test";
 import { asking as asks, board, cli, launch, ME, overview, ovView, P, paneItem, say } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"] });
@@ -703,20 +703,40 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
   const below = (await long.locator("[data-need-below]").boundingBox())!;
   const edge = (await long.boundingBox())!;
   expect(below.x + below.width).toBeLessThanOrEqual(edge.x + edge.width);
+  // Once the rows have slid in (from 24px), not faded or moved mid-way: the metrics and the screenshots (Arugula #2393).
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   // Within a row its lines sit close; between rows there's clearly more (Arugula #2390):
   // the kind by the mark, a column down the list, and the summary under the kind, not the title.
+  // Every box in one frame, and across from its row's own left edge, so a row still moving can't skew it (Arugula #2393).
   {
-    const box = (r: Locator, s: string) => r.locator(s).first().evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
-    const [title, sub, kind, mark, edge, after] = await Promise.all([box(brief, "[data-row-title]"), box(brief, "[data-row-sub] > span"), box(brief, ".k-row-kind"), box(brief, ".k-row-line > .k-state"), box(brief, ":scope"), box(row(page, next.id), ":scope")]);
+    const [l, b, n] = await page.evaluate(
+      (ids) =>
+        ids.map((id) => {
+          const r = document.querySelector(`[data-need-item="${id}"]`)!;
+          const edge = r.getBoundingClientRect();
+          const at = (s: string) => {
+            const e = r.querySelector(s);
+            if (!e) return null;
+            const b = e.getBoundingClientRect();
+            return { left: b.left - edge.left, right: b.right - edge.left, top: b.top, bottom: b.bottom };
+          };
+          // The kind's words, not its box: a right-aligned kind's box is by the mark too.
+          const words = document.createRange();
+          const kind = r.querySelector(".k-row-kind");
+          if (kind) words.selectNodeContents(kind);
+          return { edge: { top: edge.top, bottom: edge.bottom }, title: at("[data-row-title]")!, sub: at("[data-row-sub] > span"), kind: at(".k-row-kind"), words: kind ? words.getBoundingClientRect().left - edge.left : null, mark: at(".k-row-line > .k-state") };
+        }),
+      [BOARD_ASK.id, short.id, next.id],
+    );
+    const { title, kind, mark, edge } = b;
+    const sub = b.sub!;
     expect(sub.top - title.bottom).toBeLessThanOrEqual(4);
-    expect(Math.max(after.top - edge.bottom, edge.top - after.bottom) + (title.top - edge.top)).toBeGreaterThanOrEqual(3 * Math.max(1, sub.top - title.bottom));
-    expect(Math.abs(sub.left - (phone ? title.left : kind.left))).toBeLessThanOrEqual(1);
-    if (!phone) expect(kind.left - mark.right).toBeLessThanOrEqual(10.5);
+    expect(Math.max(n.edge.top - edge.bottom, edge.top - n.edge.bottom) + (title.top - edge.top)).toBeGreaterThanOrEqual(3 * Math.max(1, sub.top - title.bottom));
+    expect(Math.abs(sub.left - (phone ? title.left : kind!.left))).toBeLessThanOrEqual(1);
+    if (!phone) expect(b.words! - mark!.right).toBeLessThanOrEqual(12);
     // A wide pane, the kind on the title's line: a column down the list.
-    if (kind.top < title.bottom) expect(Math.abs((await box(long, ".k-row-kind")).left - kind.left)).toBeLessThanOrEqual(0.5);
+    if (kind!.top < title.bottom) expect(Math.abs(l.kind!.left - kind!.left)).toBeLessThanOrEqual(1);
   }
-  // Once the rows have slid in, not faded mid-way.
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.screenshot({ path: shot(`needs-anatomy-closed-${phone ? "phone" : "desktop"}-${scheme}.png`) });
