@@ -190,3 +190,64 @@ test("start reads the config before the machines, so the first targets have it",
   );
   assert.equal(s.target("d1").blockDomain, "arugula.dev");
 });
+
+/** The desktop app's window around the page (crates/desktop's init script
+ * and Tauri): `own_daemon` answers `answers()`, each ask counted. */
+function inTheApp(t, answers) {
+  const asked = [];
+  globalThis.__arugulaApp = { name: "Arugula app on mini", platform: "macos", signedIn: true };
+  globalThis.__TAURI__ = {
+    core: {
+      invoke: async (cmd) => {
+        asked.push(cmd);
+        return answers();
+      },
+    },
+  };
+  t.after(() => {
+    delete globalThis.__arugulaApp;
+    delete globalThis.__TAURI__;
+  });
+  return asked;
+}
+
+test("signed in, in the desktop app: its own machine goes through the app, others through the relay (#2400)", async (t) => {
+  // Its window shows this page (app.arugula.io), not control's: the app's
+  // own machine is reached as one of its own windows, so remote input off
+  // doesn't hold the person at it to watching.
+  const asked = inTheApp(t, () => ({ id: "d1" }));
+  const s = new AppSession(me, CONTROL, ORIGIN, hub({ "/api/directory": [200, DIR] }).send);
+  await s.refresh();
+  assert.equal(await s.target("d1").own, true);
+  assert.equal(await s.target("d2").own, false, "another of the account's machines");
+  assert.deepEqual(asked.slice(0, 1), ["own_daemon"]);
+  // The relay stays behind it, for when the app's way fails.
+  assert.equal(s.target("d1").relay, "wss://app.arugula.io/api/relay/c/d1");
+});
+
+test("an app that couldn't name its machine yet (a page loaded before the join) is asked again at the next connect", async (t) => {
+  let answer = null;
+  const asked = inTheApp(t, () => answer);
+  const s = new AppSession(me, CONTROL, ORIGIN, hub({ "/api/directory": [200, DIR] }).send);
+  await s.refresh();
+  const target = s.target("d1");
+  assert.equal(await target.own, false);
+  // The machine joined; the same target, at its next connect.
+  answer = { id: "d1" };
+  assert.equal(await target.own, true);
+  // Once named, it isn't asked again.
+  const n = asked.length;
+  assert.equal(await target.own, true);
+  assert.equal(await s.target("d2").own, false);
+  assert.equal(asked.length, n);
+});
+
+test("outside the app, or an app that refuses, nothing goes through the app", async (t) => {
+  const s = new AppSession(me, CONTROL, ORIGIN, hub({ "/api/directory": [200, DIR] }).send);
+  await s.refresh();
+  assert.equal(await s.target("d1").own, false);
+  inTheApp(t, () => {
+    throw new Error("only control's page and its platform page ask that");
+  });
+  assert.equal(await s.target("d1").own, false);
+});

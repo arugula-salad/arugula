@@ -12,6 +12,11 @@
        invoke NAME URL
                   the app's command NAME({ url: URL }) (open_outside, #364),
                   as web/src/shared/desktop.ts's openOutside calls it
+       own        the app's own_daemon (Arugula #1861, #2400), as
+                  web/src/shared/desktop.ts's ownDaemon calls it
+       own-open   a channel to the app's machine through the app
+                  (own_open, then a frame by own_send), as
+                  web/src/shell/e2e/app-socket.ts opens one
        ping       reports pong -->
 <meta charset="utf-8">
 <title>stand-in</title>
@@ -49,6 +54,36 @@
       }
     }
     else if (cmd === "ping") say("pong");
+    else if (cmd === "own") {
+      try {
+        const r = await window.__TAURI__.core.invoke("own_daemon");
+        say("own-ok", { said: JSON.stringify(r) });
+      } catch (e) {
+        say("own-err", { err: String(e).replace(/\s+/g, "_") });
+      }
+    }
+    else if (cmd === "own-open") {
+      const c = window.__TAURI__.core;
+      const events = new c.Channel();
+      const frames = new c.Channel();
+      const err = (e) => String(e).replace(/\s+/g, "_");
+      let opening;
+      events.onmessage = async (e) => {
+        if (e.open) {
+          say("own-opened");
+          try {
+            const id = await opening;
+            await c.invoke("own_send", Uint8Array.of(1, 2, 3), { headers: { "x-own-id": String(id), "x-own-seq": "0" } });
+            say("own-sent");
+          } catch (e) {
+            say("own-send-err", { err: err(e) });
+          }
+        } else if (e.closed !== undefined) say("own-closed", { why: err(e.closed) });
+      };
+      frames.onmessage = () => say("own-frame");
+      opening = c.invoke("own_open", { events, frames });
+      opening.catch((e) => say("own-open-err", { err: err(e) }));
+    }
     else if (cmd === "call") {
       try {
         await window.__TAURI__.window.getCurrentWindow()[arg]();

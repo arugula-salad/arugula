@@ -756,15 +756,16 @@ fn allow_control(app: &AppHandle) {
         for p in screen::PERMISSIONS {
             cap = cap.permission(p);
         }
+        // Both reach this machine's daemon through the app, as one of its
+        // own windows (`own_daemon.rs`, Arugula #1861): signed in, the
+        // window shows the platform page (#2400).
+        for p in ["allow-own-daemon", "allow-own-open", "allow-own-send", "allow-own-close"] {
+            cap = cap.permission(p);
+        }
         // Control's page turns the app's notifications on and off
         // (`notices.rs`); the platform page doesn't.
         if control.as_deref() == Some(origin.as_str()) {
             for p in notices::PERMISSIONS {
-                cap = cap.permission(p);
-            }
-            // And its channel to this machine's daemon goes through the
-            // app, as one of its own windows (`own_daemon.rs`, Arugula #1861).
-            for p in ["allow-own-daemon", "allow-own-open", "allow-own-send", "allow-own-close"] {
                 cap = cap.permission(p);
             }
         }
