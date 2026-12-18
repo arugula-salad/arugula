@@ -21,6 +21,17 @@ function core(): Core | null {
   return g.__arugulaApp && c?.invoke && c.Channel ? (c as Core) : null;
 }
 
+/** A frame from the app as bytes. Over Tauri's own IPC protocol it's an
+ * ArrayBuffer; where the page's CSP keeps that protocol out (control's and
+ * the platform page's `connect-src`), Tauri falls back to postMessage, and
+ * a larger frame then arrives as an array of numbers (Arugula #2400). */
+export function frameBytes(data: unknown): ArrayBuffer {
+  if (data instanceof ArrayBuffer) return data;
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice().buffer;
+  if (Array.isArray(data)) return Uint8Array.from(data as number[]).buffer;
+  throw new Error("the app sent a frame that isn't bytes");
+}
+
 /** A socket to this machine's daemon through the app. */
 export class AppSocket implements SocketLike {
   binaryType = "arraybuffer";
@@ -50,7 +61,7 @@ export class AppSocket implements SocketLike {
         rej(new Error("timed out: the app's way to this machine"));
       }, timeoutMs);
       const events = new c.Channel<{ open?: boolean; closed?: string }>();
-      const frames = new c.Channel<ArrayBuffer>();
+      const frames = new c.Channel<unknown>();
       events.onmessage = (e) => {
         if (e.open) {
           clearTimeout(t);
@@ -63,7 +74,16 @@ export class AppSocket implements SocketLike {
           s.ended();
         }
       };
-      frames.onmessage = (data) => s.onmessage?.({ data });
+      frames.onmessage = (data) => {
+        let bytes: ArrayBuffer;
+        try {
+          bytes = frameBytes(data);
+        } catch (e) {
+          s.reason = String(e);
+          return s.close();
+        }
+        s.onmessage?.({ data: bytes });
+      };
       c.invoke<number>("own_open", { events, frames }).then(
         (id) => {
           s.id = id;

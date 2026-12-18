@@ -16,7 +16,7 @@ import { directUrls } from "../shared/hosted.ts";
 import { expiresIn, grantBody, grantRevokeBody, newGrant, newGrantRevoke, passkeyChallenge, type GrantRevoke, type PasskeyAssertion, type ProjectGrant } from "./e2e/run-grant.ts";
 import type { E2ETarget } from "./client";
 import type { LabsFlags } from "../shared/ui/labs-flags";
-import { desktopApp, ownDaemon } from "../shared/desktop";
+import { desktopApp, ownMachine } from "../shared/desktop";
 import { platformFetch, refusalOf } from "../shared/maintenance";
 import { automated, counting, startCounting, stopCounting, type PageCounts } from "../shared/telemetry";
 import type { PushPrefs } from "./push";
@@ -698,8 +698,6 @@ export class ControlSession {
   /** aru-141: this browser reaches its machines with machine tokens from
    * control. */
   private machineTokens: MachineTokens = gatedTokens(controlTokens());
-  /** Arugula #1861: the desktop app's own machine (`ownDaemon`), once asked. */
-  private ownDaemon: ReturnType<typeof ownDaemon> | null = null;
   /** #1001: block grants, for a page that reaches its machines with tokens. */
   private blockGrants: BlockGrants = controlBlockGrants();
   daemons: DirDaemon[] = [];
@@ -1256,10 +1254,21 @@ export class ControlSession {
     const tokens = this.machineTokens;
     const blockGrants = this.blockGrants;
     // Arugula #1861: in the desktop app, its own machine through the app,
-    // as one of the machine's own windows. Asked of the app once.
-    this.ownDaemon ??= ownDaemon();
-    const own = this.ownDaemon.then((o) => o?.id === d.id);
-    return { daemon: { id: d.id, noise: d.cert.noise }, direct: directUrls(d), own, relay: `${ws}/api/relay/c/${d.id}`, mux, tokens, blockGrants, blockDomain, hosted };
+    // as one of the machine's own windows: asked at each connect, until
+    // the app names its machine (#2400).
+    return {
+      daemon: { id: d.id, noise: d.cert.noise },
+      direct: directUrls(d),
+      get own() {
+        return ownMachine(d.id);
+      },
+      relay: `${ws}/api/relay/c/${d.id}`,
+      mux,
+      tokens,
+      blockGrants,
+      blockDomain,
+      hosted,
+    };
   }
 
   /** A read-only link to a session on daemon `id` (M19): a one-off key, its

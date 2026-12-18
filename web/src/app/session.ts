@@ -15,6 +15,7 @@ import type { E2ETarget } from "../shell/client";
 import type { DirDaemon, ForeignEntry, Phase, Team } from "../shell/control";
 import { controlBlockGrants, controlTokens, gatedTokens, NoTokenError, tokenEntry, type BlockGrants, type MachineTokens } from "../shell/e2e/machine-token.ts";
 import type { MachineSource } from "../shell/machines";
+import { ownMachine } from "../shared/desktop.ts";
 import { whileVisible } from "../shared/while-visible.ts";
 
 type Send = typeof fetch;
@@ -155,7 +156,10 @@ export class AppSession implements MachineSource {
 
   /** How a Client reaches daemon `id`: the relay on this page's origin,
    * with a machine token, and no device key. Not a machine's own address:
-   * this page's CSP lets it connect to its own origin only. */
+   * this page's CSP lets it connect to its own origin only. In the desktop
+   * app its own machine goes through the app first, as one of the
+   * machine's own windows, so remote input off doesn't hold the person at
+   * it to watching (Arugula #1861, #2400): asked at each connect. */
   target(id: string): E2ETarget | undefined {
     const d = this.daemons.find((x) => x.id === id);
     if (!d) return undefined;
@@ -164,6 +168,9 @@ export class AppSession implements MachineSource {
     return {
       daemon: { id: d.id, noise: d.cert.noise },
       direct: [],
+      get own() {
+        return ownMachine(d.id);
+      },
       relay: `${ws}/api/relay/c/${d.id}`,
       mux: `${ws}/api/relay/m`,
       tokens: this.tokens,

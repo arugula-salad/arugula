@@ -62,6 +62,7 @@ import { offered } from "./hints/attach";
 import { factChanged } from "./hints/facts";
 import { desktopApp } from "../shared/desktop";
 import { toastMs } from "./toast-time";
+import { watchingNote } from "./watching-note";
 
 /** Ack about this often (bytes drawn); the daemon allows 512 KB. */
 const ACK_EVERY = 64 * 1024;
@@ -167,7 +168,8 @@ export interface E2ETarget {
   /** Direct URLs from the directory (`https://box.….ts.net`). */
   direct: string[];
   /** Arugula #1861: in the desktop app, whether this is its own machine,
-   * whose channel the app carries (`ownDaemon`, app-socket.ts), tried first. */
+   * whose channel the app carries (`ownMachine`, app-socket.ts), tried
+   * first. Read at each connect (a getter, #2400). */
   own?: Promise<boolean>;
   /** Control's relay for it (`wss://control…/api/relay/c/<id>`). */
   relay: string;
@@ -1507,6 +1509,9 @@ export class Client {
   }
 
   private showError(message: string, ok = false) {
+    // Arugula #2400: "you're watching" is information, short and plain.
+    const note = watchingNote(message);
+    if (note) [message, ok] = [note, true];
     this.error = message;
     this.errorOk = ok;
     clearTimeout(this.errorTimer);

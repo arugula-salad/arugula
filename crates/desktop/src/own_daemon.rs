@@ -17,9 +17,19 @@
 //!
 //! The bridge is narrow: it dials only this machine's daemon's `/e2e` (the
 //! page names no address), carries opaque frames and nothing else, answers
-//! only control's page (the window's and the asking frame's origin), keeps
-//! at most [`PER_WINDOW`] sockets for a window, and closes them when its
-//! page goes (`close_window`: a new page loads, the window closes).
+//! only control's page and the platform page it names (the window's origin,
+//! and the asking frame's when the call says it), keeps at most
+//! [`PER_WINDOW`] sockets for a window, and closes them when its page goes
+//! (`close_window`: a new page loads, the window closes).
+//!
+//! The platform page too (Arugula #2400): signed in, the app shows it, not
+//! control's page, and it reaches the app's own machine the same way.
+//! Either page's CSP keeps Tauri's IPC protocol out (`connect-src`), so
+//! Tauri falls back to postMessage: a call then carries no `Origin` and a
+//! frame comes as an array of numbers, not raw bytes. Only the window's
+//! main frame can call at all (Tauri's invoke key is in no other frame,
+//! and its ACL grants these to the two origins only), so a call without
+//! an `Origin` is the window's page's.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -65,24 +75,33 @@ struct Open {
 static OPEN: Mutex<BTreeMap<String, Vec<Open>>> = Mutex::new(BTreeMap::new());
 static NEXT: AtomicU32 = AtomicU32::new(1);
 
-/// The page and the frame that asks are both control's (its exact origin):
-/// `window`, the window's page; `frame`, the asking frame's `Origin`;
-/// `control`, control's origin.
-fn control_page(window: &str, frame: Option<&str>, control: Option<&str>) -> bool {
-    control.is_some_and(|c| window == c && frame == Some(c))
+/// The page is one of `ours` (control's and the platform page's exact
+/// origins), and so is the frame that asks when it says (`Origin`, over
+/// Tauri's IPC protocol): `window`, the window's page; `frame`, the asking
+/// frame's `Origin`, none over postMessage.
+fn our_page(window: &str, frame: Option<&str>, ours: &[String]) -> bool {
+    ours.iter().any(|o| o == window) && frame.is_none_or(|f| f == window)
 }
 
-/// [`control_page`] for a command: Tauri lets only control's origin call
-/// these (`allow_control`), and this checks again, the window too.
-fn asked_by_control(window: &tauri::WebviewWindow, request: &Request<'_>) -> Result<(), String> {
+/// [`our_page`] for a command: Tauri lets only those origins call these
+/// (`allow_control`), and this checks again, the window too.
+fn asked_by_our_page(window: &tauri::WebviewWindow, request: &Request<'_>) -> Result<(), String> {
     let page = window.url().map_err(|e| e.to_string())?.origin().ascii_serialization();
-    let control =
-        crate::cloud::control().and_then(|c| c.parse::<tauri::Url>().ok()).map(|c| c.origin().ascii_serialization());
+    let ours = crate::platform::window_origins(crate::cloud::control().as_deref(), crate::cloud::platform().as_ref());
     let frame = request.headers().get("origin").and_then(|o| o.to_str().ok());
-    if !control_page(&page, frame, control.as_deref()) {
-        return Err("only control's page asks that".into());
+    if !our_page(&page, frame, &ours) {
+        return Err("only control's page and its platform page ask that".into());
     }
     Ok(())
+}
+
+/// A frame from the page: raw bytes over Tauri's IPC protocol, an array of
+/// numbers over postMessage.
+fn frame_of(body: &InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        InvokeBody::Raw(f) => Ok(f.clone()),
+        InvokeBody::Json(v) => serde_json::from_value(v.clone()).map_err(|_| "a frame is bytes".into()),
+    }
 }
 
 /// `{ id }`: this machine's id in control, when the app can carry a channel
@@ -90,7 +109,7 @@ fn asked_by_control(window: &tauri::WebviewWindow, request: &Request<'_>) -> Res
 /// daemon on loopback that says its id. None otherwise.
 #[tauri::command]
 pub fn own_daemon(window: tauri::WebviewWindow, request: Request<'_>) -> Result<Option<Value>, String> {
-    asked_by_control(&window, &request)?;
+    asked_by_our_page(&window, &request)?;
     let local = crate::cloud::cached();
     let Some(id) = local.id else { return Ok(None) };
     if local.control != crate::cloud::control() || crate::local_token().is_none() || loopback(crate::addr()).is_none() {
@@ -110,7 +129,7 @@ pub fn own_open(
     events: Channel<Value>,
     frames: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
-    asked_by_control(&window, &request)?;
+    asked_by_our_page(&window, &request)?;
     let token = crate::local_token().ok_or("this machine's daemon has no local token")?;
     let (host, port) = loopback(crate::addr()).ok_or("this machine's daemon isn't on loopback")?;
     let url = format!("ws://{host}:{port}/e2e?arugula_key={}", window_key(&token));
@@ -145,7 +164,7 @@ pub fn own_open(
 /// request's raw body.
 #[tauri::command]
 pub fn own_send(window: tauri::WebviewWindow, request: Request<'_>) -> Result<(), String> {
-    asked_by_control(&window, &request)?;
+    asked_by_our_page(&window, &request)?;
     let header = |name: &str| -> Result<u64, String> {
         request
             .headers()
@@ -155,14 +174,13 @@ pub fn own_send(window: tauri::WebviewWindow, request: Request<'_>) -> Result<()
             .ok_or_else(|| format!("no {name}"))
     };
     let (id, seq) = (header("x-own-id")?, header("x-own-seq")?);
-    let InvokeBody::Raw(frame) = request.body() else { return Err("a frame is raw bytes".into()) };
-    send(window.label(), id as u32, Out::Frame(seq, frame.clone()))
+    send(window.label(), id as u32, Out::Frame(seq, frame_of(request.body())?))
 }
 
 /// Close socket `id`.
 #[tauri::command]
 pub fn own_close(window: tauri::WebviewWindow, request: Request<'_>, id: u32) -> Result<(), String> {
-    asked_by_control(&window, &request)?;
+    asked_by_our_page(&window, &request)?;
     let _ = send(window.label(), id, Out::Close);
     forget(window.label(), id);
     Ok(())
@@ -328,17 +346,38 @@ mod tests {
     }
 
     #[test]
-    fn only_control_s_page_and_its_own_frame_use_the_bridge() {
-        let c = Some("https://app.arugula.io");
-        assert!(control_page("https://app.arugula.io", Some("https://app.arugula.io"), c));
-        // A block's frame in control's page: another origin.
-        assert!(!control_page("https://app.arugula.io", Some("https://p-1.blocks.arugula.io"), c));
-        assert!(!control_page("https://app.arugula.io", None, c), "no Origin said");
-        // The daemon's own page, the platform page, another site.
-        assert!(!control_page("http://127.0.0.1:7681", Some("http://127.0.0.1:7681"), c));
-        assert!(!control_page("https://arugula.io", Some("https://arugula.io"), c));
-        assert!(!control_page("https://evil.example", Some("https://app.arugula.io"), c));
-        assert!(!control_page("https://app.arugula.io", Some("https://app.arugula.io"), None), "not joined");
+    fn only_control_s_page_and_the_platform_page_use_the_bridge() {
+        let ours = crate::platform::window_origins(
+            Some("https://control.arugula.io"),
+            crate::platform::origin("https://app.arugula.io").as_ref(),
+        );
+        for page in ["https://control.arugula.io", "https://app.arugula.io"] {
+            assert!(our_page(page, Some(page), &ours), "{page}");
+            // Over postMessage (the pages' CSP keeps Tauri's protocol
+            // out): no Origin, the window's main frame (#2400).
+            assert!(our_page(page, None, &ours), "{page}, over postMessage");
+            // A block's frame in it: another origin.
+            assert!(!our_page(page, Some("https://p-1.arugula.run"), &ours));
+        }
+        // One of ours asking from the other's window.
+        assert!(!our_page("https://app.arugula.io", Some("https://control.arugula.io"), &ours));
+        // The daemon's own page, another site, a lookalike.
+        assert!(!our_page("http://127.0.0.1:7681", Some("http://127.0.0.1:7681"), &ours));
+        assert!(!our_page("http://127.0.0.1:7681", None, &ours));
+        assert!(!our_page("https://arugula.io", None, &ours));
+        assert!(!our_page("https://evil.example", Some("https://app.arugula.io"), &ours));
+        assert!(!our_page("https://x.app.arugula.io", None, &ours));
+        // Not joined: no control, so no origin of ours.
+        assert!(!our_page("https://app.arugula.io", Some("https://app.arugula.io"), &[]));
+    }
+
+    #[test]
+    fn a_frame_comes_raw_or_as_numbers() {
+        assert_eq!(frame_of(&InvokeBody::Raw(vec![1, 2, 255])).unwrap(), vec![1, 2, 255]);
+        assert_eq!(frame_of(&InvokeBody::Json(json!([1, 2, 255]))).unwrap(), vec![1, 2, 255]);
+        assert!(frame_of(&InvokeBody::Json(json!([1, 256]))).is_err());
+        assert!(frame_of(&InvokeBody::Json(json!({ "id": 1 }))).is_err());
+        assert!(frame_of(&InvokeBody::Json(json!("AQI="))).is_err());
     }
 
     /// Against a daemon stand-in that answers each frame with itself,

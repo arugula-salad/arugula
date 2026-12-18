@@ -64,6 +64,26 @@ export async function ownDaemon(): Promise<{ id: string } | null> {
   }
 }
 
+/** The app's answer once it named its machine (by the app's `invoke`): it
+ * stays that machine's. */
+const ownKnown = new WeakMap<object, Promise<{ id: string } | null>>();
+
+/** Arugula #2400: whether machine `id` is the desktop app's own
+ * (`ownDaemon`), for control's page and the platform page alike. Asked of
+ * the app again until it names one, so a page that loaded before its
+ * machine joined (sign-in) finds it at its next connect. False outside the
+ * app, at once. */
+export function ownMachine(id: string): Promise<boolean> {
+  const app = tauriInvoke();
+  if (!app) return Promise.resolve(false);
+  let asking = ownKnown.get(app);
+  if (!asking) ownKnown.set(app, (asking = ownDaemon()));
+  return asking.then((o) => {
+    if (!o && ownKnown.get(app) === asking) ownKnown.delete(app);
+    return o?.id === id;
+  });
+}
+
 /** Open `url` in the person's browser through the app (#364), and say
  * whether it did: false outside the app and when the app has no such command
  * (it rejects). It never opens the page's own window, and needs no click

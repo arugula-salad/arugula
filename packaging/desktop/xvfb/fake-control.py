@@ -13,7 +13,8 @@ too (DIR/other-port), another lookalike:
                      (DIR/cmd/<host>:<port><path, / as _>, taken once read)
   GET /report?...    what a page says: logged as `report <host> k=v ...`
   GET anything else  the page (page.html beside this file): it reports
-                     `what=loaded`, then runs the commands it's given
+                     `what=loaded`, then runs the commands it's given;
+                     with the hub's `connect-src` for its host
 
 Each request's line in the log says the Host it was made to.
 """
@@ -41,9 +42,16 @@ class Control(BaseHTTPRequestHandler):
     def note(self, body=b""):
         write(f"{self.command} {self.path} host={self.headers.get('host', '')} {body.decode(errors='replace')}")
 
-    def send(self, status, body, kind):
+    def send(self, status, body, kind, csp=False):
         self.send_response(status)
         self.send_header("content-type", kind)
+        if csp:
+            # The hub's connect-src (Arugula #2400): control's page's, and
+            # the platform page's (127.0.0.2), which is stricter. Either
+            # keeps Tauri's IPC protocol out, so the app's commands come
+            # over postMessage, as in the app.
+            platform = self.headers.get("host", "").startswith("127.0.0.2:")
+            self.send_header("content-security-policy", "connect-src 'self'" if platform else "connect-src 'self' wss: ws: https:")
         self.send_header("content-length", str(len(body)))
         self.send_header("cache-control", "no-store")
         self.end_headers()
@@ -92,7 +100,7 @@ class Control(BaseHTTPRequestHandler):
             self.send(200, body, "application/json")
         else:
             self.note()
-            self.send(200, open(page_html, "rb").read(), "text/html; charset=utf-8")
+            self.send(200, open(page_html, "rb").read(), "text/html; charset=utf-8", csp=True)
 
     def log_message(self, *args):
         pass

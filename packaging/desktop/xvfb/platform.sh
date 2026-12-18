@@ -36,6 +36,13 @@
 #    the platform page and from control's page, puts control's #account in
 #    the browser, where a link would keep it in a window, and opens no
 #    window; a scheme but http and https is refused.
+# 6. The app's way to its own machine (Arugula #1861, #2400): from the
+#    platform page, where a signed-in window is, and from control's page,
+#    own_daemon answers (this daemon isn't joined, so it names no machine)
+#    and own_open dials the daemon's /e2e on loopback, which takes it, and
+#    own_send carries a frame there. Each page has the hub's connect-src
+#    (fake-control.py), which keeps Tauri's IPC protocol out, so these
+#    calls come over postMessage, as in the app.
 set -euo pipefail
 app=$1
 daemon=$2
@@ -113,6 +120,29 @@ click_link() {
   xdotool mousemove --window "$w" 250 250 click 1
 }
 opened() { grep -qxF "$1" "$work/opened" 2>/dev/null; }
+# `own ORIGIN`: the page at ORIGIN asks the app for its own machine
+# (own_daemon): prints what it said, or the error and fails.
+own() {
+  local n; n=$(wc -l <"$work/control.log")
+  local want="^report ${1#*://} what=own-(ok|err) origin=$1 path=/ "
+  tell "$1" own
+  wait_for 10 logged_since "$n" "$want" || { echo "the page never said what own_daemon did"; return 1; }
+  local line; line=$(tail -n +$((n + 1)) "$work/control.log" | grep -E "$want" | head -1)
+  case "$line" in *what=own-ok*) echo "${line##*said=}" ;; *) echo "${line##*err=}"; return 1 ;; esac
+}
+# `own_open ORIGIN`: the page at ORIGIN opens a channel to the app's
+# machine and sends a frame on it: fails, saying where it stopped.
+own_open() {
+  local n; n=$(wc -l <"$work/control.log")
+  local at="^report ${1#*://} what="
+  tell "$1" own-open
+  wait_for 15 logged_since "$n" "${at}(own-opened|own-open-err|own-closed)" || { echo "the page never said whether it opened"; return 1; }
+  logged_since "$n" "${at}own-opened" || { tail -n +$((n + 1)) "$work/control.log" | grep -E "${at}own-" | head -3; return 1; }
+  wait_for 10 logged_since "$n" "${at}own-(sent|send-err)" || { echo "own_send never answered"; return 1; }
+  logged_since "$n" "${at}own-sent" || { tail -n +$((n + 1)) "$work/control.log" | grep -E "${at}own-send-err" | head -1; return 1; }
+  # Not Noise: the daemon hangs up on it, which says it got there.
+  wait_for 10 logged_since "$n" "${at}own-closed" || { echo "the daemon never closed the channel after a frame that isn't Noise"; return 1; }
+}
 geometry() { eval "$(xdotool getwindowgeometry --shell "$1")"; }
 maximized() { geometry "$1"; [ "$WIDTH" -ge 1270 ] && [ "$HEIGHT" -ge 850 ]; }
 restored() { geometry "$1"; [ "$WIDTH" -lt 1270 ]; }
@@ -252,6 +282,13 @@ tell "$platform" ping
 wait_for 10 reported "$platform" pong || fail "the window isn't on the platform page after the lookalikes"
 echo "ok: lookalikes went to the browser (another host on its port, its host on another port, https, and a target=_blank link); the window stays on the platform page"
 
+# 6a. The app's way to its machine, from the platform page (#2400).
+said=$(own "$platform") || fail "own_daemon on the platform page: $said"
+[ "$said" = null ] || fail "own_daemon named a machine for a daemon that isn't joined: $said"
+echo "ok: on the platform page own_daemon answers (null: this daemon isn't joined), over postMessage (connect-src 'self')"
+err=$(own_open "$platform") || fail "a channel to the app's machine from the platform page: $err"
+echo "ok: and own_open reached the daemon's /e2e on loopback, own_send carried a frame there, and the daemon hung up on it (not Noise)"
+
 # 4. A control that says no platform page.
 stop_app
 echo '{"block_domain": "blocks.localhost"}' >"$pages/control.json"
@@ -275,4 +312,10 @@ windows_are 1 || fail "open_outside on control's page made $(windows | wc -l) wi
 tell "$control" ping
 wait_for 10 reported "$control" pong || fail "the window left control's page"
 echo "ok: on control's page open_outside put its own #account in the browser, with no new window (#364)"
+
+# 6b. The app's way to its machine, from control's page (#1861).
+said=$(own "$control") || fail "own_daemon on control's page: $said"
+[ "$said" = null ] || fail "own_daemon named a machine for a daemon that isn't joined: $said"
+err=$(own_open "$control") || fail "a channel to the app's machine from control's page: $err"
+echo "ok: on control's page own_daemon answers and own_open, own_send reach the daemon (connect-src 'self' wss: ws: https:)"
 ok=1
