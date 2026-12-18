@@ -39,13 +39,17 @@
 //! control's relay comes up, every session still without a project is
 //! placed as a new pane's would be, so those from before this one, and
 //! those made while control was away, get theirs then. One taken out of
-//! its project by hand stays out.
+//! its project by hand stays out. Sessions made before sign-in are placed
+//! so at the first connect after it (Arugula #2401); when control doesn't
+//! answer then, it's asked again while the relay stays up, from
+//! [`RETRY_FIRST`] apart, doubling to [`RETRY_MOST`], not only at the next
+//! connect.
 //!
 //! Move to project moves sessions one by one too (Arugula #1166): control
 //! asks `sessions.set_project` over the relay, for the machine's owner, and
 //! the session takes it as set by hand, so its repo never moves it back.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use arugula_control_wire::forge::{OpAnswer, SessionProjectAsk};
 use arugula_core::ProjectRef;
@@ -58,6 +62,12 @@ use crate::{
     mux::{Api, MuxHandle},
     server::App,
 };
+
+/// How long after control didn't say where unplaced sessions go they're
+/// placed again, the first time; each time after waits twice as long.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+/// The longest wait between those asks.
+const RETRY_MOST: Duration = Duration::from_secs(300);
 
 /// Infer each new pane's session's project, while it has none (or only
 /// the default), and its card, else put it in the owner's personal one; and
@@ -72,8 +82,24 @@ pub fn start(app: Arc<App>) {
         while connects.changed().await.is_ok() {
             if *connects.borrow_and_update() > 0 {
                 follow(&a.mux, &a.control, None).await;
-                place_unplaced(&a.mux, &a.control).await;
+                let mut placed = place_unplaced(&a.mux, &a.control).await;
                 known(&a.mux, &a.control).await;
+                let mut wait = RETRY_FIRST;
+                while !placed && a.control.enrolled().is_some() {
+                    tokio::select! {
+                        () = tokio::time::sleep(wait) => {}
+                        // A connect again: the loop above places them.
+                        c = connects.changed() => {
+                            if c.is_err() {
+                                return;
+                            }
+                            connects.mark_changed();
+                            break;
+                        }
+                    }
+                    wait = (wait * 2).min(RETRY_MOST);
+                    placed = place_unplaced(&a.mux, &a.control).await;
+                }
             }
         }
     });
@@ -161,13 +187,14 @@ async fn place_default(
 /// hand, placed as a new pane's would be: by its panes here in a linked
 /// clone, else in the owner's personal project, or on a team's box the
 /// team's default (Arugula #1182). Control is asked the default once.
-async fn place_unplaced(mux: &MuxHandle, control: &Control) {
-    let Some(sessions) = mux.api(Api::Sessions).await else { return };
+/// False when it didn't answer one, so some may be left to place.
+async fn place_unplaced(mux: &MuxHandle, control: &Control) -> bool {
+    let Some(sessions) = mux.api(Api::Sessions).await else { return true };
     let unplaced: Vec<SessionId> = sessions.iter().filter(|s| s.unplaced()).map(|s| s.id).collect();
     if unplaced.is_empty() {
-        return;
+        return true;
     }
-    let Some(panes) = mux.api(Api::Panes).await else { return };
+    let Some(panes) = mux.api(Api::Panes).await else { return true };
     let mut default = None;
     for session in unplaced {
         let mut cwds: Vec<&str> = panes
@@ -188,13 +215,15 @@ async fn place_unplaced(mux: &MuxHandle, control: &Control) {
         }
         if default.is_none() {
             default = crate::mcp::issues::unplaced_home(control).await;
-            // No answer: the next connect asks again.
+            // No answer: asked again soon, and at the next connect.
             if default.is_none() {
-                return;
+                debug!("control didn't say where unplaced sessions go; asking again");
+                return false;
             }
         }
         place_default(mux, control, session, default.clone()).await;
     }
+    true
 }
 
 /// `projects.repo_moved` (Arugula #992): control says `repo` is linked to

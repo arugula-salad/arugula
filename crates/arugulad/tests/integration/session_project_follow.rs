@@ -373,3 +373,41 @@ fn a_session_nothing_places_goes_where_whose_the_machine_is_says() {
         assert!(!projects(&d).values().any(|p| p == other), "none in {other}: {:?}", projects(&d));
     }
 }
+
+/// Arugula #2401: sessions made before sign-in, on a daemon in no control,
+/// go in the owner's personal project when it joins while running, with no
+/// restart. Control not naming the project at first (it refused a machine
+/// with no grant) leaves them in none only until it does: they're asked
+/// for again with the relay still up, not at its next connect.
+#[test]
+fn sessions_made_before_sign_in_go_in_the_owners_personal_project() {
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let f = Fake::default();
+    let url = serve(&rt, f.clone());
+    let d = arugulad!("beforesignin").no_provider().no_tailscale().wait_secs(30).start();
+    let plain = d.state.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    // Before sign-in: in no control, so in no project.
+    d.post("/api/run", json!({ "session": "calm delta", "cwd": plain }));
+    d.post("/api/run", json!({ "session": "second", "cwd": plain }));
+    let ours = |d: &arugula_testkit::Daemon| {
+        let p = projects(d);
+        ["calm delta", "second"].map(|s| p.get(s).cloned())
+    };
+    d.wait_for("both running", || ours(&d).iter().all(Option::is_some));
+    assert_eq!(ours(&d), [Some(Value::Null), Some(Value::Null)]);
+
+    // Signed in: joined while it runs, and control names no project yet.
+    enroll(&d.state, &url);
+    d.wait_for("the relay", || f.to_daemon.lock().unwrap().is_some());
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    assert_eq!(ours(&d), [Some(Value::Null), Some(Value::Null)]);
+
+    // Control names it: both placed, over the same relay.
+    let dials = *f.dials.lock().unwrap();
+    *f.personal.lock().unwrap() = Some(("prj_d".into(), "Default".into()));
+    let placed = Some(json!("prj_d"));
+    d.wait_for("both placed", || ours(&d) == [placed.clone(), placed.clone()]);
+    assert_eq!(*f.dials.lock().unwrap(), dials, "placed without a reconnect");
+}
