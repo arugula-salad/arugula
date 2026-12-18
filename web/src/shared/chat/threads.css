@@ -303,10 +303,9 @@
   margin-left: auto;
 }
 .chat-call-dock {
+  /* Its corner is call-bar.tsx's, kept per account (Arugula #2385). */
   position: fixed;
   z-index: 40;
-  right: var(--gap);
-  bottom: var(--gap);
   max-width: min(560px, calc(100vw - 2 * var(--gap)));
   overflow: hidden;
   border: 1px solid var(--line-strong);

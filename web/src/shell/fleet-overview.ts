@@ -351,7 +351,9 @@ export function boardLead(
   // The hub's id for its session; an agent's id is its pane, not a session's.
   const hubId = hub && hub.kind !== "agent" ? { hub: hub.id } : {};
   // Keyed as its tile off a card is, so its peek is the same tab as one opened from its row: by the hub's id where it names the session, except a lead that is one pane (#1390).
-  const lead = pinned ?? (mine.length ? leadOf(mine) : undefined);
+  // Found by its title, it's the pane with that title, whatever its tab group's others are doing (Arugula #2388): a chief of staff's block beside Claude Code terminals isn't one of them.
+  const byTitle = !pinned && !named.length ? called.filter((p) => mine.includes(p)) : [];
+  const lead = pinned ?? (byTitle.length ? leadOf(byTitle) : mine.length ? leadOf(mine) : undefined);
   const peek: OvSession = lead
     ? { key: pinned ? `-|${lead.host}:${lead.id}` : `-|${lead.host}#${lead.session!.id}`, name: shown, where: lead.host, standing: standing!, lead, panes: mine, ...(pinned ? {} : hubId) }
     : hub

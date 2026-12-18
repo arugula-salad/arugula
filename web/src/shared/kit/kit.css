@@ -163,14 +163,14 @@ a.k-row-line {
 .k-row.is-need .k-row-kind {
   color: var(--needs);
 }
-/* A need's kind sits by its question: two lines, then cut (#1738); on a phone, all of it (Arugula #1750).
+/* A need's kind sits by its mark, a column down the list, and its question two lines, then cut (#1738); on a phone, all of it (Arugula #1750, #2390).
    An open one is one line, mark, kind, then who and when at its end, over the whole question, full width, its answers lined up with it (Arugula #1752, #2226). */
 .k-row[data-need] .k-row-kind {
-  text-align: right;
+  width: 60px; /* "permission", whole */
 }
 .k-row[data-need] .k-row-title {
   display: -webkit-box;
-  margin-block: 4px;
+  margin-block: 2px;
   white-space: normal;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -183,6 +183,7 @@ a.k-row-line {
 .k-row[data-sub] .k-row-line,
 .k-row[data-need][data-open] .k-row-line {
   flex-wrap: wrap;
+  row-gap: 2px;
   padding-block: 6px;
 }
 .k-row[data-need][data-open] .k-row-kind,
@@ -269,7 +270,7 @@ a.k-row-line {
   flex-basis: 100%;
   gap: 6px;
   min-width: 0;
-  padding: 0 0 4px 121px;
+  padding: 0 0 2px 39px;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -317,7 +318,8 @@ a.k-row-line {
   .k-row-title {
     flex-basis: calc(100% - 39px);
   }
-  .k-row-kind {
+  .k-row-kind,
+  .k-row[data-need] .k-row-kind {
     order: 1;
     width: auto;
     margin-left: 39px;
@@ -326,9 +328,6 @@ a.k-row-line {
     order: 2;
     flex: 0 1 auto;
     max-width: none;
-  }
-  .k-row-sub {
-    padding-left: 39px;
   }
   /* A receipt's words (who answered, and a to-do's note) wrap rather
      than hide. */
@@ -339,7 +338,7 @@ a.k-row-line {
 .k-need-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: 6px;
   container: k-need / inline-size;
 }
 /* Needs you, the one list (Arugula #1654): over a page's panel, its
