@@ -312,7 +312,7 @@ export function Panel({
       aria-label="Resize Needs you against the panel"
       aria-valuemin={Math.round(ABOVE_MIN * 100)}
       aria-valuemax={Math.round(ABOVE_MAX * 100)}
-      aria-valuenow={above === null ? undefined : Math.round(above * 100)}
+      aria-valuenow={Math.round((above ?? 0.5) * 100)}
       tabIndex={0}
       title="Drag to resize. Double-click to reset."
       data-panel-split
