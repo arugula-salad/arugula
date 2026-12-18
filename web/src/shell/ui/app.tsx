@@ -30,6 +30,7 @@ import { SharingLayer } from "./sharing";
 import { AccessLayer } from "./access";
 import { DocShareLayer } from "./doc-share";
 import { ConversationsLayer, firstStartHome, openYourWork, YourWork, yourWorkHome } from "./conversations";
+import { LiveElsewhereNote } from "./live-elsewhere";
 import { PickerLayer } from "./picker";
 import { InstallHint } from "./notify";
 import { DeploysWaitingNote } from "./deploys-waiting";
@@ -230,6 +231,8 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
                 </div>
               )}
               <ControlBanner client={client} />
+              {/* Arugula #2402: a conversation running in another terminal, with Move here. */}
+              {tab && <LiveElsewhereNote client={client} />}
               <LinkNote />
               <MovingNote />
               <AddedNote />

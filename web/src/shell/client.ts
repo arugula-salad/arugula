@@ -1075,8 +1075,9 @@ export class Client {
     try {
       const res = await this.request(OPS["conversation.continue"].method, opPath("conversation.continue"), {
         id: o.id,
-        home: o.home ?? null,
-        move_here: o.move ?? null,
+        // Bools on the daemon: null is refused (422), so unsaid is false.
+        home: o.home ?? false,
+        move_here: o.move ?? false,
         from_pane: o.from ?? null,
         session: o.from === undefined ? (o.session?.toString() ?? null) : null,
       } satisfies ContinueConversationRequest);
