@@ -868,6 +868,64 @@ fn an_agent_that_dies_says_so_and_starts_again_on_send() {
     assert!(err.contains("sandbox providers") || err.contains("VMs aren't in this build"), "{err}");
 }
 
+/// Arugula #2289: Restart stops an agent block's server whatever it's doing
+/// (here, mid-turn, as a stuck one would be) and starts it again in the same
+/// block on the same conversation, with its mode and rules; what was queued
+/// is sent once it's back. One that died restarts the same way.
+#[test]
+fn restart_brings_an_agent_back_on_the_same_conversation() {
+    let d = Daemon::child();
+    let config = json!({
+        "agent": "acp", "command": ["python3", fake()], "cwd": d.sessions, "prompt": "remember kestrel",
+        "allow": [{ "tool": "Bash" }], "permission_mode": "acceptEdits",
+    });
+    let id = d.open_with(json!({ "type": "agent", "config": config }));
+    assert_eq!(d.wait(id, "idle"), "done");
+    let s = d.state(id);
+    let (session, pid) = (s["session_id"].clone(), s["pid"].as_u64().unwrap());
+    assert!(session.is_string(), "{s}");
+
+    d.call(id, "send", json!({ "text": "slow" }));
+    d.wait_for("the turn to run", || d.state(id)["status"] == "working");
+    d.call(id, "send", json!({ "text": "recall" }));
+    assert_eq!(d.state(id)["queued"], json!(["recall"]));
+    d.call(id, "restart", json!({}));
+    d.wait_for("the old server to go", || !alive(pid));
+    // The queued prompt goes once the conversation is open again: the
+    // agent remembers what was said before the restart.
+    d.wait_for("the queued prompt's answer", || entries(&d.state(id)).iter().any(|e| e["text"] == "You said kestrel."));
+    assert_eq!(d.wait(id, "idle"), "done");
+    let s = d.state(id);
+    assert_eq!(s["session_id"], session, "the same conversation: {s}");
+    assert_ne!(s["pid"].as_u64(), Some(pid), "a new agent server");
+    assert_eq!((s["permission_mode"].as_str(), s["allow"].clone()), (Some("acceptEdits"), json!([{ "tool": "Bash" }])));
+    let text = d.raw("GET", &format!("/api/panes/{id}/capture"), None).1;
+    assert!(text.contains("Restarted the agent, cutting its turn off"), "{text}");
+    assert!(!text.contains("Started the agent again") && !text.contains("The daemon restarted"), "{text}");
+    assert_eq!(text.matches("## You\n\nremember kestrel").count(), 1, "resumed, not replayed: {text}");
+    d.call(id, "send", json!({ "text": "mode" }));
+    assert_eq!(d.wait(id, "idle"), "done");
+    assert!(entries(&d.state(id)).iter().any(|e| e["text"] == "Mode: acceptEdits"), "its mode came back");
+    // Nothing left for a person: no card asking to continue.
+    d.wait_for("no card", || {
+        let list = d.get("/api/attention");
+        list.as_array().unwrap().iter().all(|i| i["pane"] != id || i["state"] != "needs_input")
+    });
+
+    // One that died (exited) comes back the same way.
+    d.call(id, "send", json!({ "text": "crash" }));
+    assert_eq!(d.wait(id, "idle"), "needs_input");
+    assert_eq!(d.state(id)["status"], "exited");
+    d.call(id, "restart", json!({}));
+    d.wait_for("the session", || d.state(id)["status"] == "ready");
+    let s = d.state(id);
+    assert_eq!((s["session_id"].clone(), s["error"].clone()), (session, Value::Null), "{s}");
+    d.call(id, "send", json!({ "text": "recall" }));
+    assert_eq!(d.wait(id, "idle"), "done");
+    let said = entries(&d.state(id)).iter().filter(|e| e["text"] == "You said kestrel.").count();
+    assert_eq!(said, 2, "the agent's context came back again");
+}
+
 /// The CLI, built for its `arugula agent`.
 fn cli_bin() -> std::path::PathBuf {
     arugula_testkit::arugula_cli!().to_path_buf()
@@ -1347,7 +1405,7 @@ fn wait_idle_blocks_while_a_turn_is_running() {
     assert_eq!(d.wait(id, "idle"), "idle");
 }
 
-/// #1796: `start`, `resume` and `fork` start an agent block's process, as
+/// #1796: `start`, `resume`, `fork` and `restart` (Arugula #2289) start an agent block's process, as
 /// `continue` does, so an editor the owner hasn't trusted to drive is
 /// refused them; trusted, nothing refuses them for trust (whatever the
 /// block then says); and the owner is never asked.
@@ -1362,17 +1420,17 @@ fn starting_an_agent_block_needs_the_owners_trust() {
     d.post("/api/acl", json!({ "session": session, "principal": format!("tailnet:{FRIEND}"), "role": "editor" }));
     let call = |m: &str| d.raw_as(FRIEND, "POST", &format!("/api/blocks/{id}/call/{m}"), Some(json!({})));
     let refused = |(status, why): &(u16, String)| *status == 403 && why.contains("ask them to trust you");
-    for m in ["start", "resume", "fork"] {
+    for m in ["start", "resume", "fork", "restart"] {
         let got = call(m);
         assert!(refused(&got), "untrusted: {m}: {got:?}");
     }
     d.trust(id, &format!("tailnet:{FRIEND}"), 30);
     d.wait_for("the trust", || !refused(&call("fork")));
-    for m in ["start", "resume", "fork"] {
+    for m in ["start", "resume", "fork", "restart"] {
         let got = call(m);
         assert!(!refused(&got), "trusted: {m}: {got:?}");
     }
-    for m in ["start", "resume", "fork"] {
+    for m in ["start", "resume", "fork", "restart"] {
         let (status, why) = d.raw("POST", &format!("/api/blocks/{id}/call/{m}"), Some(json!({})));
         assert_ne!(status, 403, "owner: {m}: {why}");
     }

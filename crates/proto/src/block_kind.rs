@@ -152,6 +152,9 @@ const AGENT: &[Method] = &[
     m("start", Drive, false),
     m("resume", Drive, false),
     m("fork", Drive, false),
+    // Its process stopped and started again on its conversation (Arugula
+    // #2289): recorded as whoever asked, in its transcript.
+    m("restart", Drive, true),
     m("forget", Write, false),
     m("set_title", Write, false),
     m("set_work", Write, false),

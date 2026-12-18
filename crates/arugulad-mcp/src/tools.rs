@@ -677,6 +677,10 @@ pub enum Response {
     Answer,
     /// Skip the pending question.
     Skip,
+    /// Stop an agent block's agent, whatever it's doing, and start it
+    /// again in the same block on the same conversation (a stuck or
+    /// exited one). What's queued is sent once it's back.
+    Restart,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1666,7 +1670,7 @@ fn all_defs() -> Vec<Def> {
         Def {
             name: "agent_respond",
             title: "Answer an agent",
-            description: "Allow or deny an agent's pending permission request, or answer or skip its pending question (as wait until needs_input showed it).",
+            description: "Allow or deny an agent's pending permission request, or answer or skip its pending question (as wait until needs_input showed it). Or restart an agent block that's stuck or stopped: the same block, on the same conversation.",
             args: Args::One(schema_for_type::<RespondArgs>),
             read_only: false,
             destructive: true,
@@ -4800,8 +4804,9 @@ impl ToolCall<'_, '_> {
     async fn respond(&self, a: RespondArgs) -> Out {
         use arugula_proto::Action;
         let pane = a.pane.id()?;
-        self.drivable(pane).await?;
+        let p = self.drivable(pane).await?;
         let (action, content) = match a.action {
+            Response::Restart => return self.restart_agent(pane, p.info.kind).await,
             Response::Allow => (Action::Allow, None),
             Response::Deny | Response::Skip => (Action::Deny, None),
             Response::Answer => {
@@ -4831,8 +4836,22 @@ impl ToolCall<'_, '_> {
             Response::Deny => "Denied",
             Response::Answer => "Answered",
             Response::Skip => "Skipped",
+            Response::Restart => unreachable!("restarted above"),
         };
         done(format!("{did} what %{pane} asked"), results::PaneOnly { pane })
+    }
+
+    /// `agent_respond` `restart` (Arugula #2289): as the block's Restart.
+    async fn restart_agent(&self, pane: PaneId, kind: BlockType) -> Out {
+        if !matches!(kind, BlockType::Agent | BlockType::Chat) {
+            return Err(format!("%{pane} isn't an agent block: only an agent block restarts"));
+        }
+        let b = self.app.mux.api(|r| Api::Block(pane, r)).await.flatten().ok_or_else(|| format!("no block %{pane}"))?;
+        b.call_by("restart", json!({}), Some(&self.by())).await?;
+        done(
+            format!("Restarted %{pane}'s agent on its conversation; wait until idle or needs_input"),
+            results::PaneOnly { pane },
+        )
     }
 
     async fn read_file(&self, a: ReadFileArgs) -> Out {

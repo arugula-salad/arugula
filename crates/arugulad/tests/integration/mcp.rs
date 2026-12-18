@@ -874,6 +874,18 @@ fn one_agent_starts_another_and_answers_its_question() {
     let s = d.state(b);
     assert!(s.to_string().contains("mcp:fake-agent"), "{s}");
 
+    // Arugula #2289: the agent that started it restarts it, on the same
+    // conversation, on record as whoever did.
+    let session = s["session_id"].clone();
+    agent_mcp(&d, a, "agent_respond", json!({ "pane": b, "action": "restart" })).unwrap();
+    d.wait_for("it to be back", || d.state(b)["status"] == "ready");
+    let s = d.state(b);
+    assert_eq!(s["session_id"], session, "{s}");
+    let text = d.raw("GET", &format!("/api/panes/{b}/capture"), None).1;
+    assert!(text.contains("Restarted the agent by mcp:fake-agent"), "{text}");
+    let e = agent_mcp(&d, b, "agent_respond", json!({ "pane": a, "action": "restart" })).unwrap_err();
+    assert!(e.contains("wasn't started by this agent"), "{e}");
+
     // #163: it hands out tools and a mode, but never every check off.
     let start = |mode: &str| {
         let args = json!({ "agent": "acp", "command": format!("python3 {}", fake()), "prompt": "mode",

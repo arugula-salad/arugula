@@ -489,6 +489,9 @@ struct Inner {
     /// outstanding (#680): the block asks whether to go on, until someone
     /// sends the agent anything.
     cut: bool,
+    /// Someone restarted it (Arugula #2289): the server that starts next
+    /// is that restart's, which the transcript has said already.
+    restarting: bool,
     log: Option<PaneLog>,
     link: Option<Link>,
     /// A VM agent's MCP relay (#59); it lasts as long as the block.
@@ -824,6 +827,7 @@ impl Inner {
             last_stop: None,
             interrupted: false,
             cut: false,
+            restarting: false,
             log,
             link: None,
             relay: None,
@@ -1132,14 +1136,15 @@ impl Inner {
                 // A block opened on a session it has no transcript of (a
                 // followed conversation) didn't start before: it loads the
                 // session, which replays it.
-                if e["resume"].as_bool() == Some(true) && !just_continued && !self.t.entries.is_empty() {
+                let restarted = std::mem::take(&mut self.restarting);
+                if e["resume"].as_bool() == Some(true) && !just_continued && !restarted && !self.t.entries.is_empty() {
                     self.t.note("Started the agent again", at);
                     if cut_now {
                         self.t.note("The daemon restarted during this turn", at);
                     }
                 }
             }
-            "exit" | "stopped" => {
+            "exit" | "stopped" | "restart" => {
                 self.background.clear();
                 self.close_woken(at);
                 if self.prompt_id.is_some() {
@@ -1151,7 +1156,17 @@ impl Inner {
                 self.prompt_id = None;
                 self.replay = None;
                 let why = e["why"].as_str().unwrap_or("stopped").to_owned();
-                if e["e"] == "exit" && e["closing"].as_bool() != Some(true) {
+                if e["e"] == "restart" {
+                    // Arugula #2289: what it was doing is cut off, and the
+                    // same conversation reopens; what's queued is sent then.
+                    let cut = if e["working"] == true { ", cutting its turn off" } else { "" };
+                    self.t.note(format!("Restarted the agent{}{cut}", by_of(e)), at);
+                    self.restarting = true;
+                    self.cut = false;
+                    self.status = Status::Stopped;
+                    self.error = None;
+                    self.adapter = None;
+                } else if e["e"] == "exit" && e["closing"].as_bool() != Some(true) {
                     self.t.note(format!("The agent {why}"), at);
                     self.status = Status::Exited;
                     self.error = Some(format!("the agent {why}"));
@@ -3979,6 +3994,36 @@ impl Agent {
         Ok(json!({}))
     }
 
+    /// `restart` (Arugula #2289): its agent server stopped, whatever it's
+    /// doing (a stuck turn too), and started again in this block on the
+    /// same conversation (`session/resume`, else `session/load`), with its
+    /// directory, worktree, mode and rules, which are the block's. What's
+    /// queued stays, and is sent once the conversation is open again.
+    fn restart(&self, by: Option<&str>) -> Result<Value, String> {
+        let mut g = self.inner.lock().unwrap();
+        self.continue_import(&mut g)?;
+        let working = g.prompt_id.is_some() && !g.result_in;
+        // What the old server's exit would have said, had it been let finish
+        // (its `Closed` is the old generation's, and ignored).
+        end_hosted_turn(&self.ctx, &mut g);
+        for tag in std::mem::take(&mut g.mention_turn) {
+            self.ctx.followup_turn(tag.to_tag(), mux::Turn::Dropped(mux::DropWhy::Stopped));
+        }
+        if let Some(l) = g.link.take() {
+            l.stop();
+        }
+        g.pid = None;
+        let mut e = json!({ "e": "restart", "working": working });
+        if let Some(by) = by {
+            e["by"] = json!(by);
+        }
+        g.note(e);
+        self.spawn(&mut g);
+        drop(g);
+        self.changed();
+        Ok(json!({}))
+    }
+
     fn start(&self) -> Result<Value, String> {
         let mut g = self.inner.lock().unwrap();
         if g.link.is_some() && !matches!(g.status, Status::Exited | Status::Stopped) {
@@ -4099,6 +4144,7 @@ impl Block for Agent {
                 self.send(&json!({ "text": CUT_PROMPT }), by)
             }
             "start" | "resume" | "continue" => self.start(),
+            "restart" => self.restart(by),
             "fork" => self.fork(),
             "forget" => {
                 let mut g = self.inner.lock().unwrap();

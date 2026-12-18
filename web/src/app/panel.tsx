@@ -20,7 +20,7 @@
 //   where you scrolled; at the bottom, it follows. Its composer writes to it as the peek did: an
 //   agent block's call, a terminal typed with Enter, a
 //   cloud workspace's session in its thread; Silence and Stop sit beside
-//   it. A teammate's session, or one on a machine this page doesn't reach,
+//   it, and an agent block's Restart (#2289). A teammate's session, or one on a machine this page doesn't reach,
 //   is read only, and says why. A session that ended is its transcript,
 //   read only, ending in when it ended; on a to-do of the reader's, the
 //   line says Done carries on with their note, over the note (checked for
@@ -695,6 +695,12 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
             <Button disabled={busy || !up} data-panel-stop onClick={() => void stop()}>
               Stop
             </Button>
+            {/* Arugula #2289: as its block's ⋯ Restart agent, on the same conversation. */}
+            {isBlock && (
+              <Button disabled={busy || !up} data-panel-restart title="Stop it and start it again, on the same conversation" onClick={() => void post(`/api/blocks/${pane.id}/call/restart`, {}, "Restarting on the same conversation.")}>
+                Restart
+              </Button>
+            )}
           </>
         }
       />

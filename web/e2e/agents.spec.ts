@@ -75,6 +75,49 @@ test.describe("desktop", () => {
     await expect.poll(() => panes(page)).toEqual([term]);
   });
 
+  // Arugula #2289: the header's ⋯ restarts a working (stuck) agent in the
+  // same block on the same conversation, after a confirm; idle, at once.
+  test("Restart agent in the header's ⋯ brings the agent back on the same conversation", async ({ page }) => {
+    await reset(page);
+    const [term] = await panes(page);
+    await menu(page, paneEl(page, term), "Start an agent…");
+    await startFake(page, "remember kestrel");
+    await expect.poll(() => agentBlock(page)).not.toBeNull();
+    const id = (await agentBlock(page))!;
+    const block = paneEl(page, id);
+    await expect(block.locator(".agent-msg").last()).toHaveText("OK");
+    const session = () => page.evaluate((b) => window.__arugula.client.request("GET", `/api/blocks/${b}`).then((r) => r.json<{ state: { session_id: string | null } }>()).then((s) => s.state.session_id), id);
+    const before = await session();
+    expect(before).not.toBeNull();
+
+    await block.locator(".agent-composer textarea").fill("slow");
+    await block.getByRole("button", { name: "Send" }).click();
+    await expect(block.locator(".agent-msg").last()).toContainText("tick 1");
+    await page.locator(`[data-pane-more="${id}"]`).click();
+    await page.getByRole("menuitem", { name: /^Restart agent/ }).click();
+    // Working, it asks first; a click straight after is a double-click's, ignored.
+    const confirm = page.getByRole("menuitem", { name: /restart it anyway/ });
+    await expect(confirm).toBeVisible();
+    await page.waitForTimeout(600);
+    await confirm.click();
+    const notes = block.locator(".agent-note", { hasText: "Restarted the agent" });
+    await expect(notes).toHaveText(["Restarted the agent, cutting its turn off"]);
+    await expect(block.locator(".agent-status")).toHaveText("Ready");
+    expect(await session()).toBe(before);
+
+    // The conversation is the same one: the agent remembers.
+    await block.locator(".agent-composer textarea").fill("recall");
+    await block.locator(".agent-composer textarea").press("Enter");
+    await expect(block.locator(".agent-msg").last()).toHaveText("You said kestrel.");
+
+    // Idle, there's nothing to confirm.
+    await page.locator(`[data-pane-more="${id}"]`).click();
+    await page.getByRole("menuitem", { name: /^Restart agent/ }).click();
+    await expect(notes).toHaveText(["Restarted the agent, cutting its turn off", "Restarted the agent"]);
+    await expect(block.locator(".agent-status")).toHaveText("Ready");
+    expect(await session()).toBe(before);
+  });
+
   // Arugula #1386: on the pane menu itself, not only in a submenu, and it
   // starts the agent beside the pane as the palette's does.
   test("the pane menu's own Start an agent… opens the dialog", async ({ page }) => {
