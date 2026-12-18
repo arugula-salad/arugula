@@ -133,6 +133,8 @@ export const CONTROLS = {
   "panel-collapse": { label: "Collapse the panel to a strip, and back", where: "panel", verb: "collapse", keys: both("key:\\") },
   // From a field too (the floor's composer), but never a terminal's.
   "panel-back": { label: "Leave the floor, or a thread in the panel", where: "panel", verb: "back", keys: both("*+key:escape"), hint: range("esc") },
+  // In an agent's composer, its field empty (Arugula #2279): the newest message you queued goes now, its turn stopped for it.
+  "panel-send-now": { label: "Send your queued message now, stopping the agent's turn", where: "panel", verb: "send-now", keys: { mac: ["Meta+Enter"], other: ["Ctrl+Enter"] }, hint: { mac: "⌘↵", other: "Ctrl+↵" } },
 
   // The machine's workspace. On a Mac, Cmd+Shift+3, 4 and 5 are the
   // system's screenshots and ⌘⇧Z is redo: Ctrl+Shift on both.

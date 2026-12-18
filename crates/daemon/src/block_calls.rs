@@ -168,6 +168,7 @@ mod tests {
         let agent: &[(&str, &str)] = &[
             ("send", "yyydn by"),
             ("cancel", W),
+            ("interrupt", "yyyyn by"),
             ("continue", D),
             ("start", D),
             ("resume", D),

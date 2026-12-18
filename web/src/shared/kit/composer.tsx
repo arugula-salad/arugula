@@ -5,10 +5,14 @@
 // look in the agent panel (RoomBody's `target`), keeping its mentions,
 // files and drafts. With `files`, it takes files as chat's does (#1557):
 // dropped on it (outlined while a drag is over it), pasted, or picked with
-// 📎, and they go with the next send.
+// 📎, and they go with the next send. With `onSendNow` (an agent with a
+// message of yours queued, Arugula #2279), ⌘↵ (Ctrl+↵) in the empty field
+// sends your newest queued message now; with words in it, it sends as ↵.
 
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
+import { control } from "../controls";
+import { pressed, useBinding } from "../keys";
 import { AttachButton, attachKey, AttachChips, dropTarget, filesOf } from "../chat/files-ui";
 import { MAX_FILES, pastedName } from "../chat/files";
 import { ArrowIcon } from "../ui/icons";
@@ -21,6 +25,7 @@ export function Composer({
   disabled,
   files: takes,
   onSend,
+  onSendNow,
 }: {
   placeholder: string;
   target?: string;
@@ -29,6 +34,8 @@ export function Composer({
   /** It takes files. */
   files?: boolean;
   onSend: (text: string, files: File[]) => void | boolean | Promise<boolean | void>;
+  /** Send your newest queued message now: offered only while there's one. */
+  onSendNow?: () => void;
 }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -48,6 +55,9 @@ export function Composer({
       setBusy(false);
     }
   };
+  // Listed for `?`; the field runs it (its ↵ would send first).
+  const nowKey = control("panel-send-now");
+  useBinding(onSendNow ? { ...nowKey, when: () => false, run: () => {} } : null, [!!onSendNow]);
   const drop = takes && !disabled && { ...dropTarget(setOver, add), onKeyDown: attachKey };
   const chips = files.map((f, i) => ({ key: String(i), name: pastedName(f), size: f.size, progress: 0, state: busy ? ("uploading" as const) : ("done" as const) }));
   return (
@@ -69,7 +79,10 @@ export function Composer({
           add(pasted);
         }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          if (onSendNow && !e.isComposing && !text.trim() && !files.length && pressed(nowKey.keys, e)) {
+            e.preventDefault();
+            onSendNow();
+          } else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
             e.preventDefault();
             void send();
           }

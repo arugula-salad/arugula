@@ -102,6 +102,10 @@ function matches(chord: string, e: KeyboardEvent): boolean {
   return key.startsWith("key:") ? e.key.toLowerCase() === key.slice(4) : e.code === key;
 }
 
+/** Whether `e` is one of `keys`' chords on this OS: a field's own key,
+ * listed for `?` with `when: () => false`. */
+export const pressed = (keys: Record<Os, string[]>, e: KeyboardEvent) => keys[os].some((k) => matches(k, e));
+
 /** The first chord of a sequence, while the page waits for its second. */
 let pending: { first: string; until: number } | null = null;
 

@@ -695,6 +695,89 @@ fn a_turn_whose_prompt_is_held_for_background_work_is_not_working() {
 }
 
 #[test]
+fn send_now_stops_the_turn_and_its_queued_message_goes_next() {
+    // Arugula #2279: Send now, on a message queued behind a working turn,
+    // as Esc then the message in Claude Code. The running turn is
+    // cancelled, that message goes next, and the others still go, in order,
+    // after it.
+    let d = Daemon::child();
+    let id = d.open("slow");
+    d.wait_for("streaming", || {
+        entries(&d.state(id)).iter().any(|e| e["text"].as_str().is_some_and(|t| t.contains("tick 1")))
+    });
+    d.call(id, "send", json!({ "text": "remember queued" }));
+    d.call(id, "send", json!({ "text": "hello" }));
+    let queue = d.state(id)["queue"].clone();
+    assert_eq!(queue[1]["text"], "hello", "{queue}");
+    // The owner's own: no one else's name on it, and no mention.
+    assert_eq!((queue[1]["by"].clone(), queue[1]["mention"].clone()), (json!(null), json!(false)), "{queue}");
+    let v = d.call(id, "interrupt", json!({ "id": queue[1]["id"] }));
+    assert_eq!(v["interrupted"], true, "{v}");
+    d.wait_for("both prompts to have run", || d.state(id)["turns"] == 3 && d.state(id)["status"] == "ready");
+    let s = d.state(id);
+    let all = entries(&s);
+    let said: Vec<&str> = all.iter().filter(|e| e["type"] == "user").filter_map(|e| e["text"].as_str()).collect();
+    assert_eq!(said, ["slow", "hello", "remember queued"], "{s}");
+    let stops: Vec<(&str, &str)> = s["recent_turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| (t["prompt"].as_str().unwrap_or(""), t["stop"].as_str().unwrap_or("")))
+        .collect();
+    assert_eq!(stops, [("remember queued", "end_turn"), ("hello", "end_turn"), ("slow", "cancelled")], "{s}");
+    assert!(all.iter().any(|e| e["text"] == "Interrupted to send a queued message now"), "{s}");
+
+    // A message that isn't queued any more is refused, and nothing stops.
+    let (status, body) =
+        d.raw("POST", &format!("/api/blocks/{id}/call/interrupt"), Some(json!({ "id": queue[1]["id"] })));
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("isn't queued any more"), "{body}");
+}
+
+/// Arugula #2279: Send now is its sender's alone. A teammate sees the
+/// owner's queued message as someone else's and may not send it now, nor
+/// may the owner send a teammate's; each may their own. Who sent it is the
+/// daemon's word, whatever the request says.
+#[test]
+fn only_its_sender_may_send_a_queued_message_now() {
+    const FRIEND: &str = "friend@example.com";
+    let d = Daemon::child_with(&["--owner", "me@example.com", "--tailscale-socket", "/nonexistent/sock"]);
+    let id = d.open("hello");
+    d.wait(id, "idle");
+    let panes = d.get("/api/panes");
+    let session = panes.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap()["session"].as_u64().unwrap();
+    d.post("/api/acl", json!({ "session": session, "principal": format!("tailnet:{FRIEND}"), "role": "editor" }));
+    d.trust(id, &format!("tailnet:{FRIEND}"), 30);
+    let friend = |m: &str, args: Value| d.raw_as(FRIEND, "POST", &format!("/api/blocks/{id}/call/{m}"), Some(args));
+    d.call(id, "send", json!({ "text": "slow" }));
+    d.wait_for("streaming", || {
+        entries(&d.state(id)).iter().any(|e| e["text"].as_str().is_some_and(|t| t.contains("tick 1")))
+    });
+    // The owner's, claiming to be the friend's; then the friend's.
+    d.call(id, "send", json!({ "text": "remember mine", "by_who": format!("tailnet:{FRIEND}") }));
+    // Once the trust has reached the block.
+    d.wait_for("the friend's send", || friend("send", json!({ "text": "hello" })).0 == 200);
+    let queue = d.state(id)["queue"].clone();
+    let who: Vec<&str> = queue.as_array().unwrap().iter().filter_map(|q| q["who"].as_str()).collect();
+    assert_eq!(who, ["owner", &format!("tailnet:{FRIEND}")], "{queue}");
+    let (mine, theirs) = (queue[0]["id"].clone(), queue[1]["id"].clone());
+
+    let (status, body) = friend("interrupt", json!({ "id": mine }));
+    assert_eq!(status, 400, "the friend can't send the owner's now: {body}");
+    assert!(body.contains("only whoever sent it"), "{body}");
+    let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/interrupt"), Some(json!({ "id": theirs })));
+    assert_eq!(status, 400, "nor the owner the friend's: {body}");
+    assert_eq!(d.state(id)["status"], "working", "nothing was stopped");
+
+    let (status, body) = friend("interrupt", json!({ "id": theirs }));
+    assert_eq!(status, 200, "{body}");
+    d.wait_for("both prompts", || d.state(id)["turns"] == 4 && d.state(id)["status"] == "ready");
+    let all = entries(&d.state(id));
+    let said: Vec<&str> = all.iter().filter(|e| e["type"] == "user").filter_map(|e| e["text"].as_str()).collect();
+    assert_eq!(said, ["hello", "slow", "hello", "remember mine"]);
+}
+
+#[test]
 fn wait_idle_waits_for_what_an_agent_left_running() {
     // #606: a Claude Code agent that ended its turn with a shell command
     // running in the background carries on when it ends; `wait --idle`
@@ -1331,13 +1414,13 @@ fn legacy_cloud_transcript_restores_without_launching_or_accepting_commands() {
     assert_eq!(state["status"], "stopped");
     assert_eq!(entries(&state), transcript);
     assert!(state["error"].as_str().unwrap().contains("retired"));
-    for method in ["start", "send", "approve", "answer", "cancel", "resume"] {
+    for method in ["start", "send", "interrupt", "approve", "answer", "cancel", "resume"] {
         let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
         assert_eq!(status, 400, "{body}");
         assert!(body.contains("retired"), "{body}");
     }
     // A name an agent block doesn't declare never reaches it (#1796).
-    for method in ["wake", "terminate", "interrupt"] {
+    for method in ["wake", "terminate", "pause"] {
         let (status, body) = d.raw("POST", &format!("/api/blocks/{id}/call/{method}"), Some(json!({"text":"hello"})));
         assert_eq!(status, 400, "{body}");
         assert!(body.contains("agent blocks have no method") && body.contains(method), "{body}");
