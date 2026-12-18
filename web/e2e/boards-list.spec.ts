@@ -189,12 +189,27 @@ test.describe("on a computer", () => {
     await expect(sheet.locator("[data-add-row-add]")).toHaveText("Open issue");
   });
 
-  test("Not on a board shows only while it has issues", async ({ page }) => {
+  test("Not on a board is the first row before its count is read, and fills in when it is (Arugula #2389)", async ({ page }) => {
+    let answer: () => void = () => {};
+    const held = new Promise<void>((done) => (answer = done));
     await openApp(page, `/p/${P}/boards`);
-    await page.route(new RegExp(`/api/projects/${P}/work\\?`), (r) => r.fulfill({ json: { project: P, items: [], next: null, total: 0, labels: [] } }));
+    await page.route(new RegExp(`/api/projects/${P}/work\\?`), async (r) => {
+      await held;
+      await r.fulfill({ json: { project: P, items: [], next: null, total: 0, labels: [] } });
+    });
     await page.reload();
-    await expect(page.locator("[data-list-rows] [data-boards-all]")).toBeVisible();
-    await expect(page.locator("[data-list-rows] [data-boards-loose]")).toHaveCount(0);
+    const loose = page.locator("[data-list-rows] [data-boards-loose]");
+    // The boards are in, and the row is already first, counting.
+    await expect(item(page, "brd_0a01")).toBeVisible();
+    await expect(page.locator("[data-list-rows] [role=option]").first()).toHaveAttribute("data-boards-loose", "");
+    await expect(loose).toHaveAttribute("aria-busy", "true");
+    await expect(loose.locator("[data-boards-loose-counting]")).toBeVisible();
+    const before = await loose.boundingBox();
+    answer();
+    // With none, it stays where it was and says so.
+    await expect(loose.locator("[data-boards-loose-n]")).toHaveText("0");
+    await expect(loose).not.toHaveAttribute("aria-busy");
+    expect(await loose.boundingBox()).toEqual(before);
   });
 
   test("the triage link selects Not on a board's row", async ({ page }) => {

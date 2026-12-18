@@ -244,8 +244,8 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
   const fromPlane = [...plane.filter((b) => b.source?.started), ...plane.filter((b) => !b.source?.started)];
   const total = tri.whole;
   const home = useIssueHome(p.id);
-  // Not on a board only while it has issues (or its own address asks for it).
-  const loose = { key: LOOSE_KEY, items: triage || (total ?? 0) > 0 ? [LOOSE] : [] };
+  // Not on a board is there from the first paint, its count filling in when it's read, so the list keeps its shape (Arugula #2389).
+  const loose = { key: LOOSE_KEY, items: [LOOSE] };
   const doneGroup: ListGroup<BoardRow> = { title: "Done", key: "done", items: done, fold: { open: unfolded || !!q.trim(), toggle: () => setUnfolded(!unfolded) }, attrs: { "data-boards-done": "" } };
   // On a phone: the initiatives (boards with a goal), each folding open its urgent rows; the boards with no goal one folded line, then Not on a board, All issues and Done. With no initiative, the boards take their place.
   const tab = boardsTab(all, views);
@@ -324,8 +324,17 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
               dense: true,
               name: "Not on a board",
               title: "Not on a board",
-              age: total !== null && <span data-boards-loose-n>{total.toLocaleString()}</span>,
-              attrs: { "data-boards-loose": "" },
+              age:
+                total !== null ? (
+                  <span data-boards-loose-n>{total.toLocaleString()}</span>
+                ) : (
+                  !tri.error && (
+                    <span class="dim" aria-label="Counting" data-boards-loose-counting>
+                      …
+                    </span>
+                  )
+                ),
+              attrs: { "data-boards-loose": "", ...(total === null && !tri.error ? { "aria-busy": "true" } : {}) },
             };
           if (isAll(r))
             return {
