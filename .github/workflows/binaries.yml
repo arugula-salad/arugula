@@ -136,7 +136,7 @@ jobs:
       - name: GHCR, for the test image
         continue-on-error: true
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: The desktop app under Xvfb (join, app, stale, platform)
+      - name: The desktop app under Xvfb (join, app, stale, platform, first)
         run: ARUGULA_DESKTOP_BINARIES="$CARGO_TARGET_DIR/x86_64-unknown-linux-musl/release" just desktop-xvfb
         env:
           ARUGULA_DESKTOP_IMAGE_REPO: ghcr.io/arugula-salad/arugula-desktop-xvfb
