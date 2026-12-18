@@ -712,7 +712,8 @@ async function anatomy(page: Page, phone: boolean, shot: (name: string) => strin
     expect(Math.max(after.top - edge.bottom, edge.top - after.bottom) + (title.top - edge.top)).toBeGreaterThanOrEqual(3 * Math.max(1, sub.top - title.bottom));
     expect(Math.abs(sub.left - (phone ? title.left : kind.left))).toBeLessThanOrEqual(1);
     if (!phone) expect(kind.left - mark.right).toBeLessThanOrEqual(10.5);
-    if (!phone) expect((await box(long, ".k-row-kind")).left).toBeCloseTo(kind.left, 0);
+    // A wide pane, the kind on the title's line: a column down the list.
+    if (kind.top < title.bottom) expect(Math.abs((await box(long, ".k-row-kind")).left - kind.left)).toBeLessThanOrEqual(0.5);
   }
   // Once the rows have slid in, not faded mid-way.
   await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
