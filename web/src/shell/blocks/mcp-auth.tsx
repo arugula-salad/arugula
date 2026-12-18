@@ -16,7 +16,6 @@ import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
 import { Button } from "../../shared/kit/button";
 import { ExternalIcon, LockIcon } from "../../shared/ui/icons";
-import { onLoopback } from "../local-key";
 
 export interface McpAuthServer {
   name: string;
@@ -40,6 +39,12 @@ export interface McpAuth {
   /** The agent's machine, where a sign-in page has to be finished. */
   machine: string | null;
 }
+
+/** A page of the agent's daemon on loopback, so on its machine. Not
+ * local-key's `onLoopback`: that module starts the page's key with a
+ * top-level await, which a block's view mustn't pull in. */
+const onLoopback = (loc: { protocol: string; hostname: string }) =>
+  loc.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(loc.hostname);
 
 /** How long after Sign in its page may still be opened unasked: a browser
  * lets a page open a window for a few seconds after a click. */
