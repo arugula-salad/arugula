@@ -14,10 +14,11 @@ import { BoardPanel } from "../../shared/boards/view";
 import { openTab } from "../../shared/docs/doc-actions";
 import { DocPage } from "./docs";
 import { boards } from "../../shared/boards/store";
+import { useBoardPins } from "../../shared/place-layout";
 import { boardMatches, epicLine, firstLine, NOT_STARTED } from "../../shared/boards/text";
 import { boardsTab, NEED_WORD, rowWords, initiativeSays, type Initiative, type RowNeed, type Urgent } from "../../shared/boards/initiatives";
 import { usePhone, useSubscribe } from "../../shared/ui/hooks";
-import { ChevronIcon } from "../../shared/ui/icons";
+import { ChevronIcon, StarIcon } from "../../shared/ui/icons";
 import { BlockLoading, EmptyLine, EmptyState } from "../../shared/ui/block-states";
 import { Card } from "../../shared/ui/card";
 import { ListPage, TIME_SORTS, useListSort, type ListGroup, type ListRowParts, type TimeSort } from "../../shared/ui/list-page";
@@ -234,9 +235,15 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
   const [unfoldedRows, setUnfoldedRows] = useState<ReadonlySet<string>>(new Set());
   const foldRows = (id: string) => setUnfoldedRows((was) => (was.has(id) ? new Set([...was].filter((x) => x !== id)) : new Set([...was, id])));
   const tri = useTriage(p.id, () => boardsChanged(p.id));
+  // The boards pinned on the Overview: one pin, shown and changed on both pages (Arugula #2389).
+  const { pinned, pin } = useBoardPins(p.id, (why) => toast(`Couldn't pin: ${why}`));
+  const pins = new Set(pinned ?? []);
   const all = list ?? [];
   const open = all.filter((b) => b.closed_at == null);
-  const shown = newest(all.filter((b) => boardMatches(b, q)), sort);
+  const matching = newest(all.filter((b) => boardMatches(b, q)), sort);
+  // Pinned whatever they're doing, closed ones too, in the order they were pinned (as the Overview has them).
+  const pinnedRows = (pinned ?? []).flatMap((id) => matching.filter((b) => b.id === id));
+  const shown = matching.filter((b) => !pins.has(b.id));
   const done = shown.filter((b) => b.closed_at != null);
   const live = shown.filter((b) => b.closed_at == null);
   const made = live.filter((b) => !b.source);
@@ -244,24 +251,26 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
   const fromPlane = [...plane.filter((b) => b.source?.started), ...plane.filter((b) => !b.source?.started)];
   const total = tri.whole;
   const home = useIssueHome(p.id);
-  // Not on a board only while it has issues (or its own address asks for it).
-  const loose = { key: LOOSE_KEY, items: triage || (total ?? 0) > 0 ? [LOOSE] : [] };
+  // Not on a board is there from the first paint, its count filling in when it's read, so the list keeps its shape (Arugula #2389).
+  const loose = { key: LOOSE_KEY, items: [LOOSE] };
   const doneGroup: ListGroup<BoardRow> = { title: "Done", key: "done", items: done, fold: { open: unfolded || !!q.trim(), toggle: () => setUnfolded(!unfolded) }, attrs: { "data-boards-done": "" } };
   // On a phone: the initiatives (boards with a goal), each folding open its urgent rows; the boards with no goal one folded line, then Not on a board, All issues and Done. With no initiative, the boards take their place.
-  const tab = boardsTab(all, views);
+  const tab = boardsTab(all.filter((b) => !pins.has(b.id)), views);
   const lead = tab.initiatives.length ? tab.initiatives : tab.others;
   const rest = tab.initiatives.length ? tab.others : [];
   const stand = new Map([...lead, ...rest].map((i) => [i.board.id, i] as const));
   const restNeeds = rest.filter((i) => i.needs > 0).length;
+  const pinnedGroup: ListGroup<BoardRow> = { title: "Pinned", key: "pinned", items: pinnedRows, attrs: { "data-boards-pinned": "" } };
   const groups: ListGroup<BoardRow>[] = b1
     ? [
+        pinnedGroup,
         { title: tab.initiatives.length ? "Initiatives" : "Boards", key: "initiatives", n: lead.length, items: lead.flatMap((i) => [i.board, ...(unfoldedRows.has(i.board.id) ? i.urgent.map((urgent) => ({ urgent, board: i.board.id })) : [])]), attrs: { "data-boards-initiatives": "" } },
         { title: "Other boards", key: "others", items: rest.map((i) => i.board), detail: restNeeds ? initiativeSays({ needs: restNeeds, blocked: 0 }) : undefined, fold: { open: othersOpen, toggle: () => setOthersOpen(!othersOpen) }, attrs: { "data-boards-others": "" } },
         loose,
         { key: ALL_KEY, items: [ALL] },
         doneGroup,
       ]
-    : [loose, { items: made }, { title: "From Plane", key: "plane", items: fromPlane, attrs: { "data-boards-plane": "" } }, { key: ALL_KEY, items: [ALL] }, doneGroup];
+    : [loose, pinnedGroup, { items: made }, { title: "From Plane", key: "plane", items: fromPlane, attrs: { "data-boards-plane": "" } }, { key: ALL_KEY, items: [ALL] }, doneGroup];
   const boardPath = (id: string) => pathOf({ page: "board", project: p.id, board: id }, names);
   const loosePath = pathOf({ page: "triage", project: p.id }, names);
   const allPath = pathOf({ page: "issues", project: p.id }, names);
@@ -275,7 +284,7 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
       <BlockLoading inline what="boards" />
     ) : all.length === 0 ? (
       <EmptyState where="page" title="No boards yet." why={`A board follows a goal across its issues and PRs.${mayWrite(p) ? " Make one with New board." : ""}`} />
-    ) : shown.length === 0 ? (
+    ) : matching.length === 0 ? (
       <EmptyLine data-boards-filter-none>No board matches “{q.trim()}”.</EmptyLine>
     ) : undefined;
   return (
@@ -324,8 +333,17 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
               dense: true,
               name: "Not on a board",
               title: "Not on a board",
-              age: total !== null && <span data-boards-loose-n>{total.toLocaleString()}</span>,
-              attrs: { "data-boards-loose": "" },
+              age:
+                total !== null ? (
+                  <span data-boards-loose-n>{total.toLocaleString()}</span>
+                ) : (
+                  !tri.error && (
+                    <span class="dim" aria-label="Counting" data-boards-loose-counting>
+                      …
+                    </span>
+                  )
+                ),
+              attrs: { "data-boards-loose": "", ...(total === null && !tri.error ? { "aria-busy": "true" } : {}) },
             };
           if (isAll(r))
             return {
@@ -337,12 +355,36 @@ function BoardList({ p, triage, issues, adding }: { p: PlatformProject; triage?:
             };
           if (isUrgent(r)) return urgentRow(r);
           const i = b1 ? stand.get(r.id) : undefined;
-          if (i) return { ...initiativeRow(i, unfoldedRows.has(r.id), () => foldRows(r.id)), attrs: { "data-board-item": r.id, "data-initiative": r.id, "data-drop-target": "" } };
-          return { ...boardRow(r), attrs: { "data-board-item": r.id, ...(r.closed_at == null ? { "data-drop-target": "" } : {}) } };
+          // The pin beside the tally: not `actions`, which says the row has a menu.
+          const withPin = (parts: ListRowParts): ListRowParts => (pinned ? { ...parts, age: <>{parts.age}{pinTarget(r, pins.has(r.id), pin)}</> } : parts);
+          if (i) return { ...withPin(initiativeRow(i, unfoldedRows.has(r.id), () => foldRows(r.id))), attrs: { "data-board-item": r.id, "data-initiative": r.id, "data-drop-target": "" } };
+          return { ...withPin(boardRow(r)), attrs: { "data-board-item": r.id, ...(r.closed_at == null ? { "data-drop-target": "" } : {}) } };
         }}
         preview={(r) => (isLoose(r) ? <NotOnBoard p={p} tri={tri} open={open} /> : isAll(r) ? <IssueList p={p} filter={issues ?? {}} adding={adding} /> : null)}
       />
     </div>
+  );
+}
+
+/** A board's pin at its row's end (Arugula #2389): the Overview's, so a
+ * board pinned here is pinned there. A row is one option, so this is a
+ * target, not a button: a click pins or unpins, and doesn't open the board. */
+function pinTarget(b: ProjectBoard, on: boolean, pin: (board: string, on: boolean) => void) {
+  return (
+    <span
+      class="row-more board-pin"
+      aria-hidden="true"
+      title={on ? "Pinned: first here and on the Overview. Unpin" : "Pin: first here and on the Overview"}
+      data-board-pin={b.id}
+      data-pinned={on ? "" : undefined}
+      onClick={(e) => {
+        e.stopPropagation();
+        pin(b.id, !on);
+      }}
+      onDblClick={(e) => e.stopPropagation()}
+    >
+      <StarIcon on={on} size="xs" />
+    </span>
   );
 }
 
