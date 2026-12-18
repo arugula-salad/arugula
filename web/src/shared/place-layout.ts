@@ -182,6 +182,53 @@ export const placeLayouts = {
   change: (place: string, c: LayoutChange) => call<LayoutChanged>("POST", place, c),
 };
 
+/** The boards the person pinned on a project's Overview (Arugula #1607), for
+ * another page to show and change (the Boards list, Arugula #2389): the same
+ * record, so a pin made on either is the one pin. Only `pinned` is read and
+ * only `pin` sent; the record's panes stay the Overview's own. Undefined
+ * until it's read, and where the platform can't keep pins. */
+export function useBoardPins(project: string, refused: (why: string) => void): { pinned: string[] | undefined; pin: (board: string, on: boolean) => void } {
+  const place = `overview:${project}`;
+  const [pinned, setPinned] = useState<string[] | undefined>(undefined);
+  const rev = useRef(-1);
+  const take = (l: PlaceLayout) => {
+    if (l.rev < rev.current) return;
+    rev.current = l.rev;
+    setPinned(l.pinned);
+  };
+  useEffect(() => {
+    let live = true;
+    rev.current = -1;
+    setPinned(undefined);
+    const read = () =>
+      placeLayouts.read(place).then(
+        (l) => live && take(l),
+        () => {},
+      );
+    void read();
+    const off = chat.onObject(place, () => void read());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [place]);
+  const pin = (board: string, on: boolean) => {
+    if (!pinned) return;
+    // Shown at once, as the Overview shows its own; the platform's answer replaces it.
+    const was = pinned.filter((b) => b !== board);
+    setPinned(on ? [...was, board] : was);
+    placeLayouts.change(place, { op: "pin", board, on }).then(
+      (r) => take(r.layout),
+      (e: Error) => {
+        refused(e.message);
+        rev.current = -1;
+        void placeLayouts.read(place).then(take, () => {});
+      },
+    );
+  };
+  return { pinned, pin };
+}
+
 /** The person looked at a tab that waited on them (Arugula #1680): its
  * Doc, its Needs you row's Open, or the tab itself. It waits no more, so
  * its Needs you item goes everywhere; the tab stays. A platform before

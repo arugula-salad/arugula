@@ -212,6 +212,41 @@ test.describe("on a computer", () => {
     expect(await loose.boundingBox()).toEqual(before);
   });
 
+  test("the boards pinned on the Overview are a group under Not on a board, and a row's pin is that pin (Arugula #2389)", async ({ page }) => {
+    let pinned = ["brd_0a02", "brd_0a05"];
+    const sent: unknown[] = [];
+    await openApp(page, `/p/${P}/boards`);
+    await page.route(`**/api/layouts/${encodeURIComponent(`overview:${P}`)}`, async (r) => {
+      if (r.request().method() === "POST") {
+        const c = r.request().postDataJSON() as { op: string; board: string; on: boolean };
+        sent.push(c);
+        pinned = c.on ? [...pinned.filter((b) => b !== c.board), c.board] : pinned.filter((b) => b !== c.board);
+      }
+      await r.fulfill({ json: r.request().method() === "POST" ? { layout: { place: `overview:${P}`, rev: 2 + sent.length, pinned } } : { place: `overview:${P}`, rev: 1, pinned } });
+    });
+    await page.reload();
+    const group = page.locator("[data-boards-pinned]");
+    // Pinned whatever they're doing: Someday, and Last year though it's done.
+    await expect(group.locator("[data-board-item]")).toHaveCount(2);
+    await expect(group.locator("[data-board-title]")).toHaveText(["Someday", "Last year"]);
+    const options = page.locator("[data-list-rows] [role=option]");
+    await expect(options.nth(0)).toHaveAttribute("data-boards-loose", "");
+    await expect(options.nth(1)).toHaveAttribute("data-board-item", "brd_0a02");
+    await expect(page.locator("[data-boards-done] [data-board-item]")).toHaveCount(0);
+    await expect(item(page, "brd_0a02").locator("[data-board-pin]")).toHaveAttribute("data-pinned", "");
+    // Pinning Launch from its row is the Overview's pin, and it moves; the click doesn't open it.
+    await item(page, "brd_0a01").hover();
+    await item(page, "brd_0a01").locator("[data-board-pin]").click();
+    await expect.poll(() => sent).toEqual([{ op: "pin", board: "brd_0a01", on: true }]);
+    await expect(group.locator("[data-board-title]")).toHaveText(["Someday", "Last year", "Launch"]);
+    await expect(page).toHaveURL(new RegExp(`/p/${P}[^/]*/boards$`));
+    // And unpinned, it goes back among the others.
+    await group.locator('[data-board-pin="brd_0a02"]').click();
+    await expect.poll(() => sent.length).toBe(2);
+    await expect(group.locator("[data-board-title]")).toHaveText(["Last year", "Launch"]);
+    await expect(item(page, "brd_0a02")).toBeVisible();
+  });
+
   test("the triage link selects Not on a board's row", async ({ page }) => {
     await openApp(page, `/p/${P}/triage`);
     await expect(page.locator("[data-list-rows] [data-boards-loose]")).toHaveAttribute("aria-selected", "true");
