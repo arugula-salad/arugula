@@ -135,7 +135,7 @@ function TabsDemo() {
 
 function PanelDemo() {
   const [at, setAt] = useState("chief");
-  const [view, setView] = useState<PanelView>("transcript");
+  const [view, setView] = useState<PanelView>("chat");
   const tabs: TabItem[] = [
     { id: "chief", title: "Chief of staff" },
     { id: "1431", title: "#1431 staging checkout", closes: true, peek: true },
@@ -153,7 +153,7 @@ function PanelDemo() {
       floors={false}
       foot={at === "chief" ? <Composer placeholder="Ask your chief of staff" target="staff room · dust" onSend={noop} /> : <PanelNote>Done continues this conversation with your note.</PanelNote>}
     >
-      {view === "terminal" ? (
+      {view === "agent" ? (
         <Well label="dust">
           <pre>$ npm test{"\n"}212 passed</pre>
         </Well>

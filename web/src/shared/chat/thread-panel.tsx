@@ -15,7 +15,7 @@ import { usePlatformApi } from "../platform-api";
 import { newFrom, repliesOf } from "./threads";
 import { Bar, BarTitle, BarWhere } from "../ui/bar";
 import { savedAnchor, useAnchor } from "./use-anchor";
-import { seenAt, ThreadAgents, useThreadAgents } from "./thread-agents";
+import { seenAt, ThreadAgents, ThreadBots, useThreadAgents } from "./thread-agents";
 import { dropTarget } from "./files-ui";
 import { ArrowIcon, ChevronIcon, CloseIcon, IconButton } from "../ui/icons";
 import { Kbd } from "../kit/kbd";
@@ -47,8 +47,8 @@ function keysHere(el: HTMLElement | null): boolean {
 }
 
 /** `inPanel`: drawn in the agent panel (Lift 4, #1480), whose head says
- * where you are and whose one Back (and Esc) closes it, with Follow in its
- * ⋯ (`followThread`): no head of its own. `inPlace`: in the room's own
+ * where you are: no head of its own, but one row (Arugula #2387): Back to
+ * chat (and Esc, the panel's), its agents (`ThreadBots`) and Follow. `inPlace`: in the room's own
  * column (#agents and a board's channel, Arugula #1522): "‹ #room" and Esc
  * go back to it. `resizable`: beside a room in Chat, with a handle on its
  * edge (./thread-width, Arugula #2172). */
@@ -246,7 +246,21 @@ export function ThreadPanel({
       {/* In the room's place (a phone, #agents, a board's channel), its call
           too (Arugula #2216); beside the room, the room's head has it. */}
       {!inPanel && (phone || inPlace) && <CallLive room={room.id} now={room.call} />}
-      <ThreadAgents agents={agents} newest={newest} phone={phone} />
+      {inPanel ? (
+        <div class="k-panel-back" data-panel-thread-row>
+          <button type="button" data-panel-back onClick={close}>
+            <ChevronIcon dir="left" size="xs" /> Back to chat
+          </button>
+          <ThreadBots agents={agents} newest={newest} />
+          {first?.thread && (
+            <button type="button" class="k-button is-plain" aria-pressed={following} title={following ? "You hear its replies. Stop hearing them" : "Hear its replies"} data-thread-follow onClick={follow}>
+              {following ? "Unfollow" : "Follow"}
+            </button>
+          )}
+        </div>
+      ) : (
+        <ThreadAgents agents={agents} newest={newest} phone={phone} />
+      )}
       <div class={`thread-list thread-replies${dropping ? " dropping" : ""}`} ref={list} onScroll={() => anchor.onScroll()} {...(room.writable ? dropTarget(setDropping, (f) => here.current?.attach(f)) : {})}>
         {t === undefined && !error && <BlockLoading inline what="the thread" />}
         {error && <p class="thread-error">{error}</p>}

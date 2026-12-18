@@ -515,8 +515,9 @@ test.describe("on a computer", () => {
     const panel = page.locator("[data-kit=panel]");
     await expect(head).toHaveAttribute("data-panel-state", "idle");
     await expect(head).toContainText("laptop");
-    // Its room is Chat; its lead has no terminal on this page, so no Terminal (#1793).
-    await expect(panel.locator("[data-panel-view]")).toHaveCount(0);
+    // Chat is its room, Agent its lead (Arugula #2387); it opens on Chat.
+    await expect(panel.locator("[data-panel-view]")).toHaveText(["Chat", "Agent"]);
+    await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
     // Restart isn't a line of its own over the room: it's in the head's ⋯.
     const restart = panel.locator('[data-ov-staff-restart="laptop"]');
     await expect(restart).toHaveCount(0);
@@ -654,16 +655,16 @@ test.describe("on a computer", () => {
     await expect(panel.locator("[data-ov-staff-voice-failed]")).toContainText("Its voice didn't change");
   });
 
-  test("a chief of staff in a terminal: its tab reads Chat / Terminal, opens on Chat, and v shows its terminal live (#1793)", async ({ page }, info) => {
+  test("a chief of staff in a terminal: its tab reads Chat / Agent, opens on Chat, and v shows its terminal live (#1793, Arugula #2387)", async ({ page }, info) => {
     await staffRoomOn(page, null, ({ host, term }) => ({ machine: "m_suite", machine_name: host, session: "chief in a terminal", pane: term }));
     const panel = page.locator("[data-kit=panel]");
-    await expect(panel.locator("[data-panel-view]")).toHaveText(["Chat", "Terminal"], { timeout: 20_000 });
+    await expect(panel.locator("[data-panel-view]")).toHaveText(["Chat", "Agent"], { timeout: 20_000 });
     await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
     await expect(panel.locator('[data-ov-staff="dm_cos"]')).toBeVisible();
     await page.screenshot({ path: info.outputPath("panel-chief-chat.png") });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press("v");
-    await expect(panel.locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
     await expect(panel.locator("[data-kit=well] [data-panel-terminal] .xterm")).toBeVisible({ timeout: 20_000 });
     await panel.locator('[data-panel-view="chat"]').click();
     await expect(panel.locator('[data-ov-staff="dm_cos"]')).toBeVisible();

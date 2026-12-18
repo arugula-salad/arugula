@@ -4,24 +4,29 @@
 
 import { chiefProject } from "../chief-of-staff.ts";
 
-/** A tab's target: an agent's session on a machine (by the machine's id, as
- * `fleet.hostById` takes it), or a chat room, or one message's reply thread
- * in it (`parent`, its seq). */
+/** An agent's session on a machine (by the machine's id, as
+ * `fleet.hostById` takes it). */
+export type AgentTarget = {
+  kind: "agent";
+  role: "lead" | "worker" | "agent";
+  machine: string;
+  session?: string;
+  pane?: number;
+  board?: string;
+  row?: string;
+  title?: string;
+  /** The tab's words, where the place names it. */
+  label?: string;
+  /** A line over it ("Also leads: …"). */
+  note?: string;
+  /** Its room, which its tab's Chat shows (an `iss_…` issue's thread, a room's id; Arugula #2387). */
+  room?: string;
+};
+
+/** A tab's target: an agent's session, or a chat room, or one message's
+ * reply thread in it (`parent`, its seq). */
 export type PanelTarget =
-  | {
-      kind: "agent";
-      role: "lead" | "worker" | "agent";
-      machine: string;
-      session?: string;
-      pane?: number;
-      board?: string;
-      row?: string;
-      title?: string;
-      /** The tab's words, where the place names it (a board's "Lead 🔒"). */
-      label?: string;
-      /** A line over its transcript ("Also leads: …"). */
-      note?: string;
-    }
+  | AgentTarget
   | {
       kind: "thread";
       room: string;
@@ -29,6 +34,9 @@ export type PanelTarget =
       title: string;
       /** Its box takes focus once it opens: the place opened it to write in (Tell a board, Arugula #1819). */
       autofocus?: boolean;
+      /** The room's agent, which its tab's Agent shows (a board's lead;
+       * Arugula #2387); null, a board with none. Left out, a room alone. */
+      agent?: AgentTarget | null;
     };
 
 /** `agent:<machine>:<session|%pane>` or `thread:<room>[:<parent>]`. */

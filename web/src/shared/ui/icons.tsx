@@ -91,8 +91,8 @@ export const ChatIcon = ({ size = "lg" }: Sized = {}) => (
   </Svg>
 );
 
-export const AgentsIcon = () => (
-  <Svg>
+export const AgentsIcon = ({ size = "lg" }: Sized = {}) => (
+  <Svg size={size}>
     <rect x="5" y="8" width="14" height="11" rx="3" />
     <path d="M12 8V4.5M10 4.5h4" />
     <circle cx="9.5" cy="13.5" r="1" />

@@ -1,12 +1,13 @@
 // The agent panel (Lift 4, #1480) on the Overview, in the app's frame over
 // the suite's daemon (./overview-fixture.ts): the chief of staff first, a
 // peek that follows the selection in Needs you, the widths (`[` `]` `\`,
-// remembered), `l` and `h` moving focus, the Terminal (`v`) live in a well,
+// remembered), `l` and `h` moving focus, Chat and Agent (`v`, Arugula
+// #2387): Agent the agent itself, live in a well, as Machines draws it,
 // the floor (`f`: the body over the page; ⤢ or Esc out), an ended session
-// read only, a message's replies opening in the panel (one Back, Follow in
-// its ⋯) and back to the same place, a tab's ×, a picture dropped on
-// an agent's composer reaching it (#1557), and Claude Code in a terminal
-// read from its conversation, not its screen (#1591).
+// read only, a message's replies opening in the panel (its row: Back to
+// chat, Follow) and back to the same place, Agent and back to the thread
+// (#2388), a tab's ×, and a picture dropped on an agent block reaching it
+// (#1557).
 import { expect, test, type Page } from "@playwright/test";
 import { overview, ovView, P, paneItem, proposing, say, START, suiteHost } from "./overview-fixture";
 import { phone390, threadScrolls } from "./thread-scroll";
@@ -83,6 +84,7 @@ const APPROVAL = {
 };
 
 test("the peek follows the selection: j and k put each asker in front, the chief of staff for its own asks, and the address stays", async ({ page }, info) => {
+  await suiteIsListed(page);
   const { agent } = await overview(page);
   const host = await suiteHost(page);
   const a = await keyOf(page, agent);
@@ -101,9 +103,9 @@ test("the peek follows the selection: j and k put each asker in front, the chief
   // A visitor's tab is in italics, with its ×.
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveClass(/is-peek/);
   await expect(panel(page).locator(`[data-tab-x="${a}"]`)).toBeVisible();
-  // An agent block: its transcript, as its block draws it, with no Terminal: it has none (#1793).
-  await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
-  await expect(panel(page).locator("[data-panel-view]")).toHaveCount(0);
+  // An agent's tab opens on Agent: its block, live, as its block draws it (Arugula #2387).
+  await expect(panel(page).locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(panel(page).locator("[data-panel-terminal] .agent-user").first()).toBeVisible({ timeout: 20_000 });
   await page.screenshot({ path: info.outputPath("panel-worker.png") });
   await page.keyboard.press("j");
   await expect(panel(page).locator(`[data-tab="${s}"]`)).toHaveAttribute("aria-selected", "true");
@@ -114,34 +116,30 @@ test("the peek follows the selection: j and k put each asker in front, the chief
   expect(page.url()).toBe(url);
 });
 
-test("a picture dropped on an agent's composer is outlined while it's dragged, then goes with the message to the agent (#1557)", async ({ page }) => {
+test("a picture dropped on an agent block in Agent goes with the message to the agent (#1557)", async ({ page }) => {
+  await suiteIsListed(page);
   const { agent } = await overview(page);
   const host = await suiteHost(page);
   const a = await keyOf(page, agent);
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?", since: 1 }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${a}"]`)).toHaveAttribute("aria-selected", "true");
-  // The composer is under its transcript, and says only whom it replies to (#2278).
-  const box = panel(page).locator("[data-kit=composer]");
-  await expect(box.locator("textarea")).toHaveAttribute("placeholder", /^Reply to [^:]+$/);
-  const drag = (type: string) =>
-    box.evaluate((el, type) => {
-      const dt = new DataTransfer();
-      dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "shot.png", { type: "image/png" }));
-      el.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
-    }, type);
-  await drag("dragover");
-  await expect(box).toHaveClass(/dropping/);
-  await drag("drop");
-  await expect(box).not.toHaveClass(/dropping/);
-  await expect(box.locator('[data-attach-chip="shot.png"]')).toBeVisible();
-  await box.locator("textarea").fill("look");
-  await box.locator("textarea").press("Enter");
+  // Agent is the block itself, with its own box: the panel adds no composer of its own.
+  const block = panel(page).locator(`[data-panel-terminal="${agent}"] .agent`);
+  await expect(block.locator(".agent-composer textarea")).toBeVisible({ timeout: 20_000 });
+  await expect(panel(page).locator("[data-kit=composer]")).toHaveCount(0);
+  await block.evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], "shot.png", { type: "image/png" }));
+    el.dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(block.locator(".agent-attached-file")).toHaveCount(1);
+  await block.locator(".agent-composer textarea").fill("look");
+  await block.locator(".agent-composer textarea").press("Enter");
   // The fake agent takes no images, so it's given the file's path on its machine.
-  await expect(panel(page).locator("[data-panel-transcript]")).toContainText(/Saw 0 image\(s\) \[\]; text \[.*\.png/, { timeout: 20_000 });
-  await expect(box.locator("[data-attach-chip]")).toHaveCount(0);
-  // Sent, it says nothing more: its Queued line had the message (#2278).
-  await expect(panel(page).locator("[data-panel-said]")).toHaveCount(0);
+  await expect(block.locator(".agent-log")).toContainText(/Saw 0 image\(s\) \[\]; text \[.*\.png/, { timeout: 20_000 });
+  await expect(block.locator(".agent-attached-file")).toHaveCount(0);
 });
 
 test("widths: 420 by default, [ narrower to 320, ] wider to 600, \\ a strip and back; kept across a reload", async ({ page }) => {
@@ -187,7 +185,7 @@ test("l focuses the panel; h is unbound by default (#1534)", async ({ page }) =>
   expect(ids).not.toContain("panel-work");
 });
 
-test("a peeked session opens on its terminal, live in a well (#1617); v flips to its transcript and back", async ({ page }) => {
+test("a peeked terminal opens on Agent, its screen live in a well (#1617, Arugula #2388); v flips to Chat and back", async ({ page }) => {
   await suiteIsListed(page);
   const { term } = await overview(page);
   const host = await suiteHost(page);
@@ -196,19 +194,22 @@ test("a peeked session opens on its terminal, live in a well (#1617); v flips to
   await say(page, [{ ...paneItem(host, term), title: "Run the migration?" }]);
   await row(page, `${host}.${term}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
+  // Chat and Agent, first in its row.
+  await expect(panel(page).locator("[data-panel-head] > :first-child")).toHaveAttribute("aria-label", "Show");
+  await expect(panel(page).locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
   await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
   await blur(page);
   await page.keyboard.press("v");
-  await expect(panel(page).locator('[data-panel-view="transcript"]')).toHaveAttribute("aria-pressed", "true");
-  await expect(panel(page).locator("[data-panel-transcript]")).toBeVisible();
+  await expect(panel(page).locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
+  // A terminal on no issue has no room of its own.
+  await expect(panel(page).locator("[data-panel-no-room]")).toBeVisible();
   await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
   await blur(page);
   await page.keyboard.press("v");
   await expect(panel(page).locator(`[data-kit=well] [data-panel-terminal="${term}"] .xterm`)).toBeVisible({ timeout: 20_000 });
 });
 
-test("an agent block is its transcript, drawn as its block draws it, with no Terminal; a turn that starts after the page loaded comes as it happens (#1736, #1793)", async ({ page }, info) => {
+test("an agent block's Agent is the block, live, as Machines draws it; a turn that starts after the page loaded comes as it happens (#1736, Arugula #2387)", async ({ page }, info) => {
   await suiteIsListed(page);
   const { agent } = await overview(page);
   const host = await suiteHost(page);
@@ -217,15 +218,10 @@ test("an agent block is its transcript, drawn as its block draws it, with no Ter
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  // It runs its agent with no screen: no Terminal, and `v` does nothing.
-  await expect(panel(page).locator("[data-panel-view]")).toHaveCount(0);
-  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  const log = panel(page).locator(`[data-panel-terminal="${agent}"] .agent-log`);
   // Its conversation so far, the block's own log.
   await expect(log).toContainText("hello", { timeout: 20_000 });
   await expect(log.locator(".agent-user").first()).toBeVisible();
-  await blur(page);
-  await page.keyboard.press("v");
-  await expect(panel(page).locator("[data-panel-terminal]")).toHaveCount(0);
   // A turn the page didn't load: its machine is told, not the panel.
   await page.evaluate(
     (id) => fetch(`/api/blocks/${id}/call/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "look: sent after the page loaded", files: [] }) }),
@@ -236,8 +232,8 @@ test("an agent block is its transcript, drawn as its block draws it, with no Ter
   await page.screenshot({ path: info.outputPath("panel-agent-block.png") });
 });
 
-// Arugula #2289: Restart beside Stop brings an agent block back on the same conversation.
-test("an agent block's Restart beside Stop restarts it on the same conversation (#2289)", async ({ page }) => {
+// Arugula #2289: Restart, in the agent's row, brings an agent block back on the same conversation.
+test("an agent block's Restart in its row restarts it on the same conversation (#2289)", async ({ page }) => {
   await suiteIsListed(page);
   const { agent } = await overview(page);
   const host = await suiteHost(page);
@@ -245,7 +241,7 @@ test("an agent block's Restart beside Stop restarts it on the same conversation 
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  const log = panel(page).locator(`[data-panel-terminal="${agent}"] .agent-log`);
   await expect(log).toContainText("hello", { timeout: 20_000 });
   const session = () =>
     page.evaluate((id) => fetch(`/api/blocks/${id}`).then((r) => r.json() as Promise<{ state: { session_id: string | null; status: string } }>).then((b) => b.state), agent);
@@ -265,9 +261,9 @@ test("Send now on a message you queued stops the agent block's turn and sends it
   await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
   await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
   await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
-  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  const log = panel(page).locator(`[data-panel-terminal="${agent}"] .agent-log`);
   await expect(log).toContainText("Hello! I am fake.", { timeout: 20_000 });
-  const field = panel(page).locator("[data-kit=composer] textarea");
+  const field = panel(page).locator(`[data-panel-terminal="${agent}"] .agent-composer textarea`);
   const queued = log.locator("[data-queued]");
   const slow = () =>
     page.evaluate(
@@ -305,90 +301,6 @@ test("Send now on a message you queued stops the agent block's turn and sends it
   await field.press("ControlOrMeta+Enter");
   await expect(log.locator(".agent-user").last()).toHaveText("recall", { timeout: 20_000 });
   await expect(log.locator(".agent-msg").last()).toContainText("You said first.", { timeout: 20_000 });
-});
-
-test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
-  await overview(page);
-  const host = await suiteHost(page);
-  // A lead's terminal running Claude Code, its conversation as the machine reads it from its transcript.
-  const ID = 4242;
-  const turns = (n: number) => Array.from({ length: n }, (_, i) => `## You\n\nmessage ${i}\n\nanswer ${i}\n\n**Bash** \`ls ${i}\` (completed, exit 0)\n\n\`\`\`\nfile-${i}\n\`\`\`\n`).join("\n");
-  // As the machine gives it: its Markdown, and the same as an agent block's entries (#1793).
-  const entries = (n: number) =>
-    Array.from({ length: n }, (_, i) => [
-      { type: "user", text: `message ${i}`, at_ms: i },
-      { type: "agent", text: `answer ${i}` },
-      { type: "tool", id: `t${i}`, title: `ls ${i}`, kind: "execute", status: "completed", command: `ls ${i}`, output: `file-${i}`, exit: 0, text: "", locations: [], started_ms: i },
-    ]).flat();
-  const at = (n: number) => ({ session: "s1", rev: `s1:${n}`, markdown: turns(n), entries: entries(n) });
-  let convo: Record<string, unknown> = at(80);
-  const asked: string[] = [];
-  await page.route(`**/api/panes/${ID}/conversation*`, (r) => {
-    const rev = new URL(r.request().url()).searchParams.get("rev");
-    asked.push(rev ?? "");
-    return r.fulfill({ json: rev && rev === convo.rev ? { session: convo.session, rev } : convo });
-  });
-  await page.evaluate(
-    ({ P, host, ID }) => {
-      const fleet = (window as unknown as { __app: { fleet: { inject(p: unknown[]): void } } }).__app.fleet;
-      fleet.inject([
-        {
-          key: `${host}:${ID}`,
-          host,
-          id: ID,
-          session: { id: 9, name: "lead-chat" },
-          stale: false,
-          person: { id: "me", name: "me", kind: "me" },
-          driver: null,
-          watchers: [],
-          unread: 0,
-          mention: false,
-          info: { id: ID, title: "lead", kind: "agent", type: "terminal", session_project: { id: P, name: "Arugula" }, activity: { bps: 0, last_ms: Date.now() } },
-        },
-      ]);
-    },
-    { P, host, ID },
-  );
-  await say(page, [{ ...paneItem(host, ID), title: "Which colour?" }]);
-  await row(page, `${host}.${ID}:1`).locator("button[aria-expanded]").first().click();
-  // It opens on its terminal (#1617): Transcript shows its conversation.
-  await panel(page).locator('[data-panel-view="transcript"]').click();
-  const t = panel(page).locator('[data-panel-transcript][data-panel-conversation="s1"]');
-  // The whole of it, from its first message, as an agent block draws it, the tool calls folded to their line.
-  await expect(t.locator(".agent-user").first()).toContainText("message 0", { timeout: 20_000 });
-  await expect(t.locator(".agent-msg").last()).toContainText("answer 79");
-  await expect(t.locator("[data-tool]")).toHaveCount(80);
-  await expect(t.locator("[data-tool] .agent-tool-head").first()).toHaveAttribute("aria-expanded", "false");
-  const body = panel(page).locator("[data-panel-body]");
-  const gap = () => body.evaluate((b) => b.scrollHeight - b.scrollTop - b.clientHeight);
-  // It opens at the bottom.
-  await expect.poll(gap).toBeLessThan(30);
-  // Read again with the rev it has: unchanged, nothing new.
-  await expect.poll(() => asked.includes("s1:80"), { timeout: 10_000 }).toBe(true);
-  // A tool call opens to its output.
-  await t.locator("[data-tool] .agent-tool-head").first().click();
-  await expect(t.locator("[data-tool]").first()).toContainText("file-0");
-  // Scrolled up, a new turn doesn't move it.
-  await body.evaluate((b) => b.scrollTo({ top: 0 }));
-  convo = at(81);
-  await expect(t).toContainText("answer 80", { timeout: 10_000 });
-  expect(await body.evaluate((b) => b.scrollTop)).toBe(0);
-  // Back at the bottom, it follows the next one.
-  await body.evaluate((b) => b.scrollTo({ top: b.scrollHeight }));
-  convo = at(82);
-  await expect(t).toContainText("answer 81", { timeout: 10_000 });
-  await expect.poll(gap).toBeLessThan(30);
-  // A machine before #1793 gives its Markdown alone: drawn the same way, a tool call a card.
-  convo = { session: "s1", rev: "s1:83", markdown: turns(83) };
-  await expect(t).toContainText("answer 82", { timeout: 10_000 });
-  await expect(t.locator("[data-tool]")).toHaveCount(83);
-  // No conversation found: it says so, never the screen, and offers the terminal.
-  convo = { session: null, rev: "", why: "No Claude Code conversation is running in this terminal that Arugula knows of." };
-  const none = panel(page).locator('[data-panel-conversation="none"]');
-  await expect(none).toContainText("No Claude Code conversation", { timeout: 10_000 });
-  await expect(panel(page).locator("[data-panel-transcript]")).toHaveCount(0);
-  await none.locator("[data-panel-show-terminal]").click();
-  await expect(panel(page).locator('[data-panel-view="terminal"]')).toHaveAttribute("aria-pressed", "true");
 });
 
 test("s flips to the chief of staff's tab, and back to the tab before (#1534)", async ({ page }) => {
@@ -438,7 +350,7 @@ test("the chief of staff's room, then the floor: f puts its body over the page, 
   await expect(col(page)).not.toHaveAttribute("data-panel-floor", "");
 });
 
-test("an ended session is read only: its transcript ends in when it ended, and on a to-do the composer is Done's line", async ({ page }, info) => {
+test("an ended session is read only: its row says when it ended, and on a to-do the composer is Done's line", async ({ page }, info) => {
   await overview(page);
   const ended = Date.now() - 3 * 3600_000 - 60_000;
   await inject(page, "ws-2", "staging-checkout", { title: "#1431 staging checkout", attention: "idle", activity: { bps: 0, last_ms: ended }, reason: { kind: "exited", since_ms: ended, headline: "claude exited" } });
@@ -505,20 +417,15 @@ test("a message's replies open in the panel over its room; back and Esc return t
   const thread = panel(page).locator('[data-thread-panel="30"]');
   await expect(thread).toBeVisible();
   await expect(thread).toContainText("Jo, as last time.");
-  // One way back, the panel's; no head of the thread's own (its ×, its "Thread"), and Follow in the ⋯.
+  // One row (Arugula #2387): Back to chat, its agents, Follow; no head of the thread's own (its ×, its "Thread").
   await expect(panel(page).locator("[data-panel-back]")).toHaveCount(1);
-  await expect(panel(page).locator("[data-panel-back]")).toHaveText(/Back to Chief of staff/);
-  await expect(thread.locator("[data-thread-close], [data-thread-back], [data-thread-follow]")).toHaveCount(0);
+  await expect(panel(page).locator("[data-panel-back]")).toHaveText(/Back to chat/);
+  await expect(thread.locator("[data-panel-thread-row] [data-thread-follow]")).toHaveText("Follow");
+  await expect(thread.locator("[data-thread-close], [data-thread-back]")).toHaveCount(0);
   await expect(thread.getByText("Thread", { exact: true })).toHaveCount(0);
   await expect(thread.locator("[data-kit=composer]")).toContainText("thread · ");
   expect(page.url()).toBe(url);
   await page.screenshot({ path: info.outputPath("panel-thread.png") });
-  await panel(page).locator("[data-panel-more]").click();
-  await expect(page.getByRole("menuitem", { name: /^Follow/ })).toBeVisible();
-  // Esc shuts the menu first, and the thread stays.
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menuitem", { name: /^Follow/ })).toHaveCount(0);
-  await expect(thread).toBeVisible();
   await panel(page).locator("[data-panel-back]").click();
   await expect(thread).toHaveCount(0);
   await expect(footer).toBeVisible();
@@ -531,6 +438,25 @@ test("a message's replies open in the panel over its room; back and Esc return t
   await expect(thread).toHaveCount(0);
   expect(Math.abs((await room.evaluate((e) => e.scrollTop)) - at)).toBeLessThanOrEqual(2);
   expect(page.url()).toBe(url);
+});
+
+test("Agent and back returns to the thread chat was in, and the tab keeps each (Arugula #2388)", async ({ page }) => {
+  await overview(page);
+  await staffWithThread(page);
+  const footer = panel(page).locator('[data-ov-staff="dm_cos"] [data-room="dm_cos"] [data-thread-footer="30"]');
+  await footer.scrollIntoViewIfNeeded();
+  await footer.click();
+  const thread = panel(page).locator('[data-thread-panel="30"]');
+  await expect(thread).toContainText("Jo, as last time.");
+  // Agent: the chief of staff itself, and no thread over it.
+  await panel(page).locator('[data-panel-view="agent"]').click();
+  await expect(panel(page).locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(thread).toHaveCount(0);
+  // Chat again: the thread, where it was.
+  await blur(page);
+  await page.keyboard.press("v");
+  await expect(panel(page).locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(thread).toContainText("Jo, as last time.");
 });
 
 // A long thread opened in the panel scrolls, its reply box on screen
@@ -595,6 +521,7 @@ test.describe("shots", () => {
   ];
 
   test("1: an ask expanded in its row, its worker peeked", async ({ page }, info) => {
+    await suiteIsListed(page);
     const { agent, term } = await overview(page);
     const host = await suiteHost(page);
     const ask = {
@@ -607,11 +534,12 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), ask]);
     await row(page, ask.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, ask.id).getByRole("button", { name: /^Truncate middle/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-terminal] .agent-user").first()).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-1");
   });
 
   test("2: a to-do expanded, its agent peeked", async ({ page }, info) => {
+    await suiteIsListed(page);
     const { agent, term } = await overview(page);
     const host = await suiteHost(page);
     const todo = {
@@ -626,7 +554,7 @@ test.describe("shots", () => {
     await say(page, [...around(host, term), todo]);
     await row(page, todo.id).locator("button[aria-expanded]").first().click();
     await expect(row(page, todo.id).getByRole("textbox", { name: /Note/ })).toBeVisible();
-    await expect(panel(page).locator("[data-panel-transcript] .agent-user").first()).toBeVisible({ timeout: 20_000 });
+    await expect(panel(page).locator("[data-panel-terminal] .agent-user").first()).toBeVisible({ timeout: 20_000 });
     await shoot(page, info, "shot-2");
   });
 

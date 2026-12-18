@@ -18,7 +18,8 @@ import { agentsLive } from "./agents-live";
 import { useLedBoards } from "./project-boards";
 import "./thread-agents.css";
 import { Chip, ObjectChip } from "../ui/state-chip";
-import { ChevronIcon } from "../ui/icons";
+import { AgentsIcon, ChevronIcon, DotIcon } from "../ui/icons";
+import { Surface } from "../kit/surface";
 import { useSubscribe } from "../ui/hooks";
 
 /** The least time between two reads of one thread. */
@@ -270,6 +271,38 @@ export function ThreadAgents({ agents, newest, phone }: { agents: ChatThreadAgen
       )}
       {!folded && shown && <Detail a={shown} />}
     </section>
+  );
+}
+
+/** A dot's colour by what its agent does, as a message's dot says it (./avatar.tsx, #2185). */
+const DOT: Partial<Record<ChatThreadAgentState, string>> = { working: "var(--accent)", needs_you: "var(--needs)", failed: "var(--fail)" };
+
+/** The agents in a thread as the agent panel's thread row says them
+ * (Arugula #2387): the robot, how many, and a dot each; hovered, clicked
+ * or tapped, the strip's cards, which say what each is doing. */
+export function ThreadBots({ agents, newest }: { agents: ChatThreadAgent[]; newest: number | undefined }) {
+  const [open, setOpen] = useState(false);
+  const led = useLedBoards();
+  if (!agents.length) return null;
+  // A mouse opens it as it comes over; a tap, or a click, opens and shuts it.
+  const hover = (e: PointerEvent, on: boolean) => e.pointerType === "mouse" && setOpen(on);
+  return (
+    <span class="thread-bots" data-thread-bots={agents.length} onPointerEnter={(e) => hover(e, true)} onPointerLeave={(e) => hover(e, false)}>
+      <button type="button" class="k-button is-plain" aria-expanded={open} aria-label={summary(agents)} title={agents.map((a) => `${agentName(a, led)}: ${stateOf(a).word}`).join("\n")} onClick={() => setOpen(!open)}>
+        <AgentsIcon size="sm" />
+        {agents.length}
+        {agents.map((a) => (
+          <i key={`${a.id}/${a.name}`} style={{ color: DOT[a.state] ?? "var(--ink-faint)" }} data-agent-state={a.state}>
+            <DotIcon size="xs" />
+          </i>
+        ))}
+      </button>
+      {open && (
+        <Surface kind="overlay" class="thread-bots-pop" data-thread-bots-pop>
+          <ThreadAgents agents={agents} newest={newest} />
+        </Surface>
+      )}
+    </span>
   );
 }
 
