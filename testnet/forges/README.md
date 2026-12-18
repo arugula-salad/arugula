@@ -22,9 +22,17 @@ a test fails if its forge's file isn't there.
 
 | Service | Image | Host port | Notes |
 |---|---|---|---|
-| `forgejo` | `codeberg.org/forgejo/forgejo:16.0.5` | `127.0.0.1:17746` | sqlite, no ssh, `[webhook] ALLOWED_HOST_LIST=host.docker.internal` |
+| `forgejo` | `data.forgejo.org/forgejo/forgejo:16.0.5` | `127.0.0.1:17746` | sqlite, no ssh, `[webhook] ALLOWED_HOST_LIST=host.docker.internal` |
 | `gitlab` | `gitlab/gitlab-ce:18.4.1-ce.0` (arm64 and amd64) | `127.0.0.1:17747` | outbound allowlist `host.docker.internal` for hooks |
 | `gitlab-runner` | `gitlab/gitlab-runner:v18.4.0` | none | a shell-executor instance runner, so a pipeline can fail and be retried |
+
+Each image is pinned by digest in `compose.yaml` as well as by tag, so a
+tag that moves or vanishes upstream can't change or break the stack.
+Forgejo comes from `data.forgejo.org`, which keeps every release:
+Codeberg's registry drops older patches' manifests (#2397). GitLab's
+digests are the same on Docker Hub and CI's GHCR mirror; when you bump a
+tag, take its new digest from `crane digest` or `docker buildx imagetools
+inspect`.
 
 Ports can be moved with `ARUGULA_TESTNET_FORGEJO_PORT` and
 `ARUGULA_TESTNET_GITLAB_PORT`. GitLab answers on the same port inside the
