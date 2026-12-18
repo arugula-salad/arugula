@@ -236,6 +236,27 @@ test("an agent block is its transcript, drawn as its block draws it, with no Ter
   await page.screenshot({ path: info.outputPath("panel-agent-block.png") });
 });
 
+// Arugula #2289: Restart beside Stop brings an agent block back on the same conversation.
+test("an agent block's Restart beside Stop restarts it on the same conversation (#2289)", async ({ page }) => {
+  await suiteIsListed(page);
+  const { agent } = await overview(page);
+  const host = await suiteHost(page);
+  const key = await keyOf(page, agent);
+  await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
+  await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
+  await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
+  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  await expect(log).toContainText("hello", { timeout: 20_000 });
+  const session = () =>
+    page.evaluate((id) => fetch(`/api/blocks/${id}`).then((r) => r.json() as Promise<{ state: { session_id: string | null; status: string } }>).then((b) => b.state), agent);
+  const before = (await session()).session_id;
+  expect(before).not.toBeNull();
+  await panel(page).locator("[data-panel-restart]").click();
+  await expect(log.locator(".agent-note", { hasText: "Restarted the agent" })).toHaveCount(1, { timeout: 20_000 });
+  await expect.poll(async () => (await session()).status, { timeout: 20_000 }).toBe("ready");
+  expect((await session()).session_id).toBe(before);
+});
+
 test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
   await overview(page);
   const host = await suiteHost(page);
