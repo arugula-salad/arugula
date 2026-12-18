@@ -147,6 +147,9 @@ const BROWSER: &[Method] =
 const AGENT: &[Method] = &[
     m("send", Drive, true),
     m("cancel", Write, false),
+    // Send now on a queued message: stops the turn for it (Arugula #2279),
+    // so cancel's `may`.
+    m("interrupt", Write, true),
     m("continue", Drive, false),
     // Each starts its process, as `continue` does (#1796).
     m("start", Drive, false),

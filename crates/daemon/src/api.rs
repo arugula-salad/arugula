@@ -688,6 +688,14 @@ async fn block_call(
     {
         o.insert("by_who".into(), by.as_ref().map_or("owner", |d| d.who.as_str()).into());
     }
+    // Arugula #2279: who queues an agent's message, and who asks to send
+    // one now: only its sender may. The daemon's word, never the caller's.
+    if matches!(b.kind(), arugula_proto::BlockType::Agent | arugula_proto::BlockType::Chat)
+        && matches!(method, "send" | "continue" | "interrupt")
+        && let Some(o) = args.as_object_mut()
+    {
+        o.insert("by_who".into(), by.as_ref().map(|d| d.who.clone()).into());
+    }
     let out = b.call_by(method, args.clone(), name).await?;
     // A workspace's decision point (#621) is answered, as a gate is approved.
     let point = b.kind() == arugula_proto::BlockType::Workspace && method == "answer";

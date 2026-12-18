@@ -356,12 +356,25 @@ pub struct TurnStat {
 /// sent and `read` when it ends (#540). The replies of one thread that wait
 /// together are one prompt (#580), with every one's tag, and so is what
 /// woke the block together (#1339), whatever its threads.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct Queued {
+    /// The block's handle on it while it waits (Arugula #2279: Send now),
+    /// numbered as the log queues it, so a restart numbers it the same;
+    /// 0 until it's queued. Not what it is: equality leaves it out.
+    pub id: u64,
     pub text: String,
     pub images: Vec<String>,
     pub by: Option<String>,
     pub mention: Vec<MentionTag>,
+    /// Who sent it, as a principal (`owner`, `account:…`), when a person
+    /// did through the API: only they may send it now (Arugula #2279).
+    pub who: Option<String>,
+}
+
+impl PartialEq for Queued {
+    fn eq(&self, o: &Self) -> bool {
+        (&self.text, &self.images, &self.by, &self.mention) == (&o.text, &o.images, &o.by, &o.mention)
+    }
 }
 
 impl Queued {
@@ -471,6 +484,8 @@ struct Inner {
     /// they end, so `wait --idle` waits.
     background: background::Background,
     queue: VecDeque<Queued>,
+    /// The last queued message's id ([`Queued::id`]).
+    queued_ids: u64,
     /// The mentions whose turn is running (#611), told `read` when it ends.
     mention_turn: Vec<MentionTag>,
     /// The error the last turn's `session/prompt` was answered with, if it
@@ -819,6 +834,7 @@ impl Inner {
             background: Default::default(),
             queue: VecDeque::new(),
             mention_turn: vec![],
+            queued_ids: 0,
             turn_error: None,
             failing: false,
             cost: None,
@@ -897,6 +913,9 @@ impl Inner {
         let mut e = json!({ "e": "queue", "text": q.text, "images": q.images, "front": front });
         if let Some(by) = &q.by {
             e["by"] = json!(by);
+        }
+        if let Some(who) = &q.who {
+            e["who"] = json!(who);
         }
         match q.mention.as_slice() {
             [] => {}
@@ -1057,12 +1076,16 @@ impl Inner {
     fn on_note(&mut self, e: &Value, at: u64) {
         match e["e"].as_str().unwrap_or("") {
             "queue" => {
-                let q = Queued {
+                let mut q = Queued {
+                    id: 0,
                     text: e["text"].as_str().unwrap_or_default().to_owned(),
                     images: strings(&e["images"]),
                     by: e["by"].as_str().map(str::to_owned),
                     mention: mentions_of(e),
+                    who: e["who"].as_str().map(str::to_owned),
                 };
+                self.queued_ids += 1;
+                q.id = self.queued_ids;
                 match e["front"].as_bool() {
                     Some(true) => self.queue.push_front(q),
                     _ => {
@@ -1087,6 +1110,18 @@ impl Inner {
             "let_go" => {
                 self.let_go = true;
                 self.t.note("The turn ended without Claude Code saying so; Arugula closed it", at);
+            }
+            // Arugula #2279: Send now, on a queued message: it goes first,
+            // and the turn that was running was stopped for it.
+            "interrupt" => {
+                if let Some(i) = self.queue.iter().position(|q| Some(q.id) == e["id"].as_u64())
+                    && let Some(q) = self.queue.remove(i)
+                {
+                    self.queue.push_front(q);
+                }
+                if e["stopped"] == true {
+                    self.t.note("Interrupted to send a queued message now", at);
+                }
             }
             "login" => self.login = e["login"].as_str().map(str::to_owned),
             // #1821: said once, and again only when it changes.
@@ -1299,10 +1334,12 @@ impl Inner {
                             .collect::<Vec<_>>()
                             .join("\n");
                         let sent = Queued {
+                            id: 0,
                             text,
                             images: blocks.iter().filter_map(image).collect(),
                             by: None,
                             mention: vec![],
+                            who: None,
                         };
                         let mut by = None;
                         if self.queue.front().is_some_and(|q| q.is(&sent)) {
@@ -1474,7 +1511,14 @@ impl Inner {
                         if let Some(Entry::User { text, images, .. }) = self.t.entries.last().cloned() {
                             self.t.entries.pop();
                             // Whose it is was said as it went the first time.
-                            fx.push(Effect::Retry(Queued { text, images, by: None, mention: vec![] }));
+                            fx.push(Effect::Retry(Queued {
+                                id: 0,
+                                text,
+                                images,
+                                by: None,
+                                mention: vec![],
+                                who: None,
+                            }));
                         }
                     }
                     (Purpose::Prompt, result) => {
@@ -1974,6 +2018,12 @@ impl Inner {
         let (from, entries) = self.t.for_state(ENTRIES_IN_STATE);
         let (attention, _) = self.attention();
         let (cost, tokens) = self.spend();
+        // Each with its id and its sender, for Send now (Arugula #2279).
+        let queue: Vec<Value> = self
+            .queue
+            .iter()
+            .map(|q| json!({ "id": q.id, "text": q.label(), "by": q.by, "who": q.who, "mention": !q.mention.is_empty() }))
+            .collect();
         let mut state = json!({
             "agent": self.cfg.def.agent,
             "label": self.cfg.def.label(),
@@ -2014,6 +2064,7 @@ impl Inner {
             "entries_from": from,
             "entries": entries,
         });
+        state["queue"] = Value::Array(queue);
         // M76: the recipe it wears, by name.
         state["recipe"] = json!(self.cfg.def.recipe);
         // #372: the issue it was started on, and the boards it is on.
@@ -2167,7 +2218,7 @@ impl Agent {
             return;
         }
         if let Some(p) = inner.cfg.prompt.take() {
-            inner.enqueue(&Queued { text: p, images: vec![], by: None, mention: vec![] }, false);
+            inner.enqueue(&Queued { id: 0, text: p, images: vec![], by: None, mention: vec![], who: None }, false);
         }
         if inner.cfg.import.is_some() {
             if let Some(t) = inner.cfg.import.as_ref().and_then(|i| i.title.clone()) {
@@ -3862,6 +3913,39 @@ impl Agent {
         })
     }
 
+    /// `interrupt {id}` (Arugula #2279): Send now, on a queued message. It
+    /// goes first in the queue, and the turn that's running is stopped
+    /// (`session/cancel`, open requests answered `cancelled`, as `cancel`),
+    /// so its end sends it, as Esc does in Claude Code; what else was queued
+    /// stays, in order, after it. With no turn running it's sent as soon as
+    /// the agent can take it.
+    fn interrupt(&self, args: &Value) -> Result<Value, String> {
+        let id = args["id"].as_u64().ok_or("interrupt takes a queued message's id")?;
+        let mut g = self.inner.lock().unwrap();
+        let Some(q) = g.queue.iter().find(|q| q.id == id) else {
+            return Err("that message isn't queued any more".into());
+        };
+        // Only its sender's: not a mention's, an agent's or another person's.
+        if !q.mention.is_empty() || q.who.is_none() || q.who.as_deref() != args["by_who"].as_str() {
+            return Err("only whoever sent it can send it now".into());
+        }
+        let stop = g.prompt_id.is_some() && g.link.is_some();
+        g.note(json!({ "e": "interrupt", "id": id, "stopped": stop }));
+        if stop {
+            let session = g.session();
+            g.notify("session/cancel", json!({ "sessionId": session }));
+            let open: Vec<Value> = g.pending.iter().map(|p| p.rpc.clone()).collect();
+            for rpc in open {
+                g.out(json!({ "jsonrpc": "2.0", "id": rpc, "result": { "outcome": { "outcome": "cancelled" } } }));
+            }
+        } else {
+            send_next(&self.ctx, &mut g);
+        }
+        drop(g);
+        self.changed();
+        Ok(json!({ "interrupted": stop }))
+    }
+
     /// `send {text, files?}`: the next prompt. `files` (M71) are paths M70's
     /// upload route answered for this block.
     fn send(&self, args: &Value, by: Option<&str>) -> Result<Value, String> {
@@ -3873,7 +3957,8 @@ impl Agent {
         // A follow-up from someone (M29): the transcript says whose as it's
         // sent (`send_prompt`).
         let mention = mentions_of(args);
-        let mut q = Queued { text: text.to_owned(), images: vec![], by: by.map(str::to_owned), mention };
+        let who = args["by_who"].as_str().map(str::to_owned);
+        let mut q = Queued { id: 0, text: text.to_owned(), images: vec![], by: by.map(str::to_owned), mention, who };
         attach(&self.ctx, &mut q, &files)?;
         let mut g = self.inner.lock().unwrap();
         if matches!(g.status, Status::Exited | Status::Stopped) {
@@ -4129,6 +4214,7 @@ impl Block for Agent {
         }
         let result = match method {
             "send" => self.send(&args, by),
+            "interrupt" => self.interrupt(&args),
             "approve" => self.approve(&args, by),
             "deny" => self.deny(&args, by),
             "answer" => self.answer(&args, by),

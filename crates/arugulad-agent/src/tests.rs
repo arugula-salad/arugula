@@ -277,7 +277,10 @@ fn a_prompt_queued_while_the_agent_is_down_survives_a_restart() {
     ] {
         inner.rebuild_line(&l);
     }
-    assert_eq!(inner.queue, [Queued { text: "whats this project?".into(), images: vec![], by: None, mention: vec![] }]);
+    assert_eq!(
+        inner.queue,
+        [Queued { id: 0, text: "whats this project?".into(), images: vec![], by: None, mention: vec![], who: None }]
+    );
     // Sending it takes it off, here as when it's rebuilt.
     inner.rebuild_line(&frame(
         "out",
@@ -287,6 +290,35 @@ fn a_prompt_queued_while_the_agent_is_down_survives_a_restart() {
     inner.rebuild_line(&frame("note", json!({ "e": "queue", "text": "later", "front": false })));
     inner.rebuild_line(&frame("note", json!({ "e": "queue_clear" })));
     assert!(inner.queue.is_empty(), "cancel drops what's queued");
+}
+
+/// Arugula #2279: a queued message's id and sender come back from the log
+/// as they were, and Send now's move with them, so a restart (the daemon's,
+/// which rebuilds from the log, or the block's, #2289, which keeps the
+/// queue) leaves Send now naming the same message, for the same person.
+#[test]
+fn queued_ids_and_senders_survive_a_rebuild() {
+    let lines = [
+        frame("note", json!({ "e": "queue", "text": "first", "front": false, "who": "owner" })),
+        frame("note", json!({ "e": "queue", "text": "second", "front": false, "who": "tailnet:f@x", "by": "F" })),
+        frame("note", json!({ "e": "queue", "text": "third", "front": false, "who": "owner" })),
+        frame("note", json!({ "e": "interrupt", "id": 3, "stopped": true })),
+    ];
+    let rebuilt = || {
+        let mut inner = Inner::new(Config::default(), None);
+        for l in &lines {
+            inner.rebuild_line(l);
+        }
+        inner.queue.iter().map(|q| (q.id, q.text.clone(), q.who.clone())).collect::<Vec<_>>()
+    };
+    let who = |w: &str| Some(w.to_owned());
+    let want = [
+        (3, "third".to_owned(), who("owner")),
+        (1, "first".to_owned(), who("owner")),
+        (2, "second".to_owned(), who("tailnet:f@x")),
+    ];
+    assert_eq!(rebuilt(), want);
+    assert_eq!(rebuilt(), want, "the same every time it's rebuilt");
 }
 
 /// Frames as claude-agent-acp 0.81.2 sent them in S13: the tool call, its
@@ -570,7 +602,14 @@ fn a_queued_prompt_is_credited_to_its_author_as_it_is_sent() {
     for l in &log_lines()[..5] {
         g.rebuild_line(l);
     }
-    let q = |text: &str, by: &str| Queued { text: text.into(), images: vec![], by: Some(by.into()), mention: vec![] };
+    let q = |text: &str, by: &str| Queued {
+        id: 0,
+        text: text.into(),
+        images: vec![],
+        by: Some(by.into()),
+        mention: vec![],
+        who: None,
+    };
     g.enqueue(&q("first", "Ada"), false);
     g.enqueue(&q("second", "Bo"), false);
     let said = |g: &Inner| -> Vec<String> {
@@ -610,7 +649,7 @@ fn a_queued_prompt_is_credited_to_its_author_as_it_is_sent() {
     assert_eq!(said(&g), ["A follow-up from Ada", "> first", "A follow-up from Bo", "> second"]);
 
     // The owner's own prompt names nobody.
-    let mine = Queued { text: "mine".into(), images: vec![], by: None, mention: vec![] };
+    let mine = Queued { id: 0, text: "mine".into(), images: vec![], by: None, mention: vec![], who: None };
     g.enqueue(&mine, false);
     g.send_prompt(&mine, vec![json!({ "type": "text", "text": "mine" })]);
     assert_eq!(said(&g).last().map(String::as_str), Some("> mine"));
@@ -634,7 +673,7 @@ fn replies_of_one_thread_in_the_queue_are_one_prompt_with_every_tag() {
             tail: "(tail)".into(),
         };
         let tag = MentionTag { room: "ch_x".into(), seq, headline: String::new(), thread: Some(thread), watch: None };
-        Queued { text: format!("framed {seq}"), images: vec![], by: None, mention: vec![tag] }
+        Queued { id: 0, text: format!("framed {seq}"), images: vec![], by: None, mention: vec![tag], who: None }
     };
     let seqs = |q: &Queued| q.mention.iter().map(|t| t.seq).collect::<Vec<_>>();
     for (seq, root) in [(11, 10), (21, 20), (12, 10)] {
@@ -685,13 +724,22 @@ fn a_wakes_prompt_keeps_every_tag_and_no_reply_joins_it() {
         MentionTag { room: room.into(), seq, headline: String::new(), thread: Some(thread), watch: None }
     };
     let wake = Queued {
+        id: 0,
         text: "2 messages came for you".into(),
         images: vec![],
         by: Some("Jake, Arugula".into()),
         mention: vec![tag("dm_staff", 5), tag("wch_red", 0)],
+        who: None,
     };
     g.enqueue(&wake, false);
-    let reply = Queued { text: "framed 6".into(), images: vec![], by: None, mention: vec![tag("dm_staff", 5)] };
+    let reply = Queued {
+        id: 0,
+        text: "framed 6".into(),
+        images: vec![],
+        by: None,
+        mention: vec![tag("dm_staff", 5)],
+        who: None,
+    };
     g.enqueue(&reply, false);
     assert_eq!(g.queue, [wake.clone(), reply], "the reply waits apart");
 

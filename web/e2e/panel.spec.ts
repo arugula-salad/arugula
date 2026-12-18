@@ -257,6 +257,56 @@ test("an agent block's Restart beside Stop restarts it on the same conversation 
   expect((await session()).session_id).toBe(before);
 });
 
+test("Send now on a message you queued stops the agent block's turn and sends it next; ⌘↵ in the empty box sends your newest (Arugula #2279)", async ({ page }) => {
+  await suiteIsListed(page);
+  const { agent } = await overview(page);
+  const host = await suiteHost(page);
+  const key = await keyOf(page, agent);
+  await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
+  await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
+  await expect(panel(page).locator(`[data-tab="${key}"]`)).toHaveAttribute("aria-selected", "true");
+  const log = panel(page).locator(`[data-panel-transcript="${key}"]`);
+  await expect(log).toContainText("Hello! I am fake.", { timeout: 20_000 });
+  const field = panel(page).locator("[data-kit=composer] textarea");
+  const queued = log.locator("[data-queued]");
+  const slow = () =>
+    page.evaluate(
+      (id) => fetch(`/api/blocks/${id}/call/send`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "slow", files: [] }) }),
+      agent,
+    );
+
+  // While it works, what you send waits, a line each, with Send now.
+  await slow();
+  await expect(log).toContainText("tick 1", { timeout: 20_000 });
+  // Each once the last has gone: the box clears when it's sent.
+  await field.fill("remember first");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await field.fill("hello");
+  await field.press("Enter");
+  await expect(field).toHaveValue("");
+  await expect(queued).toHaveCount(2);
+  await expect(queued.nth(0)).toContainText("Queued: remember first");
+  await expect(queued.locator("[data-send-now]")).toHaveCount(2);
+  // Send now on the second: the turn stops, it goes next, the first after it.
+  await queued.filter({ hasText: "hello" }).getByRole("button", { name: "Send now" }).click();
+  await expect(log).toContainText("Interrupted to send a queued message now", { timeout: 20_000 });
+  await expect(queued).toHaveCount(0, { timeout: 20_000 });
+  await expect(log.locator(".agent-user")).toContainText(["slow", "hello", "remember first"], { timeout: 20_000 });
+  await expect(log).not.toContainText("tick 49");
+
+  // The key: in the empty box, your newest queued message goes now.
+  await slow();
+  await expect(log).toContainText("tick 1", { timeout: 20_000 });
+  await field.fill("recall");
+  await field.press("Enter");
+  await expect(queued).toHaveCount(1);
+  await expect(field).toHaveValue("");
+  await field.press("ControlOrMeta+Enter");
+  await expect(log.locator(".agent-user").last()).toHaveText("recall", { timeout: 20_000 });
+  await expect(log.locator(".agent-msg").last()).toContainText("You said first.", { timeout: 20_000 });
+});
+
 test("Claude Code in a terminal: its whole conversation, its tool calls folded; it follows at the bottom and stays where you scrolled; none found says so (#1591)", async ({ page }) => {
   await overview(page);
   const host = await suiteHost(page);

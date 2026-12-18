@@ -69,7 +69,7 @@ import { activityOf, kindOf, shortHost } from "../shell/fleet-model";
 import { boardLead, leadAwake, type LeadAwake, type OvPane, type Standing } from "../shell/fleet-overview";
 import { store } from "../shell/upload";
 import { AgentLog, entriesOf, type Entry } from "../shell/blocks/agent-log";
-import type { AgentState } from "../shell/blocks/agent";
+import { newestOwn, QueuedLines, type AgentState } from "../shell/blocks/agent";
 import { answerItem, useProjectInbox } from "../platform/inbox";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { session } from "../platform/session";
@@ -580,7 +580,8 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
             <div class="agent-log k-panel-log" data-panel-transcript={key} data-panel-live="">
               <AgentLog entries={blockState.entries} from={blockState.entries_from} id={read.id} folded said={said} />
               {blockState.status === "working" && !blockState.pending.length && !blockState.asks.some((a) => !a.accepted) && <div class="agent-working">Working…</div>}
-              {blockState.queued.length > 0 && <div class="agent-note">Queued: {blockState.queued.join(" · ")}</div>}
+              {/* The panel talks only to your own panes' agents: you're their owner there. */}
+              <QueuedLines s={blockState} me="owner" sendNow={!team && pane ? (q) => void post(`/api/blocks/${pane.id}/call/interrupt`, { id: q }) : undefined} />
             </div>
           ) : (
             <PanelNote data-panel-transcript={key}>Reading its transcript…</PanelNote>
@@ -685,6 +686,7 @@ function useAgent(t: Extract<PanelTarget, { kind: "agent" }> | null, place: Plac
         disabled={!up}
         files
         onSend={send}
+        onSendNow={isBlock && blockState && newestOwn(blockState, "owner") !== undefined ? () => void post(`/api/blocks/${pane.id}/call/interrupt`, { id: newestOwn(blockState, "owner")! }) : undefined}
         actions={
           <>
             {agent && (

@@ -11,7 +11,7 @@ import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
 import { AdapterHelp, installAdapter } from "../ui/adapter";
 import { AgentMessage } from "../../shared/agent-message";
-import { AgentComposer, KeptImage, STATUS, filesOf, forgetKept, money, type AgentState } from "./agent";
+import { AgentComposer, KeptImage, QueuedLines, STATUS, filesOf, forgetKept, money, sendNow, type AgentState } from "./agent";
 import { EarlierNote, type Entry } from "./agent-log";
 import { BlockLoading, EmptyState } from "./block-states";
 import { registerBlock, type BlockView } from "./view";
@@ -140,7 +140,7 @@ function ChatBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentStat
             <Message key={i} client={client} id={id} e={e} />
           ))}
           {s.status === "working" && <div class="agent-working">Thinking…</div>}
-          {s.queued.length > 0 && <div class="agent-note">Queued: {s.queued.join(" · ")}</div>}
+          <QueuedLines s={s} me={client.me()} sendNow={(q) => void sendNow(client, id, q)} />
         </div>
       </div>
       {s.error && <div class="agent-error">{s.error}</div>}

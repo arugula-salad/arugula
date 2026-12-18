@@ -27,6 +27,8 @@ import { Chip, ObjectChip } from "../../shared/ui/state-chip";
 import { Bar } from "../../shared/ui/bar";
 import { CloseIcon, IconButton } from "../../shared/ui/icons";
 import { Modal } from "../../shared/ui/modal";
+import { control } from "../../shared/controls";
+import { hintOf, pressed } from "../../shared/keys";
 
 export interface Perm {
   id: string;
@@ -72,6 +74,9 @@ export interface AgentState {
   /** Open questions and forms. */
   asks: Ask[];
   queued: string[];
+  /** The same, each with its id and who sent it (Arugula #2279); a daemon
+   * from before says only `queued`. */
+  queue?: QueuedMessage[];
   cost: { total: number; currency: string | null; last_turn: number | null } | null;
   tokens: { total: number; last_turn: Record<string, number> | null };
   turns: number;
@@ -441,8 +446,13 @@ export function AgentComposer({
         placeholder={busy ? "Queue a message…" : opened ? (s.import?.held ? "Fork it to go on here" : "Continue the conversation…") : placeholder}
         onInput={(e) => setText((e.currentTarget as HTMLTextAreaElement).value)}
         onKeyDown={(e) => {
+          const now = newestOwn(s, client.me());
+          if (now !== undefined && !e.isComposing && !text.trim() && !attached.length && pressed(control("panel-send-now").keys, e)) {
+            e.preventDefault();
+            void sendNow(client, id, now);
+          }
           // Enter sends on a keyboard; on a phone, the Send button does.
-          if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) {
+          else if (e.key === "Enter" && !e.shiftKey && !matchMedia("(pointer: coarse)").matches) {
             e.preventDefault();
             void send();
           }
@@ -458,6 +468,56 @@ export function AgentComposer({
         Send
       </button>
     </form>
+  );
+}
+
+export interface QueuedMessage {
+  id: number;
+  text: string;
+  /** Someone other than the block's owner, by name. */
+  by: string | null;
+  /** The principal that sent it (`owner`, `tailnet:…`); none for an agent's or a mention's. */
+  who?: string | null;
+  mention: boolean;
+}
+
+/** Sent by `me` (a principal, as `Client.me()`): only its sender may send it now. */
+const own = (q: QueuedMessage, me: string) => !q.mention && !!q.who && q.who === me;
+
+/** The id of `me`'s newest queued message, for ⌘↵. */
+export const newestOwn = (s: AgentState, me: string): number | undefined => s.queue?.filter((q) => own(q, me)).at(-1)?.id;
+
+/** Send now (Arugula #2279): the agent's turn stops and this queued message goes next. */
+export const sendNow = (client: Client, id: PaneId, q: number) => client.api(`/api/blocks/${id}/call/interrupt`, { id: q }, "couldn't send it now");
+
+/** What waits for the turn to end, a line each (Arugula #2279): the ones
+ * `me` sent have Send now, which stops the turn for it, as Esc then the
+ * message does in Claude Code. A daemon from before lists only the words. */
+export function QueuedLines({ s, me, sendNow }: { s: AgentState; me: string; sendNow?: (id: number) => void }) {
+  if (!s.queued.length) return null;
+  if (!s.queue) return <div class="agent-note">Queued: {s.queued.join(" · ")}</div>;
+  const hint = hintOf({ ...control("panel-send-now"), run: () => {} });
+  const newest = newestOwn(s, me);
+  return (
+    <>
+      {s.queue.map((q) => (
+        <div key={q.id} class="agent-note agent-queued" data-queued={q.id}>
+          Queued: {q.text}
+          {sendNow && own(q, me) && " · "}
+          {sendNow && own(q, me) && (
+            <button
+              type="button"
+              class="link"
+              data-send-now={q.id}
+              title={`Stop its turn and send this now${q.id === newest && hint ? ` (${hint} in an empty box)` : ""}`}
+              onClick={() => sendNow(q.id)}
+            >
+              Send now
+            </button>
+          )}
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -586,7 +646,7 @@ function AgentBlock({ client, id, s }: { client: Client; id: PaneId; s: AgentSta
           openAt={client.state?.roles || archived ? undefined : (path) => void openFile(client, id, path, null)}
         />
         {s.status === "working" && !s.pending.length && !open.length && <div class="agent-working">Working…</div>}
-        {s.queued.length > 0 && <div class="agent-note">Queued: {s.queued.join(" · ")}</div>}
+        <QueuedLines s={s} me={client.me()} sendNow={(q) => void sendNow(client, id, q)} />
       </div>
       {s.error && <div class="agent-error">{s.error}</div>}
       {s.adapter && stopped && (
