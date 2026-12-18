@@ -1,6 +1,9 @@
 // Panel (kit §4.1, 9): the agent panel on the right (Lift 4, #1480). A
 // column: whatever a place puts over it (`above`: the Overview's Needs you),
-// then the panel, which takes the rest. The panel is its tabs, one style
+// a divider that sets the most of the column it may take (Arugula #2384,
+// kept per person in `panel.above`, which Needs you reads for its
+// max-height; drawn in the column's gap, and none under a folded Needs
+// you), then the panel, which takes the rest. The panel is its tabs, one style
 // (the chief of staff first, a visitor in italics with its ×; Arugula
 // #2387), the agent's row under them (Chat or Agent first, then the
 // agent's mark, name, state, rung and machine, its buttons, its ⋯ and ⤢
@@ -36,7 +39,7 @@ import { MARKS, StateMark, type State } from "./state-mark";
 import { Surface } from "./surface";
 import { Tabs, type TabItem } from "./tabs";
 import { CHIEF_KEY, type PanelTarget } from "./panel-key";
-import { ARROW_STEP, clampWidth, dragged, PANEL_MAX, PANEL_MIN, PANEL_W, sizeOf, stepped, widest, type PanelSize } from "./panel-width";
+import { ABOVE_MAX, ABOVE_MIN, ABOVE_PREF, ABOVE_STEP, abovePct, aboveOf, clampAbove, ARROW_STEP, clampWidth, dragged, PANEL_MAX, PANEL_MIN, PANEL_W, sizeOf, stepped, widest, type PanelSize } from "./panel-width";
 import "./kit.css";
 
 export { CHIEF_KEY, chiefTarget, panelKey, type AgentTarget, type PanelTarget } from "./panel-key";
@@ -124,7 +127,7 @@ export function Panel({
   tools,
   floors = true,
   back,
-  above,
+  above: overPanel,
   foot,
   lede,
   over,
@@ -170,6 +173,8 @@ export function Panel({
   const col = useRef<HTMLDivElement>(null);
   /** A drag under way: drawn, not kept until it's let go. */
   const dragging = useRef(false);
+  /** The share of the column what's over the panel may take; null, the default (half). */
+  const [above, setAbove] = useState(() => aboveOf(pref(ABOVE_PREF)));
   const put = (next: PanelSize, keep = true) => {
     setSize(next);
     if (!keep) return;
@@ -187,8 +192,10 @@ export function Panel({
   useEffect(
     () =>
       subscribeSeen(() => {
+        if (dragging.current) return;
+        setAbove(aboveOf(pref(ABOVE_PREF)));
         const v = sizeOf(pref(PREF));
-        if (!v || dragging.current) return;
+        if (!v) return;
         setSize((s) => {
           const next = { w: v.w, shut: folded === undefined ? v.shut : s.shut };
           return next.w === s.w && next.shut === s.shut ? s : next;
@@ -252,6 +259,73 @@ export function Panel({
     e.stopPropagation();
     put(next);
   };
+  /** The divider between what's over the panel and the panel (Arugula
+   * #2384): drag it, or focus it and use the arrows; a double-click puts
+   * it back. It sets the most `above` may take: a short list stays short. */
+  const putAbove = (f: number | null) => {
+    setAbove(f);
+    if (aboveOf(pref(ABOVE_PREF)) !== f) setPref(ABOVE_PREF, f);
+  };
+  const aboveNow = (bar: HTMLElement) => {
+    const c = col.current?.getBoundingClientRect().height ?? 0;
+    const rows = (bar.previousElementSibling as HTMLElement | null)?.getBoundingClientRect().height ?? 0;
+    return c > 0 ? clampAbove(rows / c) : (above ?? 0.5);
+  };
+  const splitDown = (e: PointerEvent) => {
+    const bar = e.currentTarget as HTMLElement;
+    const h = col.current?.getBoundingClientRect().height ?? 0;
+    if (e.button !== 0 || !h) return;
+    e.preventDefault();
+    try {
+      bar.setPointerCapture(e.pointerId);
+    } catch {
+      // As the edge's.
+    }
+    bar.classList.add("dragging");
+    const y0 = e.clientY;
+    const f0 = aboveNow(bar);
+    // Drawn straight onto it while it moves; it reads the kept share once it's let go.
+    const rows = bar.previousElementSibling as HTMLElement | null;
+    let to = f0;
+    dragging.current = true;
+    const move = (m: PointerEvent) => {
+      to = clampAbove(f0 + (m.clientY - y0) / h);
+      if (rows) rows.style.maxHeight = abovePct(to);
+    };
+    const up = () => {
+      dragging.current = false;
+      bar.classList.remove("dragging");
+      bar.removeEventListener("pointermove", move);
+      bar.removeEventListener("pointerup", up);
+      bar.removeEventListener("pointercancel", up);
+      if (to !== f0) putAbove(to);
+    };
+    bar.addEventListener("pointermove", move);
+    bar.addEventListener("pointerup", up);
+    bar.addEventListener("pointercancel", up);
+  };
+  const split = overPanel && (
+    <div
+      class="k-tree-divider"
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize Needs you against the panel"
+      aria-valuemin={Math.round(ABOVE_MIN * 100)}
+      aria-valuemax={Math.round(ABOVE_MAX * 100)}
+      aria-valuenow={above === null ? undefined : Math.round(above * 100)}
+      tabIndex={0}
+      title="Drag to resize. Double-click to reset."
+      data-panel-split
+      onPointerDown={splitDown}
+      onDblClick={() => putAbove(null)}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+        e.preventDefault();
+        e.stopPropagation();
+        putAbove(clampAbove(aboveNow(e.currentTarget) + (e.key === "ArrowDown" ? ABOVE_STEP : -ABOVE_STEP)));
+      }}
+    />
+  );
   const edge = (
     <div
       class="list-handle k-panel-edge"
@@ -349,7 +423,8 @@ export function Panel({
   return (
     <div ref={col} class={floor ? "k-panel-col is-floor" : "k-panel-col"} style={{ "--panel-w": `${size.w}px` }} data-panel-col data-panel-width={size.w} data-panel-floor={floor ? "" : undefined}>
       {edge}
-      {above}
+      {overPanel}
+      {split}
       <Surface kind="section" as="aside" class="k-panel" aria-label={label} tabIndex={-1} data-kit="panel" data-panel={current}>
         <div class="k-panel-tabs">
           {tabs?.length ? <Tabs label={label} tabs={tabs} current={current ?? ""} onPick={onPick ?? (() => {})} onClose={onClose} /> : null}

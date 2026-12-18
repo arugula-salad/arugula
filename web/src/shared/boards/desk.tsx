@@ -196,7 +196,7 @@ export function BoardNeedsYou({ view, id, at, tabs, setTab }: { view: BoardView;
     const n = tabs.findIndex((t) => t.id === i.subject.tab) + 1;
     return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
   };
-  return <NeedsYou project={view.board.project} here={{ label: "On this board", has, ref }} tabOf={tabOf} open={at} />;
+  return <NeedsYou project={view.board.project} here={{ label: "On this board", has, ref }} tabOf={tabOf} open={at} minimize />;
 }
 
 /** A row's worker as the agent panel's tab: its live agent block on a machine (the one that needs you, else the one that moved last). Null without one. */
