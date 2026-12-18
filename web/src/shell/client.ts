@@ -519,6 +519,9 @@ export class Client {
   error: string | null = null;
   /** The pill's message says something went through, not wrong (Arugula #2370). */
   errorOk = false;
+  /** More about the pill's message, on hover (Arugula #2399: which file
+   * Turn on changed). */
+  errorDetail: string | null = null;
   session: SessionId | null = null;
   tab: TabId | null = null;
   /** The project the selection was made in (Arugula #1164). */
@@ -1496,9 +1499,10 @@ export class Client {
     return out;
   }
 
-  /** Show a short message in the status pill; `ok`: something went through. */
-  toast(message: string, ok = false) {
-    this.showError(message, ok);
+  /** Show a short message in the status pill; `ok`: something went through.
+   * `detail`: the rest of it, on hover. */
+  toast(message: string, ok = false, detail?: string) {
+    this.showError(message, ok, detail);
   }
 
   /** Put the pill's message away now (a click on it). */
@@ -1508,12 +1512,13 @@ export class Client {
     this.emit();
   }
 
-  private showError(message: string, ok = false) {
+  private showError(message: string, ok = false, detail?: string) {
     // Arugula #2400: "you're watching" is information, short and plain.
     const note = watchingNote(message);
     if (note) [message, ok] = [note, true];
     this.error = message;
     this.errorOk = ok;
+    this.errorDetail = detail ?? null;
     clearTimeout(this.errorTimer);
     // Arugula #2370: a longer one stays long enough to read (a click still
     // puts it away).

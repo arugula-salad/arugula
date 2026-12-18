@@ -144,17 +144,35 @@ export async function setUpClaude(): Promise<{ ok: boolean; said: string }> {
   return { ok: o.ok, said: o.ok ? (hooks ?? "Set up.") : (o.error ?? "Setting it up didn't work.") };
 }
 
+/** The hooks offer's toast once they're in (Arugula #2399): what changed
+ * for the person, first. */
+export const HOOKS_ON = "Claude Code's prompts now come to cards here and on your phone.";
+
+/** The daemon's lines for what it added and where ("Added Arugula's hooks
+ * to ~/.claude/settings.json: …", "Allowed Arugula's read-only commands
+ * …"), and its "already". Any other (#395: a policy stops Claude Code
+ * running them) is news the person has to act on. */
+const ADDED = /^(Added|Allowed) Arugula's |^Claude Code has Arugula's hooks already/;
+
 /** The hooks offer's one click (`POST /api/setup/hooks`: `arugula hooks
- * install`, nothing else), said in a toast that names the file it changed.
- * Whether it worked. */
+ * install`, nothing else), said in a toast. Gone through, it's good news,
+ * in the pill's plain tone: what changed for the person, with the file it
+ * changed on hover (Arugula #2399). Whether it worked. */
 export async function turnOnHooks(client: Client): Promise<boolean> {
   type Said = { ok: boolean; error?: string; fix?: string; done?: string[] };
   const o = await client
     .request(OPS["setup.hooks"].method, opPath("setup.hooks"), {})
     .then((r) => r.json<Said>())
     .catch((e: unknown): Said => ({ ok: false, error: String(e) }));
-  client.toast(o.ok ? (o.done ?? []).join(" ") || "Claude Code has Arugula's hooks." : `Couldn't turn them on: ${o.error ?? "it didn't say why"}${o.fix ? `. Run ${o.fix}` : ""}`);
-  return o.ok;
+  if (!o.ok) {
+    client.toast(`Couldn't turn them on: ${o.error ?? "it didn't say why"}${o.fix ? `. Run ${o.fix}` : ""}`);
+    return false;
+  }
+  const done = o.done ?? [];
+  const news = done.filter((l) => !ADDED.test(l));
+  if (news.length) client.toast(news.join(" "), false, done.join("\n"));
+  else client.toast(HOOKS_ON, true, done.join("\n") || undefined);
+  return true;
 }
 
 /** Arugula #2164: the Claude Code in `pane`, started again there on its

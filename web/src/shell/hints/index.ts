@@ -8,11 +8,12 @@
 // seen (shared/seen: per account through control, else per browser) when
 // it's shown, or, with `seenOn: "answer"` (every pane modal's), when it's
 // answered: acted on or closed. Seen, it never comes back; on screen, it
-// stays until it's answered or its fact goes. A hint with `repeat:
-// "per-fact"` is seen per fact instead (each fact's `key`): said again for
-// each new one, as nvim's key tip is on every nvim start. A menu can show
-// one on purpose (`showHint`), seen or not, Tips on or off. The Tips
-// switch hides them all; Big tips, pane modals alone.
+// stays until it's answered or its fact goes (its `stays`, when it has
+// one). A hint with `repeat: "per-fact"` is seen per fact instead (each
+// fact's `key`): said again for each new one, as nvim's key tip is on
+// every nvim start. A menu can show one on purpose (`showHint`), seen or
+// not, Tips on or off. The Tips switch hides them all; Big tips, pane
+// modals alone.
 
 import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
@@ -63,6 +64,11 @@ export interface Hint {
    * Asked only while the hint is unseen and Tips are on, so a fact that
    * costs a request stops costing once it's been said. */
   fact(client: Client): Fact | null;
+  /** On screen, it stays while this holds of the fact it showed for, even
+   * when `fact` doesn't hold a moment (Arugula #2399: the hooks offer
+   * stays while its Claude Code runs without them, through a blink of its
+   * prompt). Unset: while `fact` holds. */
+  stays?(client: Client, f: Fact): boolean;
   /** One line: a pane modal's title. */
   copy(f: Fact): string;
   /** Its button (a pane modal's primary one). */
@@ -185,7 +191,7 @@ export function evaluate(client: Client, list: Hint[] = HINTS) {
     if (!client.state || (f.pane !== undefined && !client.info(f.pane)) || !mounted.has(placeOf(shown.hint, f))) shown = null;
   } else if (!seenReady() || !tipsOn() || !client.state || quiet()) shown = null;
   else if (shown) {
-    const fact = shown.hint.fact(client);
+    const fact = shown.hint.stays?.(client, shown.fact) ? shown.fact : shown.hint.fact(client);
     shown = fact && may(client, shown.hint, fact) ? { hint: shown.hint, fact } : null;
     // Another fact of a repeating hint: it's said anew, below.
     if (shown?.hint.repeat === "per-fact" && shown.fact.key !== was?.fact.key) shown = null;
