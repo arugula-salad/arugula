@@ -164,7 +164,8 @@
       b.click();
     }
   });
-  invoke("setup").then((s) => {
+  // Without its answer, the page as it was: start or install, and go on.
+  invoke("setup").catch(() => ({ first: false })).then((s) => {
     first = s.first;
     if (first) firstInstall(s.os);
     go();

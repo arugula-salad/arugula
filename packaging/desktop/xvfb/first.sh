@@ -8,6 +8,7 @@
 #   - once the daemon answers, it says Arugula is ready and stays there:
 #     the window doesn't move on by itself;
 #   - Next takes the window to Your work.
+# shellcheck disable=SC2329 # run through wait_for
 set -euo pipefail
 app=$1
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,7 +19,13 @@ cp "$here/systemctl" "$work/bin/systemctl"
 export PATH=$work/bin:$PATH
 pids=()
 failed=0
-trap 'kill "${pids[@]}" 2>/dev/null || true; systemctl --user stop arugulad.service || true; [ "$failed" = 0 ] || { echo "--- app"; tail -40 "$work/app.log"; echo "--- daemon"; tail -20 "$HOME/arugulad.log"; }' EXIT
+report() {
+  echo "--- app"; grep -v "watching the daemon" "$work/app.log" | tail -40
+  echo "--- daemon"; tail -20 "$HOME/arugulad.log" 2>&1
+  echo "--- what the page showed"; tail -3 "$work/labels" 2>&1
+  echo "--- installed"; ls -la "$HOME/.local/bin" "$HOME/.config/systemd/user" 2>&1
+}
+trap 'kill "${pids[@]}" 2>/dev/null || true; systemctl --user stop arugulad.service || true; [ "$failed" = 0 ] || report || true' EXIT
 
 ok() { echo "[first] ok: $1"; }
 bad() { echo "[first] FAIL: $1" >&2; failed=1; }
@@ -30,10 +37,12 @@ wait_for() {
   done
 }
 # The page shows LABEL, as AT-SPI sees it.
-shows() { "$here/click.py" --box arugula "$1" 2 >/dev/null 2>&1; }
-answers() {
-  python3 -c 'import sys, urllib.request; urllib.request.urlopen("http://127.0.0.1:7681/api/host", timeout=2)' 2>/dev/null
-}
+shows() { "$here/click.py" --box arugula "$1" 2 >/dev/null 2>>"$work/labels"; }
+# The page's text has every one of these.
+says() { "$here/says.py" arugula "$@" 2>>"$work/labels"; }
+# Something answers at the daemon's default address (without its token,
+# with a refusal).
+answers() { curl -s -o /dev/null -m 2 http://127.0.0.1:7681/api/host; }
 
 Xvfb :99 -screen 0 1280x900x24 -nolisten tcp >/dev/null 2>&1 &
 pids+=($!)
@@ -47,7 +56,7 @@ ARUGULA_NO_DAEMON_UPGRADE=1 RUST_LOG=arugulad=info WEBKIT_DISABLE_SANDBOX_THIS_I
   WEBKIT_DISABLE_COMPOSITING_MODE=1 LIBGL_ALWAYS_SOFTWARE=1 "$app" >"$work/app.log" 2>&1 &
 pids+=($!)
 
-if wait_for 90 shows arugulad && shows arugula; then
+if wait_for 90 says arugulad arugula "the daemon" "the command line"; then
   ok "the setup page names arugulad and arugula"
 else
   bad "the setup page doesn't name arugulad and arugula"
