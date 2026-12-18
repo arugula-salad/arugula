@@ -17,7 +17,7 @@ import { homes, movedHome, names, resolve, roomElsewhere, roomTitle, teamProject
 import { currentProject, entryPath, homeProject, type Entry } from "./current-project";
 import { slugIn } from "./paths";
 import { arrive, openingChat } from "./chat-nav";
-import { current, go, onRoute, pathOf, popCount, pushCount, useRoute, type Route } from "./router";
+import { current, go, loadedAt, onRoute, pathOf, popCount, pushCount, useRoute, type Route } from "./router";
 import { installStack } from "../shared/kit/frame/stack";
 import type { MachineAt } from "../shared/machine-paths";
 import { controlOrigin, session } from "./session";
@@ -320,8 +320,10 @@ function useFind(r: Route): string | null {
 }
 
 /** The app opened at `/` (not a step to it inside the page): it opens your
- * last project's Overview (Arugula #989, decision 4; #1617). */
-let reopening = location.pathname === "/" && location.search === "";
+ * last project's Overview (Arugula #989, decision 4; #1617). Not Projects'
+ * `/?back` that lands on the list: the list is where it asked for
+ * (Arugula #2394). */
+let reopening = loadedAt === "/";
 
 /** Keep where you are, per project (the switcher opens a project there);
  * and on opening the app, go to your last project's Overview once your prefs

@@ -47,6 +47,11 @@ export function forgetLastPage() {
   forgetCurrentProject();
 }
 
+/** The address this page was loaded at, before `/?back` below rewrites it:
+ * a bare `/` is the app opening, and Projects' way to the list isn't
+ * (Arugula #2394). */
+export const loadedAt = location.pathname + location.search;
+
 // `/?back` is the shell's Projects: on to where this browser last was, or the
 // list if nowhere. Before anything reads the route.
 if (location.pathname === "/" && new URLSearchParams(location.search).has("back")) {
