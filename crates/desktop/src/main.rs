@@ -14,7 +14,9 @@
 //!   `arugulad install`: the installed one if there is one (it restarts the
 //!   service), else the bundled one, which copies itself to `~/.local/bin`
 //!   and registers the launchd agent or systemd unit. The bundled CLI goes
-//!   to `~/.local/bin` too, unless an `arugula` is already installed.
+//!   to `~/.local/bin` too, unless an `arugula` is already installed. On a
+//!   first install the page says what it puts on the machine and why, and
+//!   stays up until Next (Arugula #2398).
 //! - **It never replaces a running daemon** (#392): the daemon updates
 //!   itself (its web notice's *Update now*, `arugulad update`), so the
 //!   app and the daemon release apart. The bundled `arugulad` is only for
@@ -1205,8 +1207,32 @@ fn daemon_status() -> String {
     }
 }
 
+/// What the setup page is for: a first install, which says what it puts on
+/// this machine and waits for Next (Arugula #2398), or a daemon that's only
+/// stopped, which goes on by itself. And the OS, for its words.
+#[derive(serde::Serialize)]
+struct Setup {
+    first: bool,
+    os: &'static str,
+}
+
 #[tauri::command]
-async fn retry(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), String> {
+fn setup() -> Setup {
+    // As `start_daemon` decides it; on a Mac, the app's launch agent
+    // registered already isn't a first install, linked into ~/.local/bin
+    // or not (an app outside Applications links nothing).
+    #[cfg(target_os = "macos")]
+    let agent = service::registered();
+    #[cfg(not(target_os = "macos"))]
+    let agent = false;
+    Setup { first: installed(&DAEMON).is_none() && bundled("arugulad").is_some() && !agent, os: std::env::consts::OS }
+}
+
+/// Start or install the daemon, then go to the window's home, unless
+/// `wait`: the first install's page stays up for its Next, which calls
+/// this again.
+#[tauri::command]
+async fn retry(app: AppHandle, window: tauri::WebviewWindow, wait: Option<bool>) -> Result<(), String> {
     let r = tauri::async_runtime::spawn_blocking(|| {
         ensure_daemon()?;
         // Answering now: does it speak a protocol this app does?
@@ -1217,6 +1243,9 @@ async fn retry(app: AppHandle, window: tauri::WebviewWindow) -> Result<(), Strin
     .map_err(|e| e.to_string())?;
     *STATUS.lock().unwrap() = r.clone().err().unwrap_or_default();
     r?;
+    if wait == Some(true) {
+        return Ok(());
+    }
     let to = tauri::async_runtime::spawn_blocking(move || home(&app)).await.map_err(|e| e.to_string())?;
     window.navigate(to).map_err(|e| e.to_string())
 }
@@ -1523,6 +1552,7 @@ fn main() {
     }
     let builder = builder.invoke_handler(tauri::generate_handler![
         daemon_status,
+        setup,
         retry,
         compat::compat,
         compat::compat_fix,

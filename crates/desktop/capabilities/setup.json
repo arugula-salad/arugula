@@ -8,6 +8,7 @@
   "local": true,
   "permissions": [
     "allow-daemon-status",
+    "allow-setup",
     "allow-retry",
     "allow-compat",
     "allow-compat-fix",
