@@ -185,10 +185,17 @@ export class AppSession implements MachineSource {
     return this.json(await this.send("/api/me/prefs", { credentials: "same-origin" }));
   }
 
-  /** Set some (`null` takes one back); the rest stay. */
-  async setPrefs(changes: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** Set some (`null` takes one back); the rest stay. `leaving`: as the
+   * page goes away, a `keepalive` request, which outlives it. */
+  async setPrefs(changes: Record<string, unknown>, leaving = false): Promise<Record<string, unknown>> {
     return this.json(
-      await this.send("/api/me/prefs", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(changes) }),
+      await this.send("/api/me/prefs", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(changes),
+        keepalive: leaving,
+      }),
     );
   }
 

@@ -126,7 +126,7 @@ session.subscribe(() => {
   const account = session.state === "ready" ? (session.me?.account ?? null) : null;
   if (!account || account === prefsFor) return;
   prefsFor = account;
-  setSeenBackend(accountBackend(() => appSession().prefs(), (changes) => appSession().setPrefs(changes)));
+  setSeenBackend(accountBackend(() => appSession().prefs(), (changes, leaving) => appSession().setPrefs(changes, leaving)));
   lendFrom(appSession());
 });
 render(

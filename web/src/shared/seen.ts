@@ -13,8 +13,9 @@ export type Prefs = Record<string, unknown>;
 
 export interface SeenBackend {
   load(): Promise<Prefs>;
-  /** Only the names changed: another tab's other names stay. */
-  save(changes: Prefs): Promise<unknown>;
+  /** Only the names changed: another tab's other names stay. `leaving`:
+   * the page is going away, so the write has to outlive it (Arugula #2376). */
+  save(changes: Prefs, leaving?: boolean): Promise<unknown>;
 }
 
 const KEY = "arugula.seen";
@@ -45,8 +46,8 @@ export function localBackend(storage: Pick<Storage, "getItem" | "setItem"> | nul
 }
 
 /** The account's, through control: `get` and `set` are its `/api/me/prefs`. */
-export function accountBackend(get: () => Promise<Prefs>, set: (changes: Prefs) => Promise<unknown>): SeenBackend {
-  return { load: get, save: set };
+export function accountBackend(get: () => Promise<Prefs>, set: (changes: Prefs, leaving: boolean) => Promise<unknown>): SeenBackend {
+  return { load: get, save: (changes, leaving = false) => set(changes, leaving) };
 }
 
 let backend: SeenBackend | null = null;
@@ -96,10 +97,19 @@ export function pref(k: string): unknown {
 
 /** Set one (or take it back with `null`): here at once, saved behind. */
 export function setPref(k: string, v: unknown) {
-  if (v === null) delete prefs[k];
-  else prefs[k] = v;
+  setPrefs({ [k]: v });
+}
+
+/** Set several in one save. `leaving`: the page is going away (`pagehide`),
+ * so it's sent as a request the browser finishes after the page has gone. */
+export function setPrefs(changes: Prefs, leaving = false) {
+  if (!Object.keys(changes).length) return;
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === null) delete prefs[k];
+    else prefs[k] = v;
+  }
   changed();
-  void backend?.save({ [k]: v }).catch(() => {});
+  void backend?.save(changes, leaving).catch(() => {});
 }
 
 /** Hint `id` was mentioned already, or we don't know yet. */

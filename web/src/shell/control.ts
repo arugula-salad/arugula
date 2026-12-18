@@ -1229,9 +1229,10 @@ export class ControlSession {
     return api<Record<string, unknown>>("/api/me/prefs");
   }
 
-  /** Set some (`null` takes one back); the rest stay. */
-  async setPrefs(changes: Record<string, unknown>) {
-    return api<Record<string, unknown>>("/api/me/prefs", changes);
+  /** Set some (`null` takes one back); the rest stay. `leaving`: as the
+   * page goes away, a `keepalive` request, which outlives it. */
+  async setPrefs(changes: Record<string, unknown>, leaving = false) {
+    return api<Record<string, unknown>>("/api/me/prefs", changes, leaving ? (p, init) => fetch(p, { ...init, keepalive: true }) : fetch);
   }
 
   /** What the service worker answers notifications to (M29), with

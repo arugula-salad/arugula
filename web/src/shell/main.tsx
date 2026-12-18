@@ -211,7 +211,7 @@ if (session) {
     // control's `chat` flag is on for it).
     if (session.phase === "ready" && session.account && seenAccount !== session.account) {
       seenAccount = session.account;
-      setSeenBackend(accountBackend(() => session.prefs(), (c) => session.setPrefs(c)));
+      setSeenBackend(accountBackend(() => session.prefs(), (c, leaving) => session.setPrefs(c, leaving)));
     }
     if (session.phase === "ready" && session.account) {
       const roster = session.teams.flatMap((t) => t.roster.members.filter((m) => m.account === session.account).map((m) => m.name));

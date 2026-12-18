@@ -3,9 +3,9 @@
 // its own project. Run with `node --experimental-strip-types`.
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { PROJECT_KEY, SETTLE_MS, savePlaces, keptPath, lastProject, notePane, notePlace, paneKey, paneOf, placeIn, placeKey, placeOf } from "../src/platform/places-kept.ts";
+import { PROJECT_KEY, SAVED_AT_KEY, SETTLE_MS, savePlaces, keptPath, lastProject, notePane, notePlace, paneKey, paneOf, placeIn, placeKey, placeOf } from "../src/platform/places-kept.ts";
 import { parse } from "../src/platform/paths.ts";
-import { pref, setSeenBackend } from "../src/shared/seen.ts";
+import { accountBackend, loadSeen, pref, setSeenBackend } from "../src/shared/seen.ts";
 
 const P = "prj_3e5d802cb4b08d43074df6c32f5344c1";
 const Q = "prj_00000000000000000000000000000001";
@@ -50,5 +50,43 @@ test("steps are kept once they settle, as the project and its place; leaving the
     assert.equal(pref(PROJECT_KEY), P);
   } finally {
     mock.timers.reset();
+  }
+});
+
+test("leaving the page saves what waits as one write that outlives it, and the next page here reads it until a later save (Arugula #2376)", async () => {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => void store.set(k, v), removeItem: (k) => void store.delete(k) };
+  const saves = [];
+  const fresh = async (hub) => {
+    setSeenBackend(accountBackend(async () => ({ ...hub }), async (changes, leaving) => void saves.push({ changes, leaving })));
+    await loadSeen();
+  };
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  try {
+    await fresh({ [PROJECT_KEY]: P, [SAVED_AT_KEY]: 500 });
+    notePlace(parse(`/p/${Q}/docs`), `/p/${Q}/docs`);
+    savePlaces(true);
+    assert.deepEqual(saves, [{ changes: { [PROJECT_KEY]: Q, [placeKey(Q)]: `/p/${Q}/docs`, [SAVED_AT_KEY]: 1000 }, leaving: true }]);
+    // Nothing waiting: nothing sent.
+    savePlaces(true);
+    assert.equal(saves.length, 1);
+    // The next page hears the hub before that save landed: what was left here wins.
+    await fresh({ [PROJECT_KEY]: P, [SAVED_AT_KEY]: 500 });
+    assert.equal(lastProject(), Q);
+    assert.equal(placeOf(Q), `/p/${Q}/docs`);
+    // Another device saved since: the hub's wins.
+    await fresh({ [PROJECT_KEY]: P, [SAVED_AT_KEY]: 2000 });
+    assert.equal(lastProject(), P);
+    // A step that settles is saved as the page goes on, and is newer than what was left.
+    await fresh({ [PROJECT_KEY]: P, [SAVED_AT_KEY]: 500 });
+    mock.timers.tick(1000);
+    notePlace(parse(`/p/${P}/boards`), `/p/${P}/boards`);
+    mock.timers.tick(SETTLE_MS);
+    assert.equal(saves.at(-1).leaving, false);
+    assert.equal(lastProject(), P);
+  } finally {
+    mock.timers.reset();
+    setSeenBackend(null);
+    delete globalThis.localStorage;
   }
 });
