@@ -278,6 +278,17 @@ test("a chief of staff leading its staff room by its project's id is found by it
   assert.deepEqual(theirs.peek.panes.map((p) => p.key), ["workstation:5"]);
 });
 
+test("a lead found by its title is that pane, not a neighbour in its tab group that asks or runs Claude Code (Arugula #2388)", () => {
+  const lead = { machine: "m_ws", machine_name: "workstation", session: "Chief of staff · prj_1" };
+  const group = { machine: "m_ws", session: { id: 8, name: "arugula" } };
+  const tui = pane("workstation", 2, { ...group, title: "Launch", agent: true, standing: "needs" });
+  const chief = pane("workstation", 5, { ...group, title: "Chief of staff · Launch crew", agent: true, standing: "quiet" });
+  const l = boardLead(lead, [tui, chief], null, hostOf, (id) => (id === "prj_1" ? "Launch crew" : undefined));
+  assert.equal(l.peek.lead.id, 5);
+  // Its tile is still its tab group's.
+  assert.deepEqual(l.peek.panes.map((p) => p.id), [2, 5]);
+});
+
 test("a lead's tab head says where it runs and whether it's awake: awake, idle, asleep on an offline machine or a paused Cloud workspace, or none (#1342)", () => {
   const panes = [pane("workstation", 1, { machine: "m_ws", session: { id: 3, name: "cos" }, standing: "working" })];
   const on = { name: "workstation", status: "online", state: "connected" };
