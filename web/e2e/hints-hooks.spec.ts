@@ -23,7 +23,7 @@ import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, panes, reset, type } from "./helpers";
+import { closeContexts, panes, reset, SLEEP, type } from "./helpers";
 import type { PaneId } from "../src/shared/proto";
 
 test.afterAll(closeContexts);
@@ -32,7 +32,7 @@ test.afterAll(closeContexts);
 let bin = "";
 test.beforeAll(() => {
   bin = mkdtempSync(join(tmpdir(), "arugula-e2e-hints-hooks-"));
-  for (const name of ["claude", "codex"]) symlinkSync("/bin/sleep", join(bin, name));
+  for (const name of ["claude", "codex"]) symlinkSync(SLEEP, join(bin, name));
 });
 test.afterAll(() => rmSync(bin, { recursive: true, force: true }));
 
@@ -66,13 +66,14 @@ async function start(page: Page, pane: PaneId, name: string) {
   await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.command ?? "", pane)).toContain(name);
 }
 
-/** It waits for an answer (a permission prompt), as the daemon says. */
-async function waits(page: Page, pane: PaneId) {
+/** It waits for an answer (a permission prompt), as the daemon says, or
+ * (`state`) it's at something else. */
+async function waits(page: Page, pane: PaneId, state = "needs_input") {
   await page.evaluate(
-    (p) => fetch(`/api/panes/${p}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "needs_input" }) }),
-    pane,
+    ([p, state]) => fetch(`/api/panes/${p}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }) }),
+    [pane, state] as const,
   );
-  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.attention, pane)).toBe("needs_input");
+  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.attention, pane)).toBe(state);
 }
 
 /** No hint comes while someone types in a pane: the daemon's `typing` holds
@@ -96,11 +97,29 @@ test("Claude Code waiting without hooks: Turn on adds them and says where, once"
   const chip = chipOf(page, pane);
   await expect(chip).toBeVisible(AFTER_TYPING);
   await expect(chip.locator(".hint-copy")).toHaveText("Answer these from anywhere");
+
+  // Arugula #2399: the daemon reads the prompt off Claude Code's screen, and
+  // a frame drawn in pieces can say it's working a moment. The chip stays
+  // through that, and through the prompt answered in the terminal: until
+  // it's answered here, or that Claude Code is gone.
+  await waits(page, pane, "working");
+  await page.waitForTimeout(500);
+  await expect(chip).toBeVisible();
+  await waits(page, pane, "idle");
+  await page.waitForTimeout(500);
+  await expect(chip).toBeVisible();
+  expect(await seen(page)).toBe(false);
+
   await chip.getByRole("button", { name: "Turn on" }).click();
   await expect(chip).toHaveCount(0);
   // The hooks alone: not the adapter, not the MCP server.
   await expect.poll(() => posted).toEqual(["/api/setup/hooks"]);
-  await expect(page.locator("#status")).toContainText("~/.claude/settings.json");
+  // Good news, in the pill's plain tone, not an error's red: what changed
+  // for the person first, the file it changed on hover.
+  const pill = page.locator("#status");
+  await expect(pill).toHaveText("Claude Code's prompts now come to cards here and on your phone.");
+  await expect(pill).toHaveClass("said");
+  await expect(pill).toHaveAttribute("title", SAID);
   expect(await seen(page)).toBe(true);
 
   // This Claude Code started before them: they apply from its next start,
@@ -120,6 +139,24 @@ test("Claude Code waiting without hooks: Turn on adds them and says where, once"
   await waits(page, again);
   await page.waitForTimeout(1000);
   await expect(chipOf(page, again)).toHaveCount(0);
+});
+
+test("it goes when its Claude Code does, and comes at the next prompt", async ({ page }) => {
+  await setUp(page);
+  await reset(page);
+  const [pane] = await panes(page);
+  await start(page, pane, "claude");
+  await waits(page, pane);
+  await expect(chipOf(page, pane)).toBeVisible(AFTER_TYPING);
+  // Claude Code quits (Ctrl-C, here sleep's): nothing to offer it for, and
+  // not answered, so it isn't seen.
+  await page.evaluate((p) => window.__arugula.client.api(`/api/panes/${p}/send`, { text: "\u0003" }), pane);
+  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.unhooked ?? false, pane)).toBe(false);
+  await expect(chipOf(page, pane)).toHaveCount(0);
+  expect(await seen(page)).toBe(false);
+  await start(page, pane, "claude");
+  await waits(page, pane);
+  await expect(chipOf(page, pane)).toBeVisible(AFTER_TYPING);
 });
 
 test("never on Codex; × puts it away for good", async ({ page }) => {

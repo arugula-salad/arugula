@@ -13,7 +13,7 @@ export function StatusPill({ client, errorsOnly }: { client: Client; errorsOnly?
   if (!text) return null;
   // Arugula #2370: a toast goes on a click too.
   return (
-    <div id="status" role="status" class={client.error ? (client.errorOk ? "said" : "error") : ""} onClick={client.error ? () => client.dismissToast() : undefined}>
+    <div id="status" role="status" class={client.error ? (client.errorOk ? "said" : "error") : ""} title={client.error ? (client.errorDetail ?? undefined) : undefined} onClick={client.error ? () => client.dismissToast() : undefined}>
       {text}
     </div>
   );

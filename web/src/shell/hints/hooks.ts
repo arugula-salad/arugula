@@ -108,6 +108,17 @@ export function claudeWaiting(client: Client): Fact | null {
   return null;
 }
 
+/** Arugula #2399: the offer, once on screen, stays while its pane's Claude
+ * Code still runs without the hooks, until it's answered: not only while
+ * the prompt waits. The daemon reads a prompt off Claude Code's screen, and
+ * a frame drawn in pieces can say it's working a moment, which took the
+ * chip away before it could be clicked. */
+export function claudeStillUnhooked(client: Client, f: Fact): boolean {
+  if (!owner(client) || knownOf(client).on !== false) return false;
+  for (const { id } of unhookedClaudes(client)) if (id === f.pane) return true;
+  return false;
+}
+
 export function claudeBeforeHooks(client: Client): Fact | null {
   if (!owner(client)) return null;
   const k = knownOf(client);

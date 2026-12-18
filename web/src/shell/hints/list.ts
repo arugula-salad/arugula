@@ -11,7 +11,7 @@ import { cdTyped } from "./cd";
 import { repoMoved } from "./changes";
 import { docOpen } from "./docs";
 import { editorStarted } from "./editor";
-import { claudeBeforeHooks, claudeWaiting } from "./hooks";
+import { claudeBeforeHooks, claudeStillUnhooked, claudeWaiting } from "./hooks";
 import { printedLink } from "./links";
 import { commandMarked } from "./marks";
 import { passkeyWanted } from "./passkeys";
@@ -29,12 +29,14 @@ import { smallTeam } from "./teams";
 export const HINTS: Hint[] = [
   {
     // Claude Code waits at a permission prompt in a terminal, without
-    // Arugula's hooks: they'd make it a card, here and on the phone. Seen
-    // once answered (Turn on or ×), so a prompt answered in the terminal
-    // before the chip was read offers it again at the next one.
+    // Arugula's hooks: they'd make it a card, here and on the phone. Once
+    // shown it stays while that Claude Code runs without them (#2399), and
+    // it's seen once answered (Turn on or ×), so a tab switch or a reload
+    // before then offers it again at the next prompt.
     id: "claude-hooks",
     place: "chip",
     fact: claudeWaiting,
+    stays: claudeStillUnhooked,
     copy: () => "Answer these from anywhere",
     action: { label: "Turn on", command: "hooks.turn-on" },
     seenOn: "answer",
