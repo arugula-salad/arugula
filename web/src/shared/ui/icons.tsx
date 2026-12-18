@@ -7,7 +7,7 @@
 // the callers move to the names, a number.
 //
 // The chevrons, check, close, expand, external link, command, copy, pencil,
-// star, reload, back arrow, trash, arrows, phone and microphone are Lucide's paths
+// star, reload, back arrow, trash, arrows, phone, microphone and lock are Lucide's paths
 // (https://lucide.dev, ISC licence; some derive from Feather, MIT; both
 // notices are in THIRD_PARTY.md), copied in and drawn at this file's stroke.
 
@@ -468,6 +468,14 @@ export const ExpandIcon = ({ size = "sm" }: Sized) => (
     <path d="m21 3-7 7" />
     <path d="m3 21 7-7" />
     <path d="M9 21H3v-6" />
+  </Svg>
+);
+
+/** Wants a sign-in: an MCP server of an agent's (Arugula #2392). */
+export const LockIcon = ({ size = "sm" }: Sized) => (
+  <Svg size={size}>
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
   </Svg>
 );
 

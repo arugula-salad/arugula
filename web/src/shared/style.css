@@ -1703,8 +1703,9 @@ button.att {
 
 /* #372: the issue a block or a session works on, and its board. */
 /* M44: a worn recipe (once a Managoat agent too): what it brought, and
- * what didn't come. */
-.agent-worn {
+ * what didn't come. Arugula #2392: MCP servers that need a sign-in. */
+.agent-worn,
+.agent-mcp-auth {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
@@ -1715,7 +1716,8 @@ button.att {
   font-size: var(--text-meta);
 }
 
-.agent-worn-as {
+.agent-worn-as,
+.agent-mcp-auth-name {
   font-weight: 600;
 }
 

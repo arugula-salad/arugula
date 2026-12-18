@@ -64,6 +64,7 @@ mod background;
 pub mod chant;
 pub mod conversations;
 mod link;
+mod mcp_auth;
 pub mod ops;
 #[cfg(test)]
 mod tests;
@@ -601,6 +602,17 @@ struct Inner {
     /// The kind of credential its last turn ran on, which it's started
     /// holding (else the box's last Claude turn's).
     hosted_auth: Option<hosted::Auth>,
+    /// Arugula #2392: its MCP servers as Claude Code last listed them (a
+    /// turn's `system/init`).
+    mcp_seen: Vec<mcp_auth::Server>,
+    /// Servers from your settings it reopened its session with to sign in
+    /// to them (their configs, so in memory only).
+    sign_in: Vec<Value>,
+    /// The ones asked for whose sign-in hasn't come back as a link yet.
+    signing: Vec<String>,
+    /// Sign in waits for the turn (and what it left running) to end: the
+    /// reopen starts Claude Code's query again.
+    sign_in_waiting: bool,
 }
 
 enum Msg {
@@ -831,6 +843,10 @@ impl Inner {
             let_go: false,
             heard_ms: None,
             opening: None,
+            mcp_seen: vec![],
+            sign_in: vec![],
+            signing: vec![],
+            sign_in_waiting: false,
             background: Default::default(),
             queue: VecDeque::new(),
             mention_turn: vec![],
@@ -953,6 +969,10 @@ impl Inner {
                 w.servers().iter().filter(|s| !list.iter().any(|o| o["name"] == s["name"])).cloned().collect();
             list.extend(extra);
         }
+        // Arugula #2392: a server from your settings it's signing in to.
+        let signing: Vec<Value> =
+            self.sign_in.iter().filter(|s| !list.iter().any(|o| o["name"] == s["name"])).cloned().collect();
+        list.extend(signing);
         // A hosted session's agent (only those have `run_as`) gets no
         // `/mcp`, which drives panes as the daemon: it gets the session
         // server, two tools for its project's issues, which says who is
@@ -1018,11 +1038,48 @@ impl Inner {
         json!({ "servers": servers, "arugula": arugula, "note": note })
     }
 
+    /// Arugula #2392: each MCP server that needs a sign-in, for the block's
+    /// strip: `needs` (Sign in), `after_turn` (asked for while it works),
+    /// `starting` (its session reopening), `open` (its link has come:
+    /// `url`, answered as `ask`) or `opened` (the link was opened; it
+    /// finishes when the server connects). A claude.ai connector signs in
+    /// on claude.ai (`claude_ai`), and an agent on a VM can't. `machine`
+    /// is where the sign-in page must be finished: its callback is on
+    /// localhost here.
+    fn mcp_auth(&self, ctx: &AgentCtx) -> Value {
+        let mut servers = vec![];
+        for s in self.mcp_seen.iter().filter(|s| s.status == "needs-auth") {
+            let ask = self.asks.iter().find(|a| Self::oauth_of(a) == Some(s.name.as_str()));
+            let (phase, url) = match ask {
+                Some(a) if a.ask.accepted => ("opened", a.ask.url.clone()),
+                Some(a) => ("open", a.ask.url.clone()),
+                None if self.signing.contains(&s.name) && self.sign_in_waiting => ("after_turn", None),
+                None if self.signing.contains(&s.name) => ("starting", None),
+                None => ("needs", None),
+            };
+            let claude_ai = s.source.as_deref() == Some("claudeai");
+            servers.push(json!({
+                "name": s.name,
+                "source": s.source,
+                "phase": phase,
+                "url": if claude_ai { Some(mcp_auth::CLAUDE_AI_CONNECTORS.to_owned()) } else { url },
+                "ask": ask.map(|a| &a.ask.id),
+                "claude_ai": claude_ai,
+                "why_not": (ctx.sprite.is_some() && !claude_ai).then_some("Its Claude Code runs on a VM, which a sign-in page can't call back to"),
+            }));
+        }
+        if servers.is_empty() {
+            return Value::Null;
+        }
+        json!({ "servers": servers, "machine": arugulad_base::hostname() })
+    }
+
     /// What never goes into the log or the transcript: a worn agent's
     /// secrets, and Arugula's own token where it went by reference.
     fn secrets(&self) -> Vec<String> {
         let mut out: Vec<String> = self.worn.as_ref().map(|w| w.secrets().to_vec()).unwrap_or_default();
         out.extend(self.token.clone());
+        out.extend(self.sign_in.iter().flat_map(mcp_auth::secrets_of));
         out
     }
 
@@ -1105,6 +1162,18 @@ impl Inner {
                 }
             }
             "queue_clear" => self.queue.clear(),
+            // Arugula #2392: Sign in on a server, now or after the turn.
+            "mcp_sign_in" if e["after_turn"] == true => {
+                let server = e["server"].as_str().unwrap_or("the server");
+                self.t.note(format!("Signs in to {server} after this turn{}", by_of(e)), at);
+            }
+            "mcp_sign_in" => {
+                let server = e["server"].as_str().unwrap_or("the server");
+                self.t.note(format!("Signing in to {server}{}", by_of(e)), at);
+            }
+            "mcp_sign_in_start" => {
+                self.t.note("Claude Code starts again on this conversation, with the server to sign in to", at);
+            }
             // #1455: the agent's turn ended but its prompt was never
             // answered, so it was let go (`session/cancel`).
             "let_go" => {
@@ -1181,6 +1250,8 @@ impl Inner {
             }
             "exit" | "stopped" | "restart" => {
                 self.background.clear();
+                self.signing.clear();
+                self.sign_in_waiting = false;
                 self.close_woken(at);
                 if self.prompt_id.is_some() {
                     self.interrupted = true;
@@ -1431,7 +1502,8 @@ impl Inner {
                 m["params"]["update"]["sessionUpdate"].as_str(),
                 Some("agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")
             );
-            if work || method != Some("session/update") {
+            // An SDK message (a turn's init) isn't the turn going on.
+            if work || !matches!(method, Some("session/update" | mcp_auth::SDK_MESSAGE)) {
                 self.stray_at = None;
             }
         }
@@ -1548,9 +1620,10 @@ impl Inner {
                         }
                         self.turn_error = result;
                         self.last_stop = Some(stop);
-                        // Requests the turn left open are moot.
+                        // Requests the turn left open are moot; a server's
+                        // sign-in isn't the turn's (Arugula #2392).
                         self.pending.clear();
-                        self.asks.clear();
+                        self.asks.retain(|a| Self::oauth_of(a).is_some());
                         fx.push(Effect::TurnEnded);
                     }
                     (Purpose::SetModel, None) if r["configOptions"].is_array() => {
@@ -1733,6 +1806,10 @@ impl Inner {
                     return fx;
                 }
                 let e = self.elicit(key, id, &m["params"], at);
+                // Arugula #2392: a server's sign-in link has come.
+                if let Some(server) = Self::oauth_of(&e) {
+                    self.signing.retain(|n| n != server);
+                }
                 self.asks.push(e);
             }
             // The agent withdrew a request of its own (after `session/cancel`).
@@ -1746,7 +1823,30 @@ impl Inner {
             }
             (None, Some("elicitation/complete")) => {
                 let done = m["params"]["elicitationId"].as_str();
+                // Arugula #2392: a sign-in's ends when its server connects.
+                let signed: Option<String> = self
+                    .asks
+                    .iter()
+                    .filter(|a| a.elicitation_id.is_some() && a.elicitation_id.as_deref() == done)
+                    .find_map(|a| Self::oauth_of(a).map(str::to_owned));
+                if let Some(name) = signed {
+                    for s in self.mcp_seen.iter_mut().filter(|s| s.name == name) {
+                        s.status = "connected".into();
+                    }
+                    self.t.note(format!("Signed in to {name}"), at);
+                }
                 self.asks.retain(|a| a.elicitation_id.is_none() || a.elicitation_id.as_deref() != done);
+            }
+            // Arugula #2392: Claude Code's MCP servers, at a turn's start.
+            (None, Some(mcp_auth::SDK_MESSAGE)) => {
+                if let Some(list) = mcp_auth::servers_of(m) {
+                    self.mcp_seen = list;
+                    // By now a sign-in that went has its link, or needs none;
+                    // one waiting for a turn to end still waits.
+                    if !self.sign_in_waiting {
+                        self.signing.clear();
+                    }
+                }
             }
             (Some(id), Some(method)) => fx.push(Effect::Unsupported(id.clone(), method.to_owned())),
             _ => {}
@@ -1794,6 +1894,13 @@ impl Inner {
         }
         ask.schema = Some(schema);
         Elicit { ask, rpc: rpc.clone(), elicitation_id: None }
+    }
+
+    /// The server an open ask signs in to: claude-agent-acp's MCP OAuth
+    /// link (Arugula #2392).
+    fn oauth_of(a: &Elicit) -> Option<&str> {
+        (a.ask.kind == AskKind::Url).then_some(())?;
+        mcp_auth::oauth_server(a.elicitation_id.as_deref(), &a.ask.message)
     }
 
     /// The question waiting for an answer (not a link already opened).
@@ -2071,6 +2178,8 @@ impl Inner {
         state["work"] = json!(self.cfg.work);
         // #836: the MCP servers it has, and whether Arugula's is one.
         state["mcp"] = self.mcp_report(ctx);
+        // Arugula #2392: the ones that want a sign-in, and how far each is.
+        state["mcp_auth"] = self.mcp_auth(ctx);
         state["worktree"] = json!(self.cfg.worktree.as_ref().map(|w| &w.path));
         // What it may switch to, and what it's on.
         let (models, model) = self.models();
@@ -2313,6 +2422,8 @@ impl Agent {
                         return;
                     }
                 };
+                // Arugula #2392: only an SDK message's MCP servers are kept.
+                let v = mcp_auth::trimmed(&v).unwrap_or(v);
                 // Logged before it's taken off the pipe, at the time it's
                 // taken at.
                 let at = now_ms();
@@ -2906,6 +3017,11 @@ async fn run(agent: Agent, mut rx: mpsc::UnboundedReceiver<Msg>) {
                         g.stray_at = None;
                         dirty |= let_go(&mut g);
                     }
+                    // Arugula #2392: a sign-in waiting on what it left running.
+                    if g.sign_in_waiting && sign_in_idle(&g) {
+                        start_sign_in(&ctx, &mut g);
+                        dirty = true;
+                    }
                     // #606: what it left running, checked on this host only.
                     if ctx.sprite.is_some() {
                         g.background.clear();
@@ -3080,6 +3196,9 @@ fn act(ctx: &AgentCtx, g: &mut Inner, f: Effect) {
                 let m = imported_meta(g).or_else(|| worn_meta(ctx, g)).or_else(|| launch_meta(ctx, g));
                 if let Some(m) = m {
                     p["_meta"] = m;
+                }
+                if says_mcp_status(g) {
+                    mcp_auth::ask_for_init(&mut p["_meta"]);
                 }
                 p
             };
@@ -3474,6 +3593,14 @@ fn new_session(ctx: &AgentCtx, g: &mut Inner, cwd: &str) {
         g.note(json!({ "e": "error", "message": "The agent it wears isn't put on yet: no session opened" }));
         return;
     }
+    let meta = session_meta(ctx, g);
+    let mcp = g.servers(ctx);
+    g.request("session/new", json!({ "cwd": cwd, "mcpServers": mcp, "_meta": meta }));
+}
+
+/// A new session's `_meta`: the agent's own, its brief appended to
+/// Claude's system prompt.
+fn session_meta(ctx: &AgentCtx, g: &Inner) -> Value {
     let mut meta = imported_meta(g)
         .or_else(|| worn_meta(ctx, g))
         .unwrap_or_else(|| g.cfg.def.launch(&ctx.home, ctx.sprite.is_some()).map(|l| l.meta).unwrap_or_default());
@@ -3497,8 +3624,48 @@ fn new_session(ctx: &AgentCtx, g: &mut Inner, cwd: &str) {
         let had = meta["systemPrompt"]["append"].as_str().map(|a| format!("{a}\n\n")).unwrap_or_default();
         meta["systemPrompt"]["append"] = json!(format!("{had}{b}"));
     }
+    if says_mcp_status(g) {
+        mcp_auth::ask_for_init(&mut meta);
+    }
+    meta
+}
+
+/// Arugula #2392: whether its agent says its MCP servers' status (Claude
+/// Code's `system/init`, through claude-agent-acp): not a chat's, which
+/// has none.
+fn says_mcp_status(g: &Inner) -> bool {
+    g.cfg.def.agent == Kind::Claude && !g.cfg.def.chat
+}
+
+/// Arugula #2392: nothing is running that reopening the session would cut
+/// off: no turn, no cycle it woke for, nothing it left running, and the
+/// session isn't opening.
+fn sign_in_idle(g: &Inner) -> bool {
+    g.status == Status::Ready
+        && g.prompt_id.is_none()
+        && g.autonomous_at.is_none()
+        && g.pending.is_empty()
+        && g.background.tasks.is_empty()
+        && g.link.is_some()
+        && g.cfg.session_id.is_some()
+        && !g
+            .ours
+            .values()
+            .any(|p| matches!(p, Purpose::Init | Purpose::New | Purpose::Load { .. } | Purpose::Resume | Purpose::Fork))
+}
+
+/// Arugula #2392: reopen the session on the same conversation with the
+/// servers to sign in to added: claude-agent-acp rebuilds its query, finds
+/// them needing a sign-in, and sends each one's link.
+fn start_sign_in(ctx: &AgentCtx, g: &mut Inner) {
+    g.sign_in_waiting = false;
+    let Some(sid) = g.cfg.session_id.clone() else { return };
+    let cwd = g.cfg.cwd.clone().unwrap_or_else(|| ctx.home.display().to_string());
+    let servers: Vec<String> = g.signing.clone();
+    g.note(json!({ "e": "mcp_sign_in_start", "servers": servers }));
+    let meta = session_meta(ctx, g);
     let mcp = g.servers(ctx);
-    g.request("session/new", json!({ "cwd": cwd, "mcpServers": mcp, "_meta": meta }));
+    g.request("session/resume", json!({ "sessionId": sid, "cwd": cwd, "mcpServers": mcp, "_meta": meta }));
 }
 
 /// #304: `CHANT_AGENT` for an agent started from a workspace member whose
@@ -3565,6 +3732,12 @@ fn let_go(g: &mut Inner) -> bool {
 /// block would wait on it for good. It goes when the cycle ends.
 fn send_next(ctx: &AgentCtx, g: &mut Inner) {
     if g.status != Status::Ready || g.prompt_id.is_some() || g.cfg.session_id.is_none() || g.autonomous_at.is_some() {
+        return;
+    }
+    // Arugula #2392: a sign-in that waited for the turn goes before the
+    // next prompt; its session's reopening sends that.
+    if g.sign_in_waiting && sign_in_idle(g) {
+        start_sign_in(ctx, g);
         return;
     }
     let Some(q) = g.queue.front().cloned() else { return };
@@ -4109,6 +4282,66 @@ impl Agent {
         Ok(json!({}))
     }
 
+    /// Arugula #2392: sign in to an MCP server of its that needs it, in
+    /// the person's browser: the session reopens with it (after the turn,
+    /// if one is running), and its link comes as the block's ask.
+    fn mcp_sign_in(&self, args: &Value, by: Option<&str>) -> Result<Value, String> {
+        let Some(name) = args["server"].as_str().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Err("mcp_sign_in takes a server".into());
+        };
+        let mut g = self.inner.lock().unwrap();
+        if !says_mcp_status(&g) {
+            return Err("only a Claude Code agent's MCP servers sign in from its block".into());
+        }
+        let Some(seen) = g.mcp_seen.iter().find(|s| s.name == name).cloned() else {
+            return Err(format!("{name} isn't one of its MCP servers"));
+        };
+        if seen.status != "needs-auth" {
+            return Err(format!("{name} doesn't need a sign-in (it's {})", seen.status));
+        }
+        if seen.source.as_deref() == Some("claudeai") {
+            return Err(format!(
+                "{name} is a claude.ai connector: sign in to it at {}",
+                mcp_auth::CLAUDE_AI_CONNECTORS
+            ));
+        }
+        if self.ctx.sprite.is_some() {
+            return Err("its Claude Code runs on a VM, which a sign-in page can't call back to".into());
+        }
+        let started = g.signing.iter().any(|n| n == name) || g.asks.iter().any(|a| Inner::oauth_of(a) == Some(name));
+        if started {
+            return Ok(json!({ "server": name, "after_turn": g.sign_in_waiting }));
+        }
+        // Where its Claude Code reads its settings: as its environment has
+        // it (the block's, else the daemon's).
+        let dir = g
+            .cfg
+            .def
+            .claude_config_dir
+            .clone()
+            .or_else(|| self.ctx.env.iter().rev().find(|(k, _)| k == defs::CLAUDE_CONFIG_DIR).map(|(_, v)| v.clone()))
+            .or_else(|| std::env::var(defs::CLAUDE_CONFIG_DIR).ok());
+        let file = mcp_auth::config_file(&self.ctx.home, dir.as_deref());
+        let server = mcp_auth::config(&file, g.cfg.cwd.as_deref(), name, seen.source.as_deref())?;
+        g.sign_in.retain(|s| s["name"] != name);
+        g.sign_in.push(server);
+        g.signing.push(name.to_owned());
+        let wait = g.sign_in_waiting || !sign_in_idle(&g);
+        let mut e = json!({ "e": "mcp_sign_in", "server": name, "after_turn": wait });
+        if let Some(by) = by {
+            e["by"] = json!(by);
+        }
+        g.note(e);
+        if wait {
+            g.sign_in_waiting = true;
+        } else {
+            start_sign_in(&self.ctx, &mut g);
+        }
+        drop(g);
+        self.changed();
+        Ok(json!({ "server": name, "after_turn": wait }))
+    }
+
     fn start(&self) -> Result<Value, String> {
         let mut g = self.inner.lock().unwrap();
         if g.link.is_some() && !matches!(g.status, Status::Exited | Status::Stopped) {
@@ -4231,6 +4464,7 @@ impl Block for Agent {
             }
             "start" | "resume" | "continue" => self.start(),
             "restart" => self.restart(by),
+            "mcp_sign_in" => self.mcp_sign_in(&args, by),
             "fork" => self.fork(),
             "forget" => {
                 let mut g = self.inner.lock().unwrap();

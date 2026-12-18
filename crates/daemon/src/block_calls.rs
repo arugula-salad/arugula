@@ -175,6 +175,8 @@ mod tests {
             ("fork", D),
             // Arugula #2289: its process stopped and started again, as `start` starts it.
             ("restart", "yyydn by"),
+            // Arugula #2392: the sign-in is kept in the owner's Claude Code.
+            ("mcp_sign_in", "yyynn by"),
             ("forget", W),
             ("set_title", W),
             ("set_work", W),

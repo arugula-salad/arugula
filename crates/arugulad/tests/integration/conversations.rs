@@ -239,7 +239,11 @@ fn a_conversation_opens_stopped_follows_and_continues() {
     let meta: Value = serde_json::from_str(last_reply(&d.state(id)).trim_start_matches("META ")).unwrap();
     assert_eq!(
         meta,
-        json!({ "claudeCode": { "options": { "settingSources": ["user", "project", "local"], "settings": { "disableAllHooks": true } } } })
+        json!({ "claudeCode": {
+            "options": { "settingSources": ["user", "project", "local"], "settings": { "disableAllHooks": true } },
+            // Arugula #2392: Claude Code's init, for its MCP servers' status.
+            "emitRawSDKMessages": [{ "type": "system", "subtype": "init" }],
+        } })
     );
     d.call(id, "send", json!({ "text": "model" }));
     d.wait(id, "idle");
