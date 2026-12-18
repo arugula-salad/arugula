@@ -2,7 +2,8 @@
 // iss_a2ad28a0f67e61e8fe081d8121e37c3e): on a machine with no account, a
 // pane that waited 5 minutes or more while the page was idle brings a
 // toast when they come back (a key, a click or a scroll: a pointer only
-// passing over isn't them, Arugula #2403), "This waited N min for you. Get this on your
+// passing over isn't them, Arugula #2403; a finished turn waited too),
+// "This waited N min for you. Get this on your
 // phone", whose Sign in is the one-click cloud join, then a QR code for the
 // phone; asked for at the machine, it turns typing from the phone on, and
 // a page the daemon refuses that from says how (Arugula #2320). Once a day at most, and never on a joined machine, where
@@ -76,12 +77,13 @@ async function openFresh(page: Page, joined = false) {
   await expect.poll(() => page.evaluate(() => window.__arugula.client.state?.panes.length ?? 0)).toBeGreaterThan(0);
 }
 
-/** A pane waits on the person from now: the daemon's clock. */
-async function waits(page: Page): Promise<number> {
+/** A pane waits on the person from now, at a prompt or (`done`) with its
+ * turn finished: the daemon's clock. */
+async function waits(page: Page, state: "needs_input" | "done" = "needs_input"): Promise<number> {
   const pane = await page.evaluate(() => window.__arugula.client.state!.panes[0].id);
-  const r = await fetch(`${base}/api/panes/${pane}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "needs_input" }) });
+  const r = await fetch(`${base}/api/panes/${pane}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }) });
   expect(r.ok).toBe(true);
-  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.attention, pane)).toBe("needs_input");
+  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.attention, pane)).toBe(state);
   return pane;
 }
 
@@ -204,6 +206,14 @@ test("a pointer passing over while they're away isn't them back: the window that
   // Back: 8 minutes since anyone clicked, typed or scrolled.
   await backAt(page, t + 8 * MIN);
   await expect(offer(page)).toContainText(/This waited [78] min for you/);
+});
+
+test("a finished turn waited for them too: Claude's turn ends done with the hooks on", async ({ page }) => {
+  await openFresh(page);
+  const t = Date.now();
+  await waits(page, "done");
+  await backAt(page, t + 7 * MIN);
+  await expect(offer(page)).toContainText(/This waited [67] min for you\. Get this on your phone/);
 });
 
 test("never on a joined machine", async ({ page }) => {
