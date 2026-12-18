@@ -1,12 +1,20 @@
 // The phone offer's fact (Arugula issue iss_a2ad28a0f67e61e8fe081d8121e37c3e,
-// the onboarding prototype's tab 4b): a pane sat at a prompt for 5 minutes
-// or more while the person was away (the window hidden or not focused, or
-// no key or pointer for 5 minutes), on a machine with no account. It's said
-// when they come back, once a day at most (its key is the day), and never
-// on a joined machine: there, the phone has it already.
+// the onboarding prototype's tab 4b): a pane sat at a prompt, or with its
+// turn finished, for 5 minutes or more while the person was away (the
+// window hidden or not focused, or no key, click or scroll for 5 minutes),
+// on a machine with no account. It's said when they come back, once a day
+// at most (its key is the day), and never on a joined machine: there, the
+// phone has it already.
+//
+// Arugula #2403: a pointer only passing over isn't someone back, since a
+// window that keeps its focus while they're elsewhere (an app in a VM, a
+// second screen) sees it whenever the mouse crosses it. And a finished turn
+// waited for them as much as a prompt: with Claude Code's hooks on, its
+// turn ends done, and stays so in a window that kept its focus until
+// someone looks again.
 
 import type { Client } from "../client";
-import type { PaneId } from "../../shared/proto";
+import type { PaneId, PaneInfo } from "../../shared/proto";
 import type { Fact } from "./index";
 import { factChanged } from "./facts";
 import { controlState, subscribeControlState } from "../ui/control-state";
@@ -16,6 +24,9 @@ export const AWAY_MS = 5 * 60 * 1000;
 /** When they stepped away (hidden, blurred), null while they're here. */
 let leftAt: number | null = null;
 let lastInput = Date.now();
+/** Waiting on them: it asks, or its turn (or command) finished. */
+const waitsOnThem = (p: PaneInfo) => p.attention === "needs_input" || p.attention === "done";
+
 /** When this page first saw each pane waiting, for one with no reason. */
 const waitingSince = new Map<PaneId, number>();
 /** What they came back to: the pane that waited longest while they were
@@ -32,7 +43,7 @@ const here = () => document.visibilityState === "visible" && document.hasFocus()
 
 function waiting(c: Client): { pane: PaneId; since: number }[] {
   const now = Date.now();
-  const panes = (c.state?.panes ?? []).filter((p) => p.attention === "needs_input");
+  const panes = (c.state?.panes ?? []).filter(waitsOnThem);
   for (const id of waitingSince.keys()) if (!panes.some((p) => p.id === id)) waitingSince.delete(id);
   return panes.map((p) => {
     if (!waitingSince.has(p.id)) waitingSince.set(p.id, now);
@@ -70,7 +81,7 @@ function away() {
 
 function watch() {
   watching = true;
-  for (const e of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(e, back, { capture: true, passive: true });
+  for (const e of ["keydown", "pointerdown", "wheel"]) addEventListener(e, back, { capture: true, passive: true });
   addEventListener("focus", back);
   addEventListener("blur", away);
   document.addEventListener("visibilitychange", () => (document.visibilityState === "visible" ? back() : away()));
