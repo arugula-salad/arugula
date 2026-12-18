@@ -128,6 +128,76 @@ fn debounce_waits_out_startup_and_spinner_gaps() {
 }
 
 #[test]
+fn debounce_holds_a_prompt_through_a_redraw() {
+    use AgentState::*;
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut d = Debounce::new(t0);
+    assert_eq!(d.see(at(1000), Some(Blocked)), Some(Blocked));
+    // One look while the dialog is redrawn (Arugula #2406): neither it nor
+    // the dialog back again is reported.
+    assert_eq!(d.see(at(2000), Some(Working)), None);
+    assert!(d.pending());
+    assert_eq!(d.see(at(2100), Some(Blocked)), None);
+    assert!(!d.pending());
+    assert_eq!(d.shown(), Some(Blocked));
+    // Answered: working held over three looks 100 ms apart is reported.
+    assert_eq!(d.see(at(3000), Some(Working)), None);
+    assert_eq!(d.see(at(3100), Some(Working)), None);
+    assert_eq!(d.see(at(3200), Some(Working)), Some(Working));
+    assert!(!d.pending());
+    // Blocked from working, and working from idle, show at once.
+    assert_eq!(d.see(at(4000), Some(Blocked)), Some(Blocked));
+    // Answered, looked at rarely: working held past the cap settles it.
+    assert_eq!(d.see(at(5000), Some(Working)), None);
+    assert_eq!(d.see(at(5700), Some(Working)), Some(Working));
+    assert_eq!(d.see(at(6000), Some(Idle)), None);
+    assert_eq!(d.see(at(6100), Some(Idle)), None);
+    assert_eq!(d.see(at(6200), Some(Idle)), Some(Idle));
+    assert_eq!(d.see(at(6300), Some(Working)), Some(Working));
+    // Left for one thing, then another: each has to be held on its own.
+    assert_eq!(d.see(at(7000), Some(Blocked)), Some(Blocked));
+    assert_eq!(d.see(at(7100), Some(Working)), None);
+    assert_eq!(d.see(at(7200), Some(Working)), None);
+    assert_eq!(d.see(at(7300), Some(Idle)), None);
+    assert_eq!(d.see(at(7400), Some(Idle)), None);
+    assert_eq!(d.see(at(7500), Some(Idle)), Some(Idle));
+}
+
+#[test]
+fn debounce_reports_the_next_prompt_after_an_answer() {
+    use AgentState::*;
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut d = Debounce::new(t0);
+    assert_eq!(d.see(at(1000), Some(Blocked)), Some(Blocked));
+    // Answered, and the next prompt up with nothing between (Arugula
+    // #2407): it's reported again once it holds.
+    d.answered();
+    assert!(d.pending());
+    assert_eq!(d.see(at(2000), Some(Blocked)), None);
+    assert_eq!(d.see(at(2100), Some(Blocked)), None);
+    assert_eq!(d.see(at(2200), Some(Blocked)), Some(Blocked));
+    assert!(!d.pending());
+    // ...and only once.
+    assert_eq!(d.see(at(2300), Some(Blocked)), None);
+    // Answered, working for 21 ms, the next prompt: an answer cleared Needs
+    // you already, so working shows at once, and blocked after it.
+    d.answered();
+    assert_eq!(d.see(at(3000), Some(Working)), Some(Working));
+    assert_eq!(d.see(at(3021), Some(Blocked)), Some(Blocked));
+    // Answered, the old prompt looked at once more before it went: that
+    // isn't held, so it isn't reported.
+    d.answered();
+    assert_eq!(d.see(at(4000), Some(Blocked)), None);
+    assert_eq!(d.see(at(4010), Some(Working)), Some(Working));
+    // Answering anything but a prompt changes nothing.
+    d.answered();
+    assert!(!d.pending());
+    assert_eq!(d.see(at(5000), Some(Working)), None);
+}
+
+#[test]
 fn what_it_drew_during_the_grace_period_is_still_read() {
     // A dialog drawn at once, then nothing more printed: it wants a look
     // after the grace period, whenever that comes.
@@ -150,6 +220,12 @@ fn cast(name: &str) -> (u16, u16, Vec<(f64, String, String)>) {
     (header["width"].as_u64().unwrap() as u16, header["height"].as_u64().unwrap() as u16, events)
 }
 
+/// A recording's resize ("r"), `COLSxROWS`.
+fn resize(e: &mut GhosttyEngine, size: &str) {
+    let (cols, rows) = size.split_once('x').unwrap();
+    e.resize(cols.parse().unwrap(), rows.parse().unwrap());
+}
+
 /// Plays a recording through a terminal and reads the screen at each of
 /// its markers, which say what the screen showed when it was recorded.
 fn markers(agent_id: &str, name: &str) -> Vec<(f64, AgentState, Option<AgentState>)> {
@@ -159,6 +235,7 @@ fn markers(agent_id: &str, name: &str) -> Vec<(f64, AgentState, Option<AgentStat
     for (t, kind, text) in events {
         match kind.as_str() {
             "o" => e.feed(text.as_bytes()),
+            "r" => resize(&mut e, &text),
             "m" => {
                 let want = match text.as_str() {
                     "working" => AgentState::Working,
@@ -184,6 +261,69 @@ fn a_recorded_claude_code_session() {
     assert!(seen.len() >= 12, "{seen:?}");
     for (t, want, got) in &seen {
         assert_eq!(Some(*want), *got, "at {t}s: {seen:?}");
+    }
+}
+
+#[test]
+fn a_recorded_claude_code_prompt_redrawn() {
+    // Real Claude Code 2.1.352 (`record.py claude_prompt_redraw`): at a
+    // permission prompt, its window resized three times, then answered.
+    let seen = markers("claude", "claude_prompt_redraw");
+    assert!(seen.len() >= 8, "{seen:?}");
+    for (t, want, got) in &seen {
+        assert_eq!(Some(*want), *got, "at {t}s: {seen:?}");
+    }
+}
+
+#[test]
+fn a_recorded_claude_code_asking_twice() {
+    // Real Claude Code 2.1.352 (`record.py claude_two_prompts`): two
+    // commands at once, so answering the first prompt puts the second up
+    // 21 ms later, its spinner title between (Arugula #2407).
+    let seen = markers("claude", "claude_two_prompts");
+    assert!(seen.len() >= 6, "{seen:?}");
+    for (t, want, got) in &seen {
+        assert_eq!(Some(*want), *got, "at {t}s: {seen:?}");
+    }
+}
+
+#[test]
+fn a_dialog_looked_at_mid_redraw_is_still_blocked() {
+    use AgentState::*;
+    // Arugula #2406: the first resize in `claude_prompt_redraw`, cut where
+    // Claude Code has erased its screen and not yet drawn it again, as a
+    // look between two reads would see it.
+    let (cols, rows, events) = cast("claude_prompt_redraw");
+    let first = events.iter().position(|(_, kind, _)| kind == "r").unwrap();
+    let mut e = GhosttyEngine::new(cols, rows);
+    for (_, kind, text) in &events[..first] {
+        if kind == "o" {
+            e.feed(text.as_bytes());
+        }
+    }
+    assert_eq!(state("claude", &e).map(|s| (s.0, s.1)), Some((Blocked, "permission_prompt")));
+    resize(&mut e, &events[first].2);
+    let redraw = &events[first + 1].2;
+    assert!(redraw.starts_with("\x1b[1D\x1b[6B\x1b[H\x1b[2K"), "{redraw:?}");
+    // Its first 199 bytes erase every line.
+    let (erased, rest) = redraw.split_at(199);
+    e.feed(erased.as_bytes());
+    let cut = agent("claude").unwrap().detect(&e.title(), &e.screen_lines());
+    assert_eq!(cut.as_ref().map(|d| (d.state, d.rule)), Some((Idle, "title_idle")), "{:?}", e.screen_lines());
+    // Had its title been a spinner then, the cut would read working.
+    let spinner = agent("claude").unwrap().detect("◑ Touch made-by-claude.txt", &e.screen_lines());
+    assert_eq!(spinner.map(|d| (d.state, d.rule)), Some((Working, "title_spinner")));
+    e.feed(rest.as_bytes());
+    assert_eq!(state("claude", &e).map(|s| (s.0, s.1)), Some((Blocked, "permission_prompt")));
+    // Neither cut, looked at a moment before the whole frame, is reported.
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    for cut in [Idle, Working] {
+        let mut d = Debounce::new(t0);
+        assert_eq!(d.see(at(2000), Some(Blocked)), Some(Blocked));
+        assert_eq!(d.see(at(5000), Some(cut)), None);
+        assert_eq!(d.see(at(5005), Some(Blocked)), None);
+        assert_eq!(d.shown(), Some(Blocked));
     }
 }
 

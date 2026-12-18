@@ -558,8 +558,15 @@ sessions, played back in a pane with their timing.
 
 Recordings live in `crates/vt/fixtures/agents/*.cast`: asciicast v2, a
 JSON header line and then `[seconds, kind, text]` events, where `o` is
-output, `i` is what was typed, and `m` is a marker naming the state the
-screen shows at that point (`working`, `blocked`, `idle`).
+output, `i` is what was typed, `r` is the window resized (`70x24`), and `m`
+is a marker naming the state the screen shows at that point (`working`,
+`blocked`, `idle`). `record.py claude_prompt_redraw` resizes Claude Code
+three times at a permission prompt (Arugula #2406); the replay agent
+passes resizes over, as it can't resize its pane. `record.py
+claude_two_prompts` has it run two commands at once, so answering the
+first prompt puts the second straight up (Arugula #2407);
+`agent_screens.rs` plays it as recorded, and again with nothing working
+between the two.
 `record.py claude_turn` makes one from the real `claude` (it needs
 `pip install pyte`): a pty at 80x24, a new scratch git repo under `/tmp`,
 none of your settings or hooks (`--setting-sources project`), an

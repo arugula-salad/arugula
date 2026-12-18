@@ -1821,6 +1821,11 @@ impl Daemon {
         }
         if turn {
             self.turn_typed.insert(pane);
+            // Typed at a prompt read off its screen: the next prompt there
+            // wants you again, even straight after this one (#2407).
+            if self.screen.get(&pane) == Some(&AgentState::Blocked) {
+                p.answered();
+            }
         }
         // A question open beside it still wants an answer (typing in Claude
         // Code's prompt box doesn't answer it), and so does a prompt on the

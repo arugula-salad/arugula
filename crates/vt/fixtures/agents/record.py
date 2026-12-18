@@ -2,13 +2,15 @@
 """Record an agent's terminal session for the replay agent (`replay.py`).
 
     record.py claude_turn [OUT_DIR]     run the real `claude` and record it
+    record.py claude_prompt_redraw      the same, resized at a permission prompt
+    record.py claude_two_prompts        the same, two permission prompts back to back
     record.py codex_turn [OUT_DIR]      synthesize Codex from ../screens
 
 Writes OUT_DIR/<name>.cast (default: next to this file): asciicast v2, a
 JSON header line and then `[seconds, kind, text]` events. Kind "o" is
-output, "i" is what was typed, and "m" is a marker naming the state the
-screen shows at that moment (`working`, `blocked`, `idle`), which the tests
-check detection against.
+output, "i" is what was typed, "r" is the window resized ("70x24"), and
+"m" is a marker naming the state the screen shows at that moment
+(`working`, `blocked`, `idle`), which the tests check detection against.
 
 A recorded session runs the real agent in a pty at 80x24, in a new scratch
 git repo under /tmp (shown as ~/src/demo), typing what the scenario says once the screen (drawn by
@@ -29,7 +31,7 @@ COLS, ROWS = 80, 24
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # Each step: ("expect", regex, marker or None, timeout), ("type", text),
-# ("sleep", seconds).
+# ("sleep", seconds), ("resize", cols, rows).
 SCENARIOS = {
     # Claude Code from a fresh folder: trust it; ask for a command, approve
     # it, wait through it, look at the transcript view; again, with the
@@ -70,6 +72,67 @@ SCENARIOS = {
             ("expect", r"(?i)showing detailed transcript", "working", 10),
             ("sleep", 1.0),
             ("type", "\x0f"),
+            ("expect", r"\? for shortcuts", "idle", 90),
+            ("sleep", 1.0),
+        ],
+    ),
+    # Two permission prompts back to back (Arugula #2407): two commands
+    # run at once, so answering the first puts the second straight up,
+    # with nothing working between them.
+    "claude_two_prompts": dict(
+        cmd=["claude", "--model", "haiku", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "default"],
+        steps=[
+            ("expect", r"trust this folder", "blocked", 30),
+            ("sleep", 0.5),
+            ("type", "\x1b[B"),
+            ("sleep", 0.3),
+            ("type", "\r"),
+            ("expect", r"\? for shortcuts", "idle", 30),
+            ("sleep", 1.0),
+            ("type", "In one message, run these two shell commands in parallel: touch first.txt, and touch second.txt"),
+            ("sleep", 0.5),
+            ("type", "\r"),
+            ("expect", r"esc to interrupt", "working", 30),
+            ("expect", r"touch (first|second)\.txt[\s\S]*Do you want to proceed\?", "blocked", 90),
+            ("sleep", 1.0),
+            ("type", "\r"),
+            ("sleep", 1.5),
+            ("expect", r"Do you want to proceed\?", "blocked", 30),
+            ("sleep", 1.0),
+            ("type", "\r"),
+            ("expect", r"\? for shortcuts", "idle", 90),
+            ("sleep", 1.0),
+        ],
+    ),
+    # Claude Code at a permission prompt, its window resized under it
+    # (Arugula #2406): it redraws the dialog, and a look mid-redraw can
+    # miss it. Then the prompt is answered. Claude Code 2.1.352 starts in
+    # auto mode, which wouldn't ask.
+    "claude_prompt_redraw": dict(
+        cmd=["claude", "--model", "haiku", "--setting-sources", "project", "--strict-mcp-config", "--permission-mode", "default"],
+        steps=[
+            ("expect", r"trust this folder", "blocked", 30),
+            ("sleep", 0.5),
+            ("type", "\x1b[B"),
+            ("sleep", 0.3),
+            ("type", "\r"),
+            ("expect", r"\? for shortcuts", "idle", 30),
+            ("sleep", 1.0),
+            ("type", "Run this shell command: sleep 3 && touch made-by-claude.txt\r"),
+            ("expect", r"esc to interrupt", "working", 30),
+            ("expect", r"Do you want to proceed\?", "blocked", 90),
+            ("sleep", 1.0),
+            ("resize", 70, 24),
+            ("sleep", 1.0),
+            ("expect", r"Do you want to proceed\?", "blocked", 10),
+            ("resize", 90, 30),
+            ("sleep", 1.0),
+            ("expect", r"Do you want to proceed\?", "blocked", 10),
+            ("resize", 80, 24),
+            ("sleep", 1.0),
+            ("expect", r"Do you want to proceed\?", "blocked", 10),
+            ("type", "\r"),
+            ("expect", r"esc to interrupt", "working", 30),
             ("expect", r"\? for shortcuts", "idle", 90),
             ("sleep", 1.0),
         ],
@@ -140,6 +203,12 @@ class Session:
             self.pump(0.3)
             self.events.append([self.at(), "m", marker])
 
+    def resize(self, cols, rows):
+        # The kernel sends the agent SIGWINCH.
+        self.events.append([self.at(), "r", f"{cols}x{rows}"])
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.screen.resize(rows, cols)
+
     def type(self, text):
         self.events.append([self.at(), "i", text])
         os.write(self.fd, text.encode())
@@ -193,6 +262,8 @@ def record(name):
                     s.type(text)
                 case ("sleep", secs):
                     s.pump(secs)
+                case ("resize", cols, rows):
+                    s.resize(cols, rows)
     finally:
         s.close()
         shutil.rmtree(top, ignore_errors=True)

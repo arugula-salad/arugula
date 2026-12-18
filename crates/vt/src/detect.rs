@@ -389,16 +389,21 @@ impl Agent {
 /// How long after an agent starts the screen isn't believed: it draws its
 /// banner and dialogs in pieces.
 pub const GRACE: Duration = Duration::from_millis(1000);
-/// Seeing it idle this many times...
+/// Seeing a change it holds back (to idle, or away from blocked) this many
+/// times...
 const CONFIRMS: u8 = 3;
 /// ...this far apart...
 const CONFIRM_GAP: Duration = Duration::from_millis(100);
 /// ...or for this long, settles it: a gap between spinner frames isn't the
-/// end of a turn.
+/// end of a turn, and a look that lands while a dialog is redrawn isn't its
+/// answer.
 const CONFIRM_CAP: Duration = Duration::from_millis(700);
 
 /// Turns what the screen shows, read over and over, into changes worth
-/// reporting: working and blocked at once, idle once it's held.
+/// reporting: working and blocked at once, idle once it's held, and leaving
+/// blocked once that's held too (Arugula #2406). A dialog's redraw, a resize
+/// say, can be looked at half drawn; that isn't its answer. Once someone
+/// answers a prompt it reported, the next one counts as new (#2407).
 #[derive(Debug)]
 pub struct Debounce {
     started: Instant,
@@ -406,13 +411,18 @@ pub struct Debounce {
     /// it (a dialog the agent opens with, then waits on) has been seen.
     looked: bool,
     shown: Option<AgentState>,
-    /// Idle, seen this many times, first and last when.
-    idle: Option<(u8, Instant, Instant)>,
+    /// A change it waits to see held: the state, seen this many times,
+    /// first and last when.
+    held: Option<(AgentState, u8, Instant, Instant)>,
+    /// The prompt it reported was answered (Arugula #2407): a prompt seen
+    /// now, the next one or the same one still up, is reported again once
+    /// it holds, and working at once.
+    answered: bool,
 }
 
 impl Debounce {
     pub fn new(now: Instant) -> Self {
-        Self { started: now, looked: false, shown: None, idle: None }
+        Self { started: now, looked: false, shown: None, held: None, answered: false }
     }
 
     /// The state last reported.
@@ -421,9 +431,19 @@ impl Debounce {
     }
 
     /// Whether it wants another look soon (it hasn't looked since its grace
-    /// period, or it's waiting to confirm idle).
+    /// period, or it's waiting to confirm a change or see past an answer).
     pub fn pending(&self) -> bool {
-        !self.looked || self.idle.is_some()
+        !self.looked || self.held.is_some() || self.answered
+    }
+
+    /// Someone answered the prompt it reported (typed at it), and the agent
+    /// has drawn since. With two prompts back to back the screen never
+    /// leaves blocked, so without this the second would never be reported.
+    pub fn answered(&mut self) {
+        if self.shown == Some(Blocked) {
+            self.answered = true;
+            self.held = None;
+        }
     }
 
     /// What the screen shows at `now` (`None`: can't tell). Returns the new
@@ -434,25 +454,36 @@ impl Debounce {
         }
         self.looked = true;
         let Some(seen) = seen else {
-            self.idle = None;
+            self.held = None;
             return None;
         };
-        if Some(seen) == self.shown {
-            self.idle = None;
+        if Some(seen) == self.shown && !self.answered {
+            self.held = None;
             return None;
         }
-        if seen == Idle && self.shown.is_some() {
-            let (n, first, last) = match self.idle {
-                None => (1, now, now),
-                Some((n, first, last)) if now.duration_since(last) >= CONFIRM_GAP => (n + 1, first, now),
-                Some(x) => x,
+        let hold = match self.shown {
+            // Answered: Needs you was cleared already, so working can't
+            // blink it.
+            Some(Blocked) => !(self.answered && seen == Working),
+            Some(_) => seen == Idle,
+            None => false,
+        };
+        if hold {
+            let (n, first, last) = match self.held {
+                Some((s, n, first, last)) if s == seen && now.duration_since(last) >= CONFIRM_GAP => {
+                    (n + 1, first, now)
+                }
+                Some((s, n, first, last)) if s == seen => (n, first, last),
+                // Nothing held, or something else: start again.
+                _ => (1, now, now),
             };
             if n < CONFIRMS && now.duration_since(first) < CONFIRM_CAP {
-                self.idle = Some((n, first, last));
+                self.held = Some((seen, n, first, last));
                 return None;
             }
         }
-        self.idle = None;
+        self.held = None;
+        self.answered = false;
         self.shown = Some(seen);
         Some(seen)
     }
