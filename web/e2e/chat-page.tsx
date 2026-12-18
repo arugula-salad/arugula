@@ -12,7 +12,7 @@ import "../src/shared/frame.css";
 import "../src/platform/platform.css";
 import "../src/shared/fields.css";
 import "../src/shared/buttons.css";
-import { PlatformApiContext } from "../src/shared/platform-api";
+import { PlatformApiContext, type PlatformApi } from "../src/shared/platform-api";
 import { MenuLayer, PromptLayer } from "../src/shared/ui/menu";
 import { apply as applyAppearance } from "../src/shared/appearance";
 import { AppearanceLayer } from "../src/shared/ui/appearance";
@@ -303,6 +303,9 @@ const messages: Record<string, ChatMessage[]> = {
     }),
   ],
 };
+// A spec's own messages, by room, after the room's (`window.__fxMore`, set
+// before the page loads): a failed turn's line (Arugula #2365).
+for (const [r, more] of Object.entries(window.__fxMore ?? {})) (messages[r] ??= []).push(...more.map((m) => msg(m.seq, m.name, m.text, m.more)));
 
 let sidebar: unknown = { starred: [], sections: [], collapsed: [], sorts: {} };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -535,6 +538,12 @@ declare global {
     __fxGuided?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
     /** Control's answer to the Inbox's routes: GET (a project's, or all) and POST (an answer). */
     __fxInbox?: (method: string, path: string, body: unknown) => Promise<[number, unknown]>;
+    /** A spec's own messages, by room (Arugula #2365). */
+    __fxMore?: Record<string, { seq: number; name: string; text: string; more?: Partial<ChatMessage> }[]>;
+    /** The reader's machines this page opens shells on (Arugula #2365): a new
+     * shell records what it was asked and is pane 60, and a pane opened is
+     * recorded. None: a page with no machines. */
+    __fxShells?: { machines: { machine: string; name: string }[]; started: { machine: string; typed: string | null }[]; opened: { machine: string; pane: string }[] };
   }
 }
 // The replies to Launch: engineering's post in #agents.
@@ -554,7 +563,21 @@ const replies: Record<string, ChatMessage[]> = {
 // The chief of staff's state: none until the spec says, as a page with no machines.
 let chief: ChiefLive | undefined;
 const chiefHeard = new Set<() => void>();
-const api = { ...platformApi, chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief } };
+const shells = window.__fxShells;
+const api: PlatformApi = {
+  ...platformApi,
+  chiefLive: { watch: (fn: () => void) => (chiefHeard.add(fn), () => void chiefHeard.delete(fn)), of: () => chief },
+  ...(shells
+    ? {
+        machinePanes: {
+          watch: () => () => {},
+          list: () => shells.machines.map((m) => ({ ...m, panes: [] })),
+          newShell: async (machine: string, _place?: string, typed?: string) => (shells.started.push({ machine, typed: typed ?? null }), 60),
+        },
+        goToPane: (machine: string, pane: string) => void shells.opened.push({ machine, pane }),
+      }
+    : {}),
+};
 const setChief = (live: ChiefLive | undefined) => ((chief = live), chiefHeard.forEach((fn) => fn()));
 window.__fx = { chat, rooms, boards: boardList, replies, posted: [], proposed: [], layouts: {}, layoutsPosted: [], chief: setChief, live };
 

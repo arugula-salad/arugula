@@ -54,6 +54,7 @@ import { CallSummaryBody } from "./call-summary";
 import { CallItemMessage } from "./call-item";
 import { answerVia, SaidAvatar, SaidHead, saidOf, SessionCardMessage, sessionOf } from "./session-card";
 import { dmLabel } from "./members";
+import { SignIn } from "./sign-in";
 import { handled } from "./escape";
 import { savedAnchor, useAnchor } from "./use-anchor";
 import { ArrowIcon, BookmarkIcon, CloseIcon, IconButton, MachineIcon, Mark, MoreIcon, QuotePaneIcon, ReactIcon, SendIcon, ThreadIcon } from "../ui/icons";
@@ -844,7 +845,8 @@ export function RoomMessage({
         <PinnedMark m={m} />
         <MessageFiles files={m.files} />
         {!editing && m.text && !m.summary && <MessagePreviews room={room.id} about={room.target} seq={m.seq} text={m.text} mine={owned} linked={linked} />}
-        {m.pane && <PaneChip pane={m.pane} quote={m.quote} />}
+        {m.pane && <SignIn m={m} />}
+        {m.pane && <PaneChip pane={m.pane} quote={m.quote} own={m.agent?.machine === m.pane.machine} />}
         {!m.pane && m.quote && (
           <div class="thread-quote">
             <pre>{m.quote}</pre>
@@ -951,8 +953,9 @@ function EditBox({ text: start, done }: { text: string; done: (t: string | null)
 }
 
 /** The pane a message names, with its quote: opens it where the reader
- * may (control says), else shows only what was quoted. */
-function PaneChip({ pane, quote }: { pane: NonNullable<ChatMessage["pane"]>; quote: string | null }) {
+ * may (control says), else shows only what was quoted. `own`: an agent's
+ * post about a pane on its own machine, which was up to post it. */
+function PaneChip({ pane, quote, own }: { pane: NonNullable<ChatMessage["pane"]>; quote: string | null; own: boolean }) {
   const api = usePlatformApi();
   useSubscribe((fn) => api.subscribe(fn));
   const where = `%${pane.pane} on ${pane.machine_name || "a machine"}`;
@@ -965,7 +968,10 @@ function PaneChip({ pane, quote }: { pane: NonNullable<ChatMessage["pane"]>; quo
         ↳ {where}
       </span>
       {!pane.opens && <span class="dim"> · not a pane you can open</span>}
-      {asleep && <span class="chat-pane-asleep"> · asleep</span>}
+      {/* Not on its own machine's agent's post (Arugula #2365): beside a
+          turn that failed, "asleep" reads as the cause. Still dimmed, and its
+          hover says so. */}
+      {asleep && !own && <span class="chat-pane-asleep"> · asleep</span>}
     </span>
   );
   if (!pane.opens) {

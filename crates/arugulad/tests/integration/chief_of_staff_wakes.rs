@@ -263,12 +263,15 @@ fn a_chief_of_staff_back_from_away_wakes_once_for_everything_kept() {
 
 /// Arugula #1822: the chief of staff can't answer its person's staff post
 /// (its turn fails on a billing error): the staff room gets one line that
-/// says so and opens its pane, as the session's own so it isn't told it.
+/// says so in plain words, naming the machine control's directory calls
+/// it (Arugula #2365), and opens its pane, as the session's own so it
+/// isn't told it.
 /// The streak's next failure says nothing; after a turn that ends well, the
 /// next failure says so again.
 #[test]
 fn a_chief_of_staff_that_cant_answer_says_so_once_in_its_staff_room() {
     let (_rt, f, d, block, sessions) = boot("cosbroke");
+    *f.directory.lock().unwrap() = json!([{ "id": machine(&d), "name": "basil" }]);
     let posts = || f.posts.lock().unwrap().clone();
 
     f.outbox.lock().unwrap().push(staff_post("p1", 5, "no-credit: what's blocking launch?"));
@@ -276,7 +279,12 @@ fn a_chief_of_staff_that_cant_answer_says_so_once_in_its_staff_room() {
     d.wait_for("the line in staff", || posts().len() == 1);
     let (room, body) = posts().remove(0);
     assert_eq!(room, STAFF);
-    assert_eq!(body["text"], "Chief of staff couldn't answer: Credit balance is too low. Open its pane.", "{body}");
+    assert_eq!(
+        body["text"],
+        "Chief of staff couldn't answer: the Anthropic account Claude Code uses on basil is out of credit. Add \
+         credit to it, then ask again.",
+        "{body}"
+    );
     assert_eq!(body["pane"]["pane"], json!(block.to_string()), "it opens the pane: {body}");
     assert_eq!((&body["session"], &body["from_pane"]), (&json!("Chief of staff"), &json!(block)), "its own: {body}");
     assert!(body["parent"].is_null(), "a top-level post is answered in the room: {body}");
@@ -296,6 +304,45 @@ fn a_chief_of_staff_that_cant_answer_says_so_once_in_its_staff_room() {
     assert_eq!(posts().len(), 1, "a turn that ends well says nothing");
     f.outbox.lock().unwrap().push(staff_post("p4", 8, "no-credit: and now?"));
     d.wait_for("a second line", || posts().len() == 2);
+
+    drop(d);
+    let _ = std::fs::remove_dir_all(&sessions);
+}
+
+/// Arugula #2365: the chief of staff's Claude Code is signed out (its turn
+/// fails as claude-agent-acp's does on a stale login). The line says so,
+/// names the machine, the session never by its project's id, and how to
+/// sign in again; its chip opens its pane. Nothing is opened on the
+/// machine: the page's "Sign in on basil" does that on a click.
+#[test]
+fn a_signed_out_chief_of_staff_says_to_sign_in_again_and_opens_nothing() {
+    let session = "Chief of staff · prj_1";
+    let (_rt, f, d, block, sessions) = boot_with("cossignedout", json!({ "session": session }));
+    *f.directory.lock().unwrap() = json!([{ "id": machine(&d), "name": "basil" }]);
+    // Not the line that it now runs the current recipe (Arugula #2167).
+    let failed = || {
+        let posts = f.posts.lock().unwrap().clone();
+        posts
+            .into_iter()
+            .filter(|(_, b)| b["text"].as_str().is_some_and(|t| t.contains("couldn't answer")))
+            .collect::<Vec<_>>()
+    };
+
+    let before = d.get("/api/panes").as_array().unwrap().len();
+    f.outbox.lock().unwrap().push(staff_post_to("p1", 5, "auth-expired: you there?", "Chief of staff", session));
+    d.wait_for("the line in staff", || failed().len() == 1);
+    let (room, body) = failed().remove(0);
+    assert_eq!(room, STAFF);
+    assert_eq!(
+        body["text"],
+        "Chief of staff couldn't answer: Claude Code on basil is signed out. Sign in again: run `claude auth \
+         login` in a terminal on basil. Every Claude agent on basil shares this sign-in.",
+        "{body}"
+    );
+    assert_eq!((&body["session"], &body["from_pane"]), (&json!(session), &json!(block)), "its own: {body}");
+    assert_eq!(body["pane"]["pane"], json!(block.to_string()), "it opens the pane: {body}");
+    let panes = d.get("/api/panes");
+    assert_eq!(panes.as_array().unwrap().len(), before, "no pane was opened: {panes}");
 
     drop(d);
     let _ = std::fs::remove_dir_all(&sessions);
