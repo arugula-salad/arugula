@@ -799,6 +799,27 @@ test.describe("on a computer", () => {
     await expect(card.locator("[data-proposal-approve]")).toBeVisible();
   });
 
+  // The work and the right stand apart (Arugula #2386): the gutter between
+  // them is wider than the gap between cards, and the cards keep theirs.
+  for (const width of [1440, 1280]) {
+    test(`at ${width}, the gutter beside the work is wider than the cards' gap, which stays the kit's`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await overview(page);
+      await expect(page.locator("[data-ov-side] .k-panel")).toBeVisible();
+      const m = await page.evaluate(() => {
+        const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
+        const kit = parseFloat(getComputedStyle(document.querySelector(".ov")!).rowGap);
+        const tabs = box("[data-ov-main] .ov-tabs"), title = box("[data-ov-main] .ov-title");
+        const needs = box("[data-ov-side] .k-needs-list"), panel = box("[data-ov-side] .k-panel");
+        return { kit, gutter: box("[data-ov-side]").left - box("[data-ov-main]").right, work: title.top - tabs.bottom, side: panel.top - needs.bottom };
+      });
+      expect(m.kit).toBe(12);
+      expect(m.work).toBe(m.kit);
+      expect(m.side).toBe(m.kit);
+      expect(m.gutter).toBeGreaterThan(m.kit);
+    });
+  }
+
 test("the team's faces are in the header while chat is on", async ({ page }) => {
     await overview(page);
     await expect(page.locator("[data-project-faces]")).toHaveCount(0);
