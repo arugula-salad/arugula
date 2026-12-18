@@ -254,7 +254,7 @@
         "readOnlyHint": false,
         "title": "Answer an agent"
       },
-      "description": "Allow or deny an agent's pending permission request, or answer or skip its pending question (as wait until needs_input showed it).",
+      "description": "Allow or deny an agent's pending permission request, or answer or skip its pending question (as wait until needs_input showed it). Or restart an agent block that's stuck or stopped: the same block, on the same conversation.",
       "inputSchema": {
         "$defs": {
           "PaneArg": {
@@ -290,6 +290,11 @@
               {
                 "const": "skip",
                 "description": "Skip the pending question.",
+                "type": "string"
+              },
+              {
+                "const": "restart",
+                "description": "Stop an agent block's agent, whatever it's doing, and start it\nagain in the same block on the same conversation (a stuck or\nexited one). What's queued is sent once it's back.",
                 "type": "string"
               }
             ]

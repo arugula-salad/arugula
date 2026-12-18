@@ -210,6 +210,7 @@ export function paneItems(client: Client, id: PaneId, phone: boolean, workspace:
     ...(info && (info.attention === "needs_input" || info.attention === "done")
       ? [{ label: "Dismiss", run: () => void client.act({ action: "dismiss", pane: id }) } as MenuItem]
       : []),
+    ...restartAgentItems(client, id),
     ...sub("Pane settings", [
       ...restartItems(client, id),
       "separator",
@@ -637,6 +638,23 @@ function machineItems(client: Client, tab: TabView): MenuItem[] {
       label: "Reset machine",
       disabled: on.length === 0,
       run: () => void client.api(opPath("machine.reset", { id: m.id }), {}, "couldn't reset the machine"),
+    },
+  ];
+}
+
+/** An agent block's Restart (Arugula #2289): its agent stopped, whatever it's
+ * doing, and started again in the same block on the same conversation. One
+ * that's working is asked about first: its turn is cut off. */
+export function restartAgentItems(client: Client, id: PaneId): MenuItem[] {
+  const info = client.info(id);
+  if ((info?.type !== "agent" && info?.type !== "chat") || !client.mayType(id)) return [];
+  return [
+    {
+      label: "Restart agent",
+      hint: "Stop it and start it again here, on the same conversation",
+      confirm: info.attention === "working" ? "It's working: restart it anyway? Click again" : undefined,
+      attrs: { "data-restart-agent": "" },
+      run: () => void client.api(`/api/blocks/${id}/call/restart`, {}, "couldn't restart it"),
     },
   ];
 }
