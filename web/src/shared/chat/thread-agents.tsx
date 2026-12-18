@@ -4,8 +4,7 @@
 // (aru-133), so it's read when the thread opens and then on events alone,
 // never on a timer (Arugula #2286): its machines' `agents` (the stream hears
 // them for the machines it shows, ./agents-live `hear`), its hosted sessions'
-// `session`, a reply coming in, a resync, and the page shown again; and,
-// with a machine's agent in it, once a minute for now (`FALLBACK_MS`). Nothing
+// `session`, a reply coming in, a resync, and the page shown again. Nothing
 // for a thread with no agents, or one whose only agent is a hosted session:
 // its session card is already in the thread.
 
@@ -24,11 +23,6 @@ import { useSubscribe } from "../ui/hooks";
 
 /** The least time between two reads of one thread. */
 const GAP_MS = 1_000;
-/** How often a strip with a machine's agent reads anyway, for a control
- * that hears only machines that posted in the room: one told and silent
- * there sends no `agents` to this page. Goes once control keeps told
- * machines' pairs too (Arugula #2286's cloud half). */
-const FALLBACK_MS = 60_000;
 
 const STATE: Record<ChatThreadAgentState, string> = {
   working: "Working",
@@ -137,15 +131,7 @@ export function useThreadAgents(room: string, parent: number, newest: number | u
   }, [room, parent, newest]);
   // Its machines' changes, a resync and the page shown again.
   const machines = [...new Set(agents.filter((a) => !a.hosted).map((a) => a.id))].sort().join(" ");
-  useEffect(() => {
-    const off = agentsLive.hear(room, machines ? machines.split(" ") : [], (at) => soon.current(at));
-    if (!machines) return off;
-    const every = setInterval(() => soon.current(0), FALLBACK_MS);
-    return () => {
-      off();
-      clearInterval(every);
-    };
-  }, [room, machines]);
+  useEffect(() => agentsLive.hear(room, machines ? machines.split(" ") : [], (at) => soon.current(at)), [room, machines]);
   // Its hosted sessions' moves.
   const hosted = agents.filter((a) => a.hosted).map((a) => a.id).join(" ");
   useEffect(() => {
