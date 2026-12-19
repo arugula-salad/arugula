@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{AgentState, Debounce, agent};
+use super::{AgentState, Debounce, Detection, agent};
 use crate::{GhosttyEngine, VtEngine};
 
 fn draw(name: &str) -> GhosttyEngine {
@@ -195,6 +195,38 @@ fn debounce_reports_the_next_prompt_after_an_answer() {
     d.answered();
     assert!(!d.pending());
     assert_eq!(d.see(at(5000), Some(Working)), None);
+}
+
+#[test]
+fn debounce_reads_a_prompt_again_while_its_up() {
+    use AgentState::*;
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let seen = |state, headline: Option<&str>| Detection { state, rule: "", headline: headline.map(str::to_owned) };
+    let (choose, first) =
+        (Some("Claude Code is waiting for you to choose"), Some("Claude Code asks to run `touch first.txt`"));
+    let mut d = Debounce::new(t0);
+    assert_eq!(d.look(at(1000), Some(&seen(Working, None))), Some((Working, None)));
+    // Arugula #2409: the first look at a prompt lands while its dialog is
+    // drawn, and reads it as some other one. It's reported at once.
+    assert_eq!(d.look(at(1100), Some(&seen(Blocked, choose))), Some((Blocked, choose.map(Into::into))));
+    assert!(!d.pending());
+    // Drawn: what it says once that holds, and only once.
+    assert_eq!(d.look(at(1200), Some(&seen(Blocked, first))), None);
+    assert!(d.pending());
+    assert_eq!(d.look(at(1300), Some(&seen(Blocked, first))), None);
+    assert_eq!(d.look(at(1400), Some(&seen(Blocked, first))), Some((Blocked, first.map(Into::into))));
+    assert!(!d.pending());
+    assert_eq!(d.look(at(1500), Some(&seen(Blocked, first))), None);
+    // A redraw looked at once, saying something else, isn't held.
+    assert_eq!(d.look(at(1600), Some(&seen(Blocked, choose))), None);
+    assert_eq!(d.look(at(1700), Some(&seen(Blocked, first))), None);
+    assert!(!d.pending());
+    assert_eq!(d.look(at(1800), Some(&seen(Blocked, choose))), None);
+    assert_eq!(d.look(at(1900), Some(&seen(Idle, None))), None);
+    assert_eq!(d.look(at(2000), Some(&seen(Blocked, choose))), None);
+    assert_eq!(d.look(at(2100), Some(&seen(Blocked, first))), None);
+    assert!(!d.pending());
 }
 
 #[test]

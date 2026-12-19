@@ -172,6 +172,23 @@ fn codex_from_its_screen() {
     until(&d, 1, "done");
 }
 
+/// It wants you, and its card says `headline`: once the prompt the replay
+/// reached is drawn whole, what a look read while it was drawn gives way
+/// (Arugula #2409).
+fn asks(d: &Daemon, pane: u64, headline: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while attention(d, pane) != "needs_input" || card(d, pane)["reason"]["headline"] != headline {
+        assert!(
+            Instant::now() < deadline,
+            "it doesn't ask {headline:?}: {} {}\n{}",
+            attention(d, pane),
+            card(d, pane),
+            d.get(&format!("/api/panes/{pane}/detection"))
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Two prompts back to back (Arugula #2407): Claude Code runs two commands
 /// at once, so answering the first prompt here puts the second straight up.
 /// The second wants you too, and says so.
@@ -185,25 +202,27 @@ fn asked_twice(r: &Replay) {
     until(&d, 1, "idle");
     send(&d, 1, "In one message, run these two shell commands in parallel: touch first.txt, and touch second.txt");
     r.reached("m blocked", 2);
-    until(&d, 1, "needs_input");
-    assert_eq!(card(&d, 1)["reason"]["headline"], "Claude Code asks to run `touch first.txt`");
+    asks(&d, 1, "Claude Code asks to run `touch first.txt`");
     keys(&d, 1, &["Enter"]);
     r.reached("m blocked", 3);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while card(&d, 1)["reason"]["headline"] != "Claude Code asks to run `touch second.txt`" {
-        assert!(
-            Instant::now() < deadline,
-            "the second prompt doesn't want you: {} {}\n{}",
-            attention(&d, 1),
-            card(&d, 1),
-            d.get("/api/panes/1/detection")
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert_eq!(attention(&d, 1), "needs_input");
+    asks(&d, 1, "Claude Code asks to run `touch second.txt`");
     keys(&d, 1, &["Enter"]);
     r.reached("m idle", 2);
     until(&d, 1, "done");
+}
+
+/// The recording's events, after its header.
+fn events(r: &Replay) -> (String, Vec<Value>) {
+    let text = std::fs::read_to_string(r.bin.with_extension("cast")).unwrap();
+    let mut lines = text.lines();
+    let header = lines.next().unwrap().to_owned();
+    (header, lines.map(|l| serde_json::from_str(l).unwrap()).collect())
+}
+
+fn rewrite(r: &Replay, header: String, events: &[Value]) {
+    let mut out = vec![header];
+    out.extend(events.iter().map(Value::to_string));
+    std::fs::write(r.bin.with_extension("cast"), out.join("\n") + "\n").unwrap();
 }
 
 #[test]
@@ -219,11 +238,7 @@ fn a_prompt_right_after_an_answer_wants_you_with_nothing_between() {
     // it drew between them, without its spinner title, in one write.
     let scratch = Scratch::new("replay-claude-twice-at-once");
     let r = Replay::install(&scratch.join("bin"), "claude", "claude_two_prompts");
-    let path = r.bin.with_extension("cast");
-    let text = std::fs::read_to_string(&path).unwrap();
-    let mut lines = text.lines();
-    let header = lines.next().unwrap().to_owned();
-    let events: Vec<Value> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
+    let (header, events) = events(&r);
     let marker = |e: &Value| e[1] == "m" && e[2] == "blocked";
     let second = events.iter().enumerate().filter(|(_, e)| marker(e)).nth(1).unwrap().0;
     let third = events.iter().enumerate().filter(|(_, e)| marker(e)).nth(2).unwrap().0;
@@ -235,11 +250,43 @@ fn a_prompt_right_after_an_answer_wants_you_with_nothing_between() {
         .map(|e| title.replace_all(e[2].as_str().unwrap(), "").into_owned())
         .collect();
     assert!(between.contains("touch second.txt"), "{between:?}");
-    let mut out = vec![header];
-    out.extend(events[..=answer].iter().map(Value::to_string));
-    out.push(json!([events[answer + 1][0], "o", between]).to_string());
-    out.extend(events[third..].iter().map(Value::to_string));
-    std::fs::write(&path, out.join("\n") + "\n").unwrap();
+    let mut out = events[..=answer].to_vec();
+    out.push(json!([events[answer + 1][0], "o", between]));
+    out.extend_from_slice(&events[third..]);
+    rewrite(&r, header, &out);
+    asked_twice(&r);
+}
+
+#[test]
+fn a_prompt_looked_at_half_drawn_says_what_it_asks() {
+    // Arugula #2409: the first look at a prompt lands while it's redrawn,
+    // and reads it as another ("waiting for you to choose"). A Mac's
+    // terminal hands a frame over in pieces, and on a busy one the first
+    // whole frame may never be looked at. Here Claude Code draws its first
+    // prompt and starts redrawing it at once, then stops a while, cut where
+    // its question reads "Do you want to pro": the look then sees that.
+    let scratch = Scratch::new("replay-claude-half-drawn");
+    let r = Replay::install(&scratch.join("bin"), "claude", "claude_two_prompts");
+    let (header, events) = events(&r);
+    let drawing = |from: usize, what: &str| {
+        from + events[from..].iter().position(|e| e[1] == "o" && e[2].as_str().unwrap().contains(what)).unwrap()
+    };
+    let draw = drawing(0, "(touch first.txt)");
+    let redraw = drawing(draw + 1, "Do you want to pro");
+    let text = events[redraw][2].as_str().unwrap();
+    let cut = text.find("Do you want to pro").unwrap() + "Do you want to pro".len();
+    let drawn: String = events[draw..redraw].iter().filter(|e| e[1] == "o").map(|e| e[2].as_str().unwrap()).collect();
+    let marker = redraw + events[redraw..].iter().position(|e| e[1] == "m").unwrap();
+    assert_eq!(events[marker][2], "blocked");
+    // Its first frame, and the redraw up to the cut, in one write; the rest
+    // a third of a second on, as the recording says it's asking.
+    let (at, rest_at) = (events[draw][0].as_f64().unwrap(), events[marker][0].as_f64().unwrap());
+    assert!(rest_at - at > 0.3, "{at} {rest_at}");
+    let mut out = events[..draw].to_vec();
+    out.push(json!([at, "o", format!("{drawn}{}", &text[..cut])]));
+    out.push(json!([rest_at, "o", &text[cut..]]));
+    out.extend_from_slice(&events[marker..]);
+    rewrite(&r, header, &out);
     asked_twice(&r);
 }
 
