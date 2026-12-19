@@ -2144,6 +2144,12 @@ pub struct ChatPosted {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<bool>"))]
     pub again: bool,
+    /// The thread it went in, by its first message's seq (Arugula #2411): a
+    /// `parent` that named a reply is that reply's thread's first message.
+    /// `None` for a post in the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub parent: Option<i64>,
 }
 
 /// A comment on an exported native issue, on its way to GitHub (M205): a

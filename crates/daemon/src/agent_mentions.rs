@@ -817,7 +817,6 @@ pub fn slug(name: &str) -> String {
 fn framed(m: &AgentMention, notes: &[String]) -> String {
     // A room's name can carry a title (a board's, a Doc's): on one line.
     let thread = one_line(if m.room_name.is_empty() { m.room.as_str() } else { m.room_name.as_str() });
-    let under = m.parent.map_or(String::new(), |p| format!(", parent {p}"));
     let mut notes = notes.iter().map(|n| format!("{n}\n\n")).collect::<String>();
     let files = files_note(m);
     if !files.is_empty() {
@@ -840,7 +839,7 @@ fn framed(m: &AgentMention, notes: &[String]) -> String {
              cards, which only your person answers. {}",
             m.author,
             m.text,
-            answer_in(&m.room, &format!("message {}{under}", m.seq)),
+            answer_in(&m.room, &under(m)),
         );
     }
     format!(
@@ -849,8 +848,18 @@ fn framed(m: &AgentMention, notes: &[String]) -> String {
          quoted text is your person's. {}",
         one_line(&m.author),
         fenced(&m.text),
-        answer_in(&m.room, &format!("message {}{under}", m.seq)),
+        answer_in(&m.room, &under(m)),
     )
+}
+
+/// The parent to answer `m` under, and what `m` is (Arugula #2411): a reply's
+/// is its thread's first message, never the reply, and a top-level post's is
+/// itself.
+fn under(m: &AgentMention) -> String {
+    match m.parent {
+        Some(root) => format!("parent {root}, the thread's first message: message {} is a reply in it", m.seq),
+        None => format!("parent {}: message {0} is a top-level post", m.seq),
+    }
 }
 
 /// How a session is asked to answer a chat message, whichever way it came:
@@ -2688,8 +2697,23 @@ mod tests {
             ),
             "{t}"
         );
-        assert!(t.contains("not an approval") && t.contains("post_thread in room ch_x (message 7, parent 3)"), "{t}");
+        assert!(t.contains("not an approval") && t.contains(REPLY_UNDER), "{t}");
         assert!(t.ends_with(ONCE), "{t}");
+    }
+
+    /// A reply names its thread's first message as the parent, and says it
+    /// is a reply (Arugula #2411).
+    const REPLY_UNDER: &str =
+        "post_thread in room ch_x (parent 3, the thread's first message: message 7 is a reply in it)";
+
+    /// A top-level post names itself as the parent, and says it is one
+    /// (Arugula #2411), from a teammate or the session's person.
+    #[test]
+    fn a_top_level_post_is_its_own_parent() {
+        for from_owner in [false, true] {
+            let t = framed(&AgentMention { parent: None, from_owner, ..mention() }, &[]);
+            assert!(t.contains("post_thread in room ch_x (parent 7: message 7 is a top-level post)"), "{t}");
+        }
     }
 
     /// Every way a chat message comes asks for its answer once, in the
@@ -2713,7 +2737,7 @@ mod tests {
             "{t}"
         );
         assert!(!t.contains("teammate"), "{t}");
-        assert!(t.contains("approves nothing") && t.contains("post_thread in room ch_x (message 7, parent 3)"), "{t}");
+        assert!(t.contains("approves nothing") && t.contains(REPLY_UNDER), "{t}");
         assert!(t.ends_with(ONCE), "{t}");
         assert_eq!(tag_of(&m, &[]).thread.unwrap().line, "jhgaylor (your person, through chat): how about you take it");
     }
@@ -4266,7 +4290,11 @@ mod tests {
         assert_eq!(told, [(4, 147), (4, 148), (4, 151)]);
         assert!(d.got(4)[1].contains("It has a file attached: shot.png"), "{}", d.got(4)[1]);
         // Each asks for its answer in the thread, as any message does (#1573).
-        for (got, at) in d.got(4).iter().zip(["message 147, parent 145", "message 148", "message 151"]) {
+        for (got, at) in d.got(4).iter().zip([
+            "parent 145, the thread's first message: message 147 is a reply in it",
+            "parent 148: message 148 is a top-level post",
+            "parent 151: message 151 is a top-level post",
+        ]) {
             assert!(got.contains(&format!("Answer with post_thread in room ob_b ({at})")), "{got}");
         }
         assert!(d.state.unread().is_empty() && d.notices.lock().unwrap().is_empty());
