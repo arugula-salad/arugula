@@ -10897,6 +10897,14 @@
               "null"
             ]
           },
+          "parent": {
+            "description": "The thread it went in, by its first message's seq (Arugula #2411): a\n`parent` that named a reply is that reply's thread's first message.\n`None` for a post in the room.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "pushed": {
             "description": "Whom control pushed (not those with the room open, muted, or pushed\nfor it in the last minute).",
             "items": {
