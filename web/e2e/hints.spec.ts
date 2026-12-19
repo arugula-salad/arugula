@@ -40,11 +40,13 @@ let daemon: ChildProcess | undefined;
 test.use({ baseURL: async ({}, use) => use(APP) });
 test.describe.configure({ mode: "serial" });
 // Any command gets a mark, whose hint (hints-panes.spec.ts) would be on
-// screen before these: it's seen already, unless a test says otherwise.
+// screen before these: it's seen already, unless a test says otherwise. So
+// is the first wait's phone offer (hints-phone.spec.ts), which any pane
+// that waits or finishes on this machine with no account would bring.
 test.beforeEach(({ page }) =>
   page.addInitScript(() => {
     Object.assign(window, { __arugulaHints: true });
-    if (!localStorage.getItem("arugula.seen")) localStorage.setItem("arugula.seen", JSON.stringify({ "seen:command-mark": 1 }));
+    if (!localStorage.getItem("arugula.seen")) localStorage.setItem("arugula.seen", JSON.stringify({ "seen:command-mark": 1, "seen:phone-first": 1 }));
   }),
 );
 

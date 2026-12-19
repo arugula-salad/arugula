@@ -144,9 +144,9 @@ html .app:not(.phone) .grid.pane-chrome .pane::after {
 @container (max-width: 420px) {
   .grid.pane-chrome .hint-header .hint-copy { display: none; }
 }
-/* Its own width, up to the window's less a margin (at left: 50% it would
-   shrink to half the window): long copy wraps onto lines of its own, and
-   the buttons keep their words, going under it when there's no room. */
+/* Its own width, up to the window's less a margin (not half the window at
+   left: 50%), its copy at least 14em, so short copy keeps its buttons on its
+   line: long copy wraps, and the buttons go under it when there's no room. */
 .hint-toast {
   position: fixed;
   z-index: 70;
@@ -167,7 +167,7 @@ html .app:not(.phone) .grid.pane-chrome .pane::after {
 }
 .hint-toast .hint-copy {
   flex: 1 1 14em;
-  min-width: 0;
+  min-width: 14em;
   padding: 2px 0;
   line-height: 1.3;
 }

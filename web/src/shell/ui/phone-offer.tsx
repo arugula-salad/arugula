@@ -15,6 +15,7 @@ import { useSubscribe } from "../../shared/ui/hooks";
 import { Qr } from "./welcome";
 import { refreshControlState } from "./control-state";
 import { desktopApp } from "../../shared/desktop";
+import { markSeen } from "../../shared/seen";
 
 /** Arugula cloud, and the app a phone opens for it. */
 const CONTROL = "https://control.arugula.io";
@@ -60,6 +61,9 @@ async function joined(c: Control) {
   const url = !c.url || c.url === CONTROL ? APP : new URL(c.joined ?? c.url).origin;
   const team = !!c.team;
   const typing = !team && (await typeFromPhone());
+  // The phone's QR code, shown: signed in now, phone-joined's toast would
+  // only offer it again (Arugula #2403).
+  markSeen("phone-joined");
   set({ at: "phone", url, team, typing });
 }
 
