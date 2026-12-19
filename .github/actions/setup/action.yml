@@ -134,16 +134,22 @@ runs:
         # apt goes to kernel.org's mirror, then archive.ubuntu.com. Each
         # download is bounded, and a stalled one is tried again on a fresh
         # connection.
-        if [ -f /etc/apt/apt-mirrors.txt ]; then
-          printf '%s\tpriority:%s\n' http://mirrors.edge.kernel.org/ubuntu/ 1 http://archive.ubuntu.com/ubuntu/ 2 \
-            | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
-        fi
+        mirrors=(http://mirrors.edge.kernel.org/ubuntu/ http://archive.ubuntu.com/ubuntu/)
+        mirrors() {
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            printf '%s\tpriority:%s\n' "${mirrors[0]}" 1 "${mirrors[1]}" 2 | sudo tee /etc/apt/apt-mirrors.txt >/dev/null
+          fi
+        }
+        mirrors
         # Tried again after 30, 60 and 120 s, as cloud's .github/setup.sh
         # (Arugula #2366): a mirror mid-sync ("File has unexpected size ...
         # Mirror sync in progress?") fails `apt-get update` for minutes,
         # which Acquire::Retries and 5 s apart didn't outlast. Only the
         # network is timed; killing a download leaves nothing to repair, and
-        # what it fetched stays for the next try.
+        # what it fetched stays for the next try. apt leaves the first mirror
+        # only when a fetch from it fails, which a stalled or slow one takes
+        # longer than a try to do (#2408), so the next try starts on the
+        # other one.
         tries() {
           n=0
           for wait in 30 60 120 ""; do
@@ -153,7 +159,9 @@ runs:
               echo "::error::try $n of 4 failed: $*" >&2
               return 1
             fi
-            echo "::warning::try $n of 4 failed, again in ${wait}s: $*" >&2
+            mirrors=("${mirrors[1]}" "${mirrors[0]}")
+            mirrors
+            echo "::warning::try $n of 4 failed, again in ${wait}s from ${mirrors[0]}: $*" >&2
             sleep "$wait"
           done
         }
