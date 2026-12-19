@@ -36,7 +36,7 @@ test.use({ baseURL: async ({}, use) => use(APP) });
 
 const NVIM_CHIPS = ["nvim-help", "nvim-connect", "nvim-open-here", "nvim-diff"];
 /** The real hints that could take the one place on screen first. */
-const SAID = ["command-mark", "claude-conversations", "second-person", "push-device", "cd-picker", "after-restart"];
+const SAID = ["command-mark", "claude-conversations", "second-person", "push-device", "phone-first", "cd-picker", "after-restart"];
 
 /** Hints on, `seen` said already (this browser's first page only), and
  * window.open recorded instead of opened. */

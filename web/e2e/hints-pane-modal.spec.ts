@@ -47,7 +47,7 @@ type Kind = "term" | "agent" | "browser";
 /** The real hints that could take the one place on screen first: said
  * already. (The daemon's Claude Code directory is the machine's, which may
  * hold conversations.) */
-const SAID = { "seen:command-mark": 1, "seen:claude-conversations": 1, "seen:second-person": 1, "seen:push-device": 1 };
+const SAID = { "seen:command-mark": 1, "seen:claude-conversations": 1, "seen:second-person": 1, "seen:push-device": 1, "seen:phone-first": 1 };
 
 /** Hints on, the spec's three pane modals, and `seen` (SAID unless it
  * says otherwise). */

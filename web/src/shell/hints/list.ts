@@ -4,6 +4,7 @@
 // copy, its action and its place.
 
 import type { Hint } from "./index";
+import { markSeen } from "../../shared/seen";
 import { keyHint } from "../../shared/keys";
 import { sharedAgents } from "./agents-notify";
 import { pathOffered } from "./attach";
@@ -18,7 +19,7 @@ import { passkeyWanted } from "./passkeys";
 import { secondPerson } from "./people";
 import { claudeEditsBesideNvim, NVIM_HELP, nvimNotTheEditor, nvimStarted, nvimWithoutPlugin, tipCopy, tipTaken } from "./nvim-facts";
 import { listeningPort } from "./ports";
-import { waitedWhileAway } from "./phone";
+import { firstWaitHere, waitedWhileAway } from "./phone";
 import { waitsWhileJoined } from "./phone-joined";
 import { secretPane } from "./private";
 import { pushWanted } from "./push";
@@ -114,13 +115,28 @@ export const HINTS: Hint[] = [
   },
   {
     // A pane waited on you while you were away, with no account here: in
-    // place of push-device's, once a day (./phone).
+    // place of push-device's, once a day (./phone). Said, it's the first
+    // wait's offer too, so that one never follows it.
     id: "phone-away",
     place: "toast",
     fact: waitedWhileAway,
     copy: (f) => `This waited ${f.args.minutes} min for you. Get this on your phone`,
     action: { label: "Sign in", command: "phone.sign-in" },
     repeat: "per-fact",
+    said: () => markSeen("phone-first"),
+  },
+  {
+    // Arugula #2403: with no account here, the first wait while you're at
+    // the app says the phone at once, as phone-joined does signed in, hooks
+    // on or off (./phone). After phone-away, which says it when you were
+    // away. Seen once answered, so the hooks offer taking its place puts
+    // it off, not away.
+    id: "phone-first",
+    place: "toast",
+    fact: firstWaitHere,
+    copy: () => "Answer these from your phone",
+    action: { label: "Sign in", command: "phone.sign-in" },
+    seenOn: "answer",
   },
   {
     // Signed in, and something waits on you: the phone has it too

@@ -1,10 +1,11 @@
 // The phone offer (hints/phone.ts, Arugula issue
-// iss_a2ad28a0f67e61e8fe081d8121e37c3e): on a machine with no account, a
-// pane that waited 5 minutes or more while the page was idle brings a
-// toast when they come back (a key, a click or a scroll: a pointer only
-// passing over isn't them, Arugula #2403; a finished turn waited too),
-// "This waited N min for you. Get this on your
-// phone", whose Sign in is the one-click cloud join, then a QR code for the
+// iss_a2ad28a0f67e61e8fe081d8121e37c3e): on a machine with no account, the
+// first wait while they're at the app says "Answer these from your phone ·
+// Sign in" at once (Arugula #2403), once; a pane that began waiting while
+// the page was idle, and waited 5 minutes or more, brings a toast when they
+// come back instead (a key, a click or a scroll: a pointer only passing
+// over isn't them; a finished turn waited too), "This waited N min for
+// you. Get this on your phone", whose Sign in is the one-click cloud join, then a QR code for the
 // phone; asked for at the machine, it turns typing from the phone on, and
 // a page the daemon refuses that from says how (Arugula #2320). Once a day at most, and never on a joined machine, where
 // push-device's toast keeps quiet too. Time is the page's clock, moved on
@@ -59,6 +60,13 @@ test.afterAll(() => {
   for (const d of [dir, claude]) rmSync(d, { recursive: true, force: true });
 });
 
+// Each test starts with nothing waiting: a pane left waiting by the last
+// one would be the next page's first wait.
+test.beforeEach(async () => {
+  for (const p of (await (await fetch(`${base}/api/panes`)).json()) as { id: number }[])
+    await fetch(`${base}/api/panes/${p.id}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "idle" }) });
+});
+
 /** A first run's page, asking for hints, with the ones any page gets
  * (a command's mark) seen. `joined`: `/api/host` says this machine is in
  * an account. */
@@ -95,6 +103,12 @@ async function backAt(page: Page, at: number) {
   await page.mouse.wheel(0, 40);
 }
 
+/** Nobody has touched the page since it opened, and it's `at`: they're
+ * away, so a wait from now is said once they're back. */
+async function goneAt(page: Page, at: number) {
+  await page.clock.setFixedTime(at);
+}
+
 /** The pointer crosses the page at `at`, and nothing else. */
 let moves = 0;
 async function passesOver(page: Page, at: number) {
@@ -103,21 +117,22 @@ async function passesOver(page: Page, at: number) {
 }
 
 const offer = (page: Page) => page.locator('.hint-toast[data-hint="phone-away"]');
+const firstOffer = (page: Page) => page.locator('.hint-toast[data-hint="phone-first"]');
 const joinedOffer = (page: Page) => page.locator('.hint-toast[data-hint="phone-joined"]');
 
 test("a pane waited while the page was idle: the offer on return wraps at 360px, and Sign in joins, then the phone's QR code", async ({ page, context }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   await openFresh(page);
   const t = Date.now();
+  await goneAt(page, t + 6 * MIN);
   await waits(page);
-  // Back within a minute: nothing.
-  await backAt(page, t + MIN);
+  // Away: nothing yet.
   await page.waitForTimeout(500);
   await expect(page.locator("[data-hint]")).toHaveCount(0);
 
-  // Six minutes since anything moved: the offer.
-  await backAt(page, t + 7 * MIN);
-  await expect(offer(page)).toContainText(/This waited [67] min for you\. Get this on your phone/);
+  // Back, 13 minutes since anything moved: the offer, as how long it waited.
+  await backAt(page, t + 13 * MIN);
+  await expect(offer(page)).toContainText(/This waited 1[23] min for you\. Get this on your phone/);
   await expect(offer(page).locator("[data-hint-act]")).toHaveText("Sign in");
   // No push-device beside it, now or once it's gone.
   await expect(page.locator('[data-hint="push-device"]')).toHaveCount(0);
@@ -170,6 +185,8 @@ test("a pane waited while the page was idle: the offer on return wraps at 360px,
   await expect(qr).toContainText("arugulad sharing remote-input off here turns it off");
   await expect(qr.getByRole("img", { name: "QR code for https://app.arugula.io" })).toBeVisible();
   await expect(qr).toContainText("app.arugula.io");
+  // Shown the QR code, signed in: the signed-in toast won't offer it again.
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("arugula.seen") ?? "{}")["seen:phone-joined"])).toBeTruthy();
   await qr.locator("[data-phone-done]").click();
   await expect(qr).toHaveCount(0);
 });
@@ -177,14 +194,15 @@ test("a pane waited while the page was idle: the offer on return wraps at 360px,
 test("once a day: dismissed, the same day's next wait says nothing; the next day's does", async ({ page }) => {
   await openFresh(page);
   const t = Date.now();
+  await goneAt(page, t + 6 * MIN);
   await waits(page);
-  await backAt(page, t + 6 * MIN);
+  await backAt(page, t + 13 * MIN);
   await expect(offer(page)).toBeVisible();
   await offer(page).locator("[data-hint-dismiss]").click();
   await expect(offer(page)).toHaveCount(0);
 
-  // Away again, the same day.
-  await backAt(page, t + 12 * MIN);
+  // Away again, the same day: neither it nor the first wait's offer.
+  await backAt(page, t + 19 * MIN);
   await page.waitForTimeout(1000);
   await expect(page.locator("[data-hint]")).toHaveCount(0);
 
@@ -196,33 +214,66 @@ test("once a day: dismissed, the same day's next wait says nothing; the next day
 test("a pointer passing over while they're away isn't them back: the window that keeps its focus (a VM's, a second screen's) still says it", async ({ page }) => {
   await openFresh(page);
   const t = Date.now();
+  await goneAt(page, t + 6 * MIN);
   await waits(page);
   // The mouse crosses the window on its way to another app, twice.
-  await passesOver(page, t + 3 * MIN);
-  await passesOver(page, t + 6 * MIN);
+  await passesOver(page, t + 8 * MIN);
+  await passesOver(page, t + 11 * MIN);
   await page.waitForTimeout(500);
   await expect(page.locator("[data-hint]")).toHaveCount(0);
 
-  // Back: 8 minutes since anyone clicked, typed or scrolled.
-  await backAt(page, t + 8 * MIN);
-  await expect(offer(page)).toContainText(/This waited [78] min for you/);
+  // Back: 14 minutes since anyone clicked, typed or scrolled.
+  await backAt(page, t + 14 * MIN);
+  await expect(offer(page)).toContainText(/This waited 1[34] min for you/);
 });
 
 test("a finished turn waited for them too: Claude's turn ends done with the hooks on", async ({ page }) => {
   await openFresh(page);
   const t = Date.now();
+  await goneAt(page, t + 6 * MIN);
   await waits(page, "done");
-  await backAt(page, t + 7 * MIN);
-  await expect(offer(page)).toContainText(/This waited [67] min for you\. Get this on your phone/);
+  await backAt(page, t + 13 * MIN);
+  await expect(offer(page)).toContainText(/This waited 1[23] min for you\. Get this on your phone/);
+});
+
+test("the first wait while they're at the app says the phone at once (Arugula #2403): kept once the prompt's answered, and said once", async ({ page }) => {
+  await openFresh(page);
+  const pane = await waits(page);
+  await expect(firstOffer(page)).toContainText("Answer these from your phone");
+  await expect(firstOffer(page).locator("[data-hint-act]")).toHaveText("Sign in");
+  // Short copy keeps its buttons on its line, × too.
+  const line = (await firstOffer(page).locator(".hint-copy").boundingBox())!;
+  const close = (await firstOffer(page).locator("[data-hint-dismiss]").boundingBox())!;
+  expect(Math.abs(close.y + close.height / 2 - (line.y + line.height / 2))).toBeLessThan(6);
+  await expect(offer(page)).toHaveCount(0);
+  await expect(page.locator('[data-hint="push-device"]')).toHaveCount(0);
+
+  // Answered in the terminal before it's read: it stays.
+  const r = await fetch(`${base}/api/panes/${pane}/attention`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state: "idle" }) });
+  expect(r.ok).toBe(true);
+  await expect.poll(() => page.evaluate((p) => window.__arugula.client.info(p)?.attention, pane)).toBe("idle");
+  await page.waitForTimeout(500);
+  await expect(firstOffer(page)).toBeVisible();
+
+  // Answered (×): the next page's first wait says nothing of it.
+  await firstOffer(page).locator("[data-hint-dismiss]").click();
+  await expect(firstOffer(page)).toHaveCount(0);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => window.__arugula?.client.connected)).toBe(true);
+  await waits(page, "done");
+  await page.waitForTimeout(1000);
+  await expect(page.locator("[data-hint]")).toHaveCount(0);
 });
 
 test("never on a joined machine", async ({ page }) => {
   await openFresh(page, true);
   const t = Date.now();
   await waits(page);
+  await expect(firstOffer(page)).toHaveCount(0);
   await backAt(page, t + 7 * MIN);
   await page.waitForTimeout(1500);
   await expect(offer(page)).toHaveCount(0);
+  await expect(firstOffer(page)).toHaveCount(0);
 });
 
 test("signed in, a prompt already waiting as the page opens gets the phone's QR code, not push's offer, once", async ({ page }) => {
