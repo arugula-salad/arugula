@@ -224,7 +224,8 @@ pub enum What {
     /// What an editor sends its followers (M28).
     Follow(serde_json::Value),
     /// What the agent in it is doing, read off its screen (#145), and for
-    /// a blocked one what it asks.
+    /// a blocked one what it asks: blocked again, while it was already, is
+    /// the same prompt read again, saying something else (Arugula #2409).
     Screen(AgentState, Option<String>),
 }
 
@@ -2329,10 +2330,15 @@ impl State {
         w.looked = now;
         w.dirty = false;
         let seen = w.agent.detect(&self.engine.title(), &self.engine.screen_lines());
-        let state = seen.as_ref().map(|d| d.state);
-        let Some(changed) = w.debounce.see(now, state) else { return };
-        debug!(pane = self.id, agent = w.agent.id, ?changed, rule = seen.as_ref().map(|d| d.rule), "agent screen");
-        let headline = seen.and_then(|d| d.headline);
+        let Some((changed, headline)) = w.debounce.look(now, seen.as_ref()) else { return };
+        debug!(
+            pane = self.id,
+            agent = w.agent.id,
+            ?changed,
+            rule = seen.as_ref().map(|d| d.rule),
+            ?headline,
+            "agent screen"
+        );
         self.notify(What::Screen(changed, headline));
     }
 

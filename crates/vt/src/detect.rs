@@ -403,7 +403,9 @@ const CONFIRM_CAP: Duration = Duration::from_millis(700);
 /// reporting: working and blocked at once, idle once it's held, and leaving
 /// blocked once that's held too (Arugula #2406). A dialog's redraw, a resize
 /// say, can be looked at half drawn; that isn't its answer. Once someone
-/// answers a prompt it reported, the next one counts as new (#2407).
+/// answers a prompt it reported, the next one counts as new (#2407). What
+/// a prompt says is read again while it's up: the look that saw it first
+/// may have landed while it was drawn (#2409).
 #[derive(Debug)]
 pub struct Debounce {
     started: Instant,
@@ -414,6 +416,10 @@ pub struct Debounce {
     /// A change it waits to see held: the state, seen this many times,
     /// first and last when.
     held: Option<(AgentState, u8, Instant, Instant)>,
+    /// What the prompt it reported says, as reported...
+    said: Option<String>,
+    /// ...and something else it says, waiting to be seen held, as `held`.
+    retold: Option<(Option<String>, u8, Instant, Instant)>,
     /// The prompt it reported was answered (Arugula #2407): a prompt seen
     /// now, the next one or the same one still up, is reported again once
     /// it holds, and working at once.
@@ -422,7 +428,7 @@ pub struct Debounce {
 
 impl Debounce {
     pub fn new(now: Instant) -> Self {
-        Self { started: now, looked: false, shown: None, held: None, answered: false }
+        Self { started: now, looked: false, shown: None, held: None, said: None, retold: None, answered: false }
     }
 
     /// The state last reported.
@@ -431,9 +437,10 @@ impl Debounce {
     }
 
     /// Whether it wants another look soon (it hasn't looked since its grace
-    /// period, or it's waiting to confirm a change or see past an answer).
+    /// period, or it's waiting to confirm a change, see past an answer, or
+    /// read a prompt again).
     pub fn pending(&self) -> bool {
-        !self.looked || self.held.is_some() || self.answered
+        !self.looked || self.held.is_some() || self.retold.is_some() || self.answered
     }
 
     /// Someone answered the prompt it reported (typed at it), and the agent
@@ -468,25 +475,59 @@ impl Debounce {
             Some(_) => seen == Idle,
             None => false,
         };
-        if hold {
-            let (n, first, last) = match self.held {
-                Some((s, n, first, last)) if s == seen && now.duration_since(last) >= CONFIRM_GAP => {
-                    (n + 1, first, now)
-                }
-                Some((s, n, first, last)) if s == seen => (n, first, last),
-                // Nothing held, or something else: start again.
-                _ => (1, now, now),
-            };
-            if n < CONFIRMS && now.duration_since(first) < CONFIRM_CAP {
-                self.held = Some((seen, n, first, last));
-                return None;
-            }
+        if hold && !settled(&mut self.held, seen, now) {
+            return None;
         }
         self.held = None;
         self.answered = false;
         self.shown = Some(seen);
         Some(seen)
     }
+
+    /// [`see`](Self::see) with what the screen says, for a prompt: returns
+    /// the state to report and its headline. A look can land while a
+    /// prompt's dialog is drawn, or redrawn, and read it as some other
+    /// prompt ("waiting for you to choose") or take a line of the dialog
+    /// for its command (Arugula #2409). So while the prompt is up, what it
+    /// says is read again, and reported once something else holds as a
+    /// change does.
+    pub fn look(&mut self, now: Instant, seen: Option<&Detection>) -> Option<(AgentState, Option<String>)> {
+        if let Some(state) = self.see(now, seen.map(|d| d.state)) {
+            self.retold = None;
+            self.said = seen.and_then(|d| d.headline.clone());
+            return Some((state, self.said.clone()));
+        }
+        match seen {
+            Some(d)
+                if self.shown == Some(Blocked) && d.state == Blocked && !self.answered && d.headline != self.said =>
+            {
+                if settled(&mut self.retold, d.headline.clone(), now) {
+                    self.retold = None;
+                    self.said = d.headline.clone();
+                    return Some((Blocked, self.said.clone()));
+                }
+            }
+            _ => self.retold = None,
+        }
+        None
+    }
+}
+
+/// Whether `seen` holds now, counted in `held`: seen [`CONFIRMS`] times
+/// [`CONFIRM_GAP`] apart, or first seen [`CONFIRM_CAP`] ago. Something else
+/// starts the count again.
+fn settled<T: PartialEq>(held: &mut Option<(T, u8, Instant, Instant)>, seen: T, now: Instant) -> bool {
+    let (n, first, last) = match held.take() {
+        Some((s, n, first, last)) if s == seen && now.duration_since(last) >= CONFIRM_GAP => (n + 1, first, now),
+        Some((s, n, first, last)) if s == seen => (n, first, last),
+        // Nothing held, or something else: start again.
+        _ => (1, now, now),
+    };
+    if n < CONFIRMS && now.duration_since(first) < CONFIRM_CAP {
+        *held = Some((seen, n, first, last));
+        return false;
+    }
+    true
 }
 
 #[cfg(test)]

@@ -565,8 +565,9 @@ three times at a permission prompt (Arugula #2406); the replay agent
 passes resizes over, as it can't resize its pane. `record.py
 claude_two_prompts` has it run two commands at once, so answering the
 first prompt puts the second straight up (Arugula #2407);
-`agent_screens.rs` plays it as recorded, and again with nothing working
-between the two.
+`agent_screens.rs` plays it as recorded, again with nothing working
+between the two, and again stopped partway through redrawing the first
+prompt, so the first look reads it half drawn (Arugula #2409).
 `record.py claude_turn` makes one from the real `claude` (it needs
 `pip install pyte`): a pty at 80x24, a new scratch git repo under `/tmp`,
 none of your settings or hooks (`--setting-sources project`), an

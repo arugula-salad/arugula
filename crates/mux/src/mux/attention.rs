@@ -475,7 +475,11 @@ impl Daemon {
             }
             AgentState::Blocked => {
                 let why = headline.unwrap_or_else(|| format!("{name} is waiting for you"));
-                self.set_attention(pane, Attention::NeedsInput, &why);
+                if now == Attention::NeedsInput && before == Some(AgentState::Blocked) {
+                    self.retell(pane, why);
+                } else {
+                    self.set_attention(pane, Attention::NeedsInput, &why);
+                }
             }
             AgentState::Idle => match now {
                 // A turn someone started ended: done, if nobody watched it
@@ -498,6 +502,22 @@ impl Daemon {
                 _ => {}
             },
         }
+    }
+
+    /// The prompt an agent's screen showed, read again, says `why` (Arugula
+    /// #2409): the first look may have landed while its dialog was drawn.
+    /// Its card says so; nobody is pushed again. A card something else put
+    /// there (a waiting card, a held follow-up) stays.
+    fn retell(&mut self, pane: PaneId, why: String) {
+        let Some(r) = self.reasons.get_mut(&pane) else { return };
+        let plain = r.ask.is_none() && r.gate.is_none() && r.bundle.is_none() && r.actions == [Action::Dismiss];
+        if r.kind != ReasonKind::Input || !plain || r.headline == why {
+            return;
+        }
+        debug!(pane, why, "agent screen retold");
+        r.headline = why;
+        self.emit(Some(pane), EventKind::Attention { state: Attention::NeedsInput, reason: self.live_reason(pane) });
+        self.broadcast();
     }
 
     /// Whether a program in the pane has status records (#720).
