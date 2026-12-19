@@ -2241,6 +2241,12 @@ async fn fake_threads(f: FakeThreads) -> String {
                     return (StatusCode::FORBIDDEN, Json(json!({ "error": why, "reason": "agent_ungranted" })))
                         .into_response();
                 }
+                // Arugula #2411: a reply's seq as the parent goes under its
+                // thread's first message, 2, and control says so.
+                if id == "ch_reply" {
+                    return Json(json!({ "seq": 9, "mentions": [], "unreached": [], "pushed": [], "parent": 2 }))
+                        .into_response();
+                }
                 Json(json!({ "seq": 3, "mentions": ["a2"], "unreached": ["nobody"], "pushed": [],
                                   "nobody": "No one was told: @mention a person or an agent." })).into_response()
             }),
@@ -2432,6 +2438,18 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
     );
     // #1530: control's advice for a post that reached nobody, on its own line.
     assert!(summary.contains("\nNo one was told: @mention a person or an agent."), "{summary}");
+    // Arugula #2411: a reply's seq as the parent is answered under its root,
+    // and the answer says so.
+    let moved = call(&s, "post_thread", json!({ "room": "ch_reply", "text": "done", "parent": 7 })).await;
+    let summary = moved["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Posted as seq 9 in the thread of 2 in ch_reply"), "{summary}");
+    assert!(summary.contains("\nSeq 7 is a reply in the thread of 2, so it went under 2"), "{summary}");
+    // A control from before #2411 sends no parent: the answer names the one
+    // asked for, as it did, and says nothing of a move.
+    let old = call(&s, "post_thread", json!({ "room": "iss_0123", "text": "and", "parent": 5 })).await;
+    let summary = old["summary"].as_str().unwrap();
+    assert!(summary.starts_with("Posted as seq 3 in the thread of 5 in iss_0123"), "{summary}");
+    assert!(!summary.contains("is a reply"), "{summary}");
     let why = refused(&s, "post_thread", json!({ "room": "dm_ab", "text": "hi" })).await;
     assert!(why.contains("arugula grants add geek threads.post --dms"), "{why}");
     let why = refused(&s, "read_thread", json!({ "room": "ch_nope" })).await;
@@ -2443,7 +2461,10 @@ async fn an_agent_reads_and_posts_in_conversations_through_control() {
     assert!(paths.contains(&"/api/daemon/chat/search?q=on+it*&team=t1"), "{paths:?}");
     assert!(paths.contains(&"/api/daemon/chat/replies"), "{paths:?}");
     assert!(paths.contains(&"/api/daemon/chat/rooms/ch_general/files/cf_1"), "{paths:?}");
-    let post = calls.iter().find(|(p, _, _)| p == "/api/daemon/chat/rooms/iss_0123/messages").unwrap();
+    let post = calls
+        .iter()
+        .find(|(p, _, b)| p == "/api/daemon/chat/rooms/iss_0123/messages" && b["text"] == "looking, @sam")
+        .unwrap();
     // Each post goes with a key (Arugula #2032), sent again only after a lost answer.
     let mut body = post.2.clone();
     let key = body.as_object_mut().unwrap().remove("key").unwrap();

@@ -3863,7 +3863,7 @@
           },
           "parent": {
             "default": null,
-            "description": "Reply in the thread of this message (its seq) instead of posting in\nthe room: when you were asked in a thread, answer there. A reply to\na reply goes to the same thread's first message, so give that one's\nseq (a reply's `parent`).",
+            "description": "Reply in the thread of this message (its seq) instead of posting in\nthe room: when you were asked in a thread, answer there. A reply's\nseq goes under its thread's first message, as the answer says.",
             "format": "int64",
             "type": [
               "integer",

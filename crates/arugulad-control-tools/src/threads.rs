@@ -144,9 +144,8 @@ pub struct PostThreadArgs {
     #[serde(default)]
     pub remove: bool,
     /// Reply in the thread of this message (its seq) instead of posting in
-    /// the room: when you were asked in a thread, answer there. A reply to
-    /// a reply goes to the same thread's first message, so give that one's
-    /// seq (a reply's `parent`).
+    /// the room: when you were asked in a thread, answer there. A reply's
+    /// seq goes under its thread's first message, as the answer says.
     #[serde(default)]
     pub parent: Option<i64>,
     /// With `parent`: also send the reply to the room, as Slack's "Also send
@@ -1226,6 +1225,18 @@ fn lost_note(room: &str) -> String {
     )
 }
 
+/// What a post asked for under a reply says (Arugula #2411): it went under
+/// that reply's thread's first message instead. Nothing otherwise.
+fn moved_note(asked: Option<i64>, went: Option<i64>) -> Option<String> {
+    match (asked, went) {
+        (Some(asked), Some(root)) if asked != root => Some(format!(
+            "Seq {asked} is a reply in the thread of {root}, so it went under {root}, that thread's first message: \
+             pass parent {root} to answer there."
+        )),
+        _ => None,
+    }
+}
+
 /// `post_thread`.
 pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     owners_agent(c, POST_TOOL).await?;
@@ -1312,13 +1323,17 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
         CloudRefused::Unreachable(_) => format!("{}\n{}", said(e), lost_note(room)),
         e => said(e),
     })?;
+    // The thread it went in: control's, which moves a reply's seq to its
+    // thread's first message (Arugula #2411), or the one asked for, from a
+    // control that doesn't say.
+    let parent = v["parent"].as_i64().or(a.parent);
     // The session that posts is the one a mention in this thread is for
     // (#394): the room's last poster, and the thread's, whose root is the
     // message it replies under or this one (#429).
     if let Some(pane) = pane {
         let mentions = &c.app().agent_mentions;
         mentions.note_post(room, pane);
-        if let Some(root) = a.parent.or_else(|| v["seq"].as_i64()) {
+        if let Some(root) = parent.or_else(|| v["seq"].as_i64()) {
             mentions.note_thread(room, root, pane);
         }
     }
@@ -1334,8 +1349,11 @@ pub(crate) async fn post_thread(c: &Call<'_>, a: PostThreadArgs) -> Out {
     let mut summary = format!(
         "Posted as seq {}{} in {room}, labelled as your person's agent on this machine",
         v["seq"],
-        a.parent.map_or(String::new(), |p| format!(" in the thread of {p}")),
+        parent.map_or(String::new(), |p| format!(" in the thread of {p}")),
     );
+    if let Some(moved) = moved_note(a.parent, parent) {
+        summary += &format!("\n{moved}");
+    }
     if !ids.is_empty() {
         summary += &format!(", with {} file(s)", ids.len());
     }
@@ -1536,6 +1554,19 @@ mod tests {
         assert_eq!(reply["signal"], "done");
         let without = post_body(&post(json!({ "room": "r", "text": "up" })), &[]);
         assert_eq!(without, json!({ "text": "up" }));
+    }
+
+    /// A post asked for under a reply says where it went instead (Arugula
+    /// #2411); one under a thread's first message, or in the room, says
+    /// nothing more, and nor does a control that doesn't say.
+    #[test]
+    fn a_post_under_a_reply_says_it_went_under_the_root() {
+        let moved = super::moved_note(Some(7), Some(3)).unwrap();
+        assert!(moved.starts_with("Seq 7 is a reply in the thread of 3, so it went under 3"), "{moved}");
+        assert!(moved.ends_with("pass parent 3 to answer there."), "{moved}");
+        assert_eq!(super::moved_note(Some(3), Some(3)), None);
+        assert_eq!(super::moved_note(None, None), None);
+        assert_eq!(super::moved_note(Some(7), None), None);
     }
 
     /// A chief of staff's log line says so to control (Arugula #2091); a

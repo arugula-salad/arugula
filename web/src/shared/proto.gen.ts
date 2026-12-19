@@ -2398,7 +2398,13 @@ call_summary?: CallSummaryTicket,
  * was lost (Arugula #2032): `seq` is that one's, and nobody was told
  * again. Only `seq` and `mention_status` are said then.
  */
-again?: boolean, };
+again?: boolean, 
+/**
+ * The thread it went in, by its first message's seq (Arugula #2411): a
+ * `parent` that named a reply is that reply's thread's first message.
+ * `None` for a post in the room.
+ */
+parent?: number, };
 
 /**
  * Who's around, for one reader: themselves and everyone who shares a team
