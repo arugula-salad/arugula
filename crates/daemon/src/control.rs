@@ -1615,7 +1615,7 @@ impl Control {
             started: Default::default(),
             refreshed: watch::channel(0).0,
             team_box: Default::default(),
-            http: control_http().timeout(Duration::from_secs(20)).build().expect("http client"),
+            http: control_http().timeout(TRY_LIMIT).build().expect("http client"),
             published: Default::default(),
             no_relay,
             control_urls: Default::default(),
@@ -1975,18 +1975,20 @@ impl Control {
 
     /// [`Control::post_signed`] for an agent's tool call (a hosted
     /// session's `watch`): it answers within [`AGENT_LIMIT`] all told, as
-    /// [`Control::cloud`] does (Arugula #1850).
+    /// [`Control::cloud`] does (Arugula #1850), and by the end of the tool
+    /// call it's made in ([`agent_call`], Arugula #2412).
     pub async fn post_signed_for_agent<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
         body: &impl Serialize,
     ) -> anyhow::Result<T> {
-        match tokio::time::timeout(AGENT_LIMIT, self.post_signed_with(AGENT_PATIENCE, path, body)).await {
+        let sent = async { Ok(self.post_signed_with(AGENT_PATIENCE, path, body).await) };
+        match within(AGENT_LIMIT, true, sent).await {
             Ok(got) => got,
-            Err(_) => {
-                info!(path, "control didn't answer in time");
-                Err(anyhow::anyhow!(no_answer(AGENT_LIMIT, true)))
-            }
+            Err(e) => Err(anyhow::anyhow!(match e {
+                CloudRefused::Unreachable(said) => said,
+                other => other.to_string(),
+            })),
         }
     }
 
@@ -3146,13 +3148,17 @@ impl Control {
                 None => req,
             }
         };
+        let write = method != reqwest::Method::GET;
         let (status, got) = self.patiently(method.as_str(), path_and_query, patience, build).await.map_err(|e| {
+            // A try that ran out says so as an agent's call does (Arugula
+            // #2412), not as "connection error: timed out".
+            let timed_out = e.is_timeout();
             // With its causes: reqwest's own words are only "error sending
             // request", which can't tell a timeout from a dropped
             // connection (Arugula #621).
             let e = format!("{:#}", anyhow::Error::from(e));
             info!(path = path_and_query, error = %e, "control didn't answer");
-            CloudRefused::Unreachable(e)
+            CloudRefused::Unreachable(if timed_out { no_answer(TRY_LIMIT, write) } else { e })
         })?;
         let v: serde_json::Value = serde_json::from_slice(&got).unwrap_or_default();
         if (200..300).contains(&status) {
@@ -3672,6 +3678,10 @@ async fn relay_once(
 /// try again.
 pub const AGENT_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long one try of a call to control waits for its answer
+/// ([`Control`]'s client).
+const TRY_LIMIT: Duration = Duration::from_secs(20);
+
 /// An agent's call waits out this much of a maintenance window, so that
 /// it says so (calmly, [`CloudRefused::Maintenance`]) within
 /// [`AGENT_LIMIT`].
@@ -3690,15 +3700,66 @@ fn no_answer(limit: Duration, write: bool) -> String {
 }
 
 /// `call`, or, if it takes longer than `limit`, [`CloudRefused::Unreachable`]
-/// saying so ([`no_answer`]).
+/// saying so ([`no_answer`]). Inside an agent's tool call ([`agent_call`]) it
+/// ends by the call's end too, and says the call's limit when that's what
+/// ran out (Arugula #2412).
 async fn within<T>(
     limit: Duration,
     write: bool,
     call: impl std::future::Future<Output = Result<T, CloudRefused>>,
 ) -> Result<T, CloudRefused> {
-    tokio::time::timeout(limit, call).await.unwrap_or_else(|_| {
+    let own = tokio::time::Instant::now() + limit;
+    let (ends, limit) = match CALL_ENDS.try_with(|c| *c) {
+        Ok((ends, of_call)) if ends < own => (ends, of_call),
+        _ => (own, limit),
+    };
+    tokio::time::timeout_at(ends, call).await.unwrap_or_else(|_| {
         info!(limit = limit.as_secs_f64(), write, "control didn't answer in time");
         Err(CloudRefused::Unreachable(no_answer(limit, write)))
+    })
+}
+
+/// How long past its limit an agent's tool call has to answer with what
+/// control's calls said ([`agent_call`]): 2 seconds of 30.
+fn call_grace(limit: Duration) -> Duration {
+    (limit / 10).min(Duration::from_secs(2))
+}
+
+tokio::task_local! {
+    /// When the agent's tool call running here ends at the latest, and
+    /// its limit ([`agent_call`]).
+    static CALL_ENDS: (tokio::time::Instant, Duration);
+}
+
+/// How long an agent's tool call that reaches control takes at most:
+/// [`AGENT_LIMIT`], or in a debug build `ARUGULA_AGENT_LIMIT_MS`, for tests
+/// that don't wait 30 seconds.
+pub fn agent_limit() -> Duration {
+    cfg!(debug_assertions)
+        .then(|| std::env::var("ARUGULA_AGENT_LIMIT_MS").ok()?.parse().ok())
+        .flatten()
+        .map_or(AGENT_LIMIT, Duration::from_millis)
+}
+
+/// Run `call`, an agent's tool call that reaches control, so that it
+/// answers within `limit` all told (Arugula #2412). Its calls to control
+/// share the limit, so a tool that makes several in a row (`read_thread`
+/// on `staff`: the project, the staff room, then its messages) can't take
+/// 30 seconds for each; the one that runs out says so, as [`no_answer`].
+/// The tool then has [`call_grace`] to answer with that (or to do without,
+/// as `doc new` keeps a Doc here); what else it waits on (the mux, a
+/// subprocess) is cut there, said the same way: `write` for a tool that
+/// changes things.
+pub async fn agent_call<T>(
+    limit: Duration,
+    write: bool,
+    call: impl std::future::Future<Output = T>,
+) -> Result<T, String> {
+    let ends = tokio::time::Instant::now() + limit;
+    let cut = ends + call_grace(limit);
+    tokio::time::timeout_at(cut, CALL_ENDS.scope((ends, limit), call)).await.map_err(|_| {
+        info!(limit = limit.as_secs_f64(), write, "an agent's tool call didn't end in time");
+        CloudRefused::Unreachable(no_answer(limit, write)).to_string()
     })
 }
 
@@ -5093,6 +5154,59 @@ pub(crate) mod tests {
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         assert!(matches!(e, CloudRefused::Unreachable(_)), "{e:?}");
         assert!(e.to_string().starts_with("can't reach Arugula cloud: "), "{e}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Arugula #2412: a tool call's requests to control share its limit. A
+    /// control that answers each slowly, each well within 30 seconds, can't
+    /// hold the call past the limit (as `read_thread` on `staff` makes
+    /// three), and the request that runs out says so as #1850 does. A wait
+    /// that isn't control's (the mux, a subprocess) is cut too.
+    #[tokio::test]
+    async fn an_agents_tool_call_ends_within_its_limit_all_told() {
+        use axum::{Router, routing::get};
+        use reqwest::Method;
+        use std::time::Instant;
+        let dir = std::env::temp_dir().join(format!("arugula-call-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            axum::Json(serde_json::json!({ "ok": true }))
+        };
+        let app = Router::new().route("/api/slow", get(slow));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        crate::task::spawn(async move { axum::serve(l, app).await });
+        let c = joined_at(&dir, &url);
+
+        let limit = Duration::from_millis(600);
+        let start = Instant::now();
+        let three = async {
+            for _ in 0..3 {
+                c.cloud(Method::GET, "/api/slow", None).await?;
+            }
+            Ok::<_, CloudRefused>(())
+        };
+        let e = agent_call(limit, false, three).await.unwrap().unwrap_err();
+        let took = start.elapsed();
+        assert!(took >= limit && took < limit + call_grace(limit), "{took:?}");
+        assert_eq!(e.to_string(), "can't reach Arugula cloud: no answer in 0.6s; try again");
+        // Two in a row fit: the call goes on.
+        let two = async {
+            c.cloud(Method::GET, "/api/slow", None).await?;
+            c.cloud(Method::GET, "/api/slow", None).await
+        };
+        assert!(agent_call(limit, false, two).await.unwrap().is_ok());
+
+        // Something else that never ends: cut at the limit and its grace.
+        let start = Instant::now();
+        let e = agent_call(Duration::from_millis(300), true, std::future::pending::<()>()).await.unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        assert_eq!(
+            e,
+            "can't reach Arugula cloud: no answer in 0.3s; it may have gone through: check before trying again"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

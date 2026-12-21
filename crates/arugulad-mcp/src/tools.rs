@@ -1981,6 +1981,34 @@ pub fn listed_names(scope: Scope, on: On, feedback: bool) -> Vec<String> {
 /// its arguments without the kind.
 /// Every kind answers, listed or not; `on` only says which ones an error
 /// names.
+/// Whether a call to `name` reaches Arugula cloud, and nothing else that
+/// takes long, and if so whether it changes things: such a call answers
+/// within [`AGENT_LIMIT`](arugulad_base::control::AGENT_LIMIT) all told,
+/// its calls to control together (Arugula #2412). A file's upload or
+/// download isn't: it takes as long as the file does.
+fn control_bound(name: &str, args: &Value) -> Option<bool> {
+    let mut args = args.clone();
+    old_names(name, &mut args).ok()?;
+    let kind = args.get("kind").and_then(Value::as_str);
+    let given = |k: &str| match &args[k] {
+        Value::Null => false,
+        Value::String(s) => !s.trim().is_empty(),
+        Value::Array(a) => !a.is_empty(),
+        _ => true,
+    };
+    let reads = matches!(kind, Some("list" | "read" | "types" | "events" | "get"));
+    match name {
+        "read_thread" if given("file") => None,
+        "post_thread" if given("files") => None,
+        "read_thread" | "search_threads" | "board_read" | "forge_read" | "read_invite" | "read_cloud"
+        | "read_deploy" | "read_run" => Some(false),
+        "post_thread" | "board_write" | "issue_write" | "tracker_write" | "todo" | "ask_approval" | "link"
+        | "invite_person" | "watch" => Some(!reads),
+        "doc" if kind == Some("new") => Some(true),
+        _ => None,
+    }
+}
+
 fn route(name: &str, mut args: Value, on: On) -> Result<(Def, Option<&'static str>, Value), String> {
     old_names(name, &mut args)?;
     let def = all_defs().into_iter().find(|d| d.name == name).ok_or_else(|| format!("no tool {name}"))?;
@@ -2050,8 +2078,18 @@ impl ToolCall<'_, '_> {
     /// its own MCP token, never by a header.
     pub async fn dispatch(&self, name: &str, args: Value) -> CallToolResult {
         use arugulad_base::acting::{as_character, with_talker};
-        let (who, talker) = self.acting().await;
-        Box::pin(as_character(who, with_talker(talker, self.dispatch_as(name, args)))).await
+        use arugulad_base::control::{agent_call, agent_limit};
+        let bound = control_bound(name, &args);
+        let call = async {
+            let (who, talker) = self.acting().await;
+            Box::pin(as_character(who, with_talker(talker, self.dispatch_as(name, args)))).await
+        };
+        match bound {
+            None => call.await,
+            Some(write) => agent_call(agent_limit(), write, call)
+                .await
+                .unwrap_or_else(|e| CallToolResult::error(vec![ContentBlock::text(e)])),
+        }
     }
 
     /// The character this call's agent block is, with its row: what its
