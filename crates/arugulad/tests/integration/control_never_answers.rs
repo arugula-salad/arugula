@@ -70,16 +70,16 @@ fn serve(agents: Router) -> (tokio::runtime::Runtime, String) {
     (rt, url)
 }
 
-/// A daemon joined to the control at `url`, and an MCP session as its
-/// agent block.
-fn agent(url: &str) -> (Daemon, Mcp) {
+/// A daemon joined to the control at `url`, an MCP session as its agent
+/// block, and the block.
+fn agent(url: &str) -> (Daemon, Mcp, u64) {
     let ms = LIMIT.as_millis().to_string();
     let d = Daemon::child_in(&[], &[("ARUGULA_AGENT_LIMIT_MS", &ms)], |state| enroll(state, url));
     let config = json!({ "agent": "acp", "command": [PYTHON, fake()], "title": "Chief of staff", "prompt": "hello" });
     let block = d.open_with(json!({ "type": "agent", "config": config }));
     d.wait(block, "idle");
     let mcp = Mcp::bridge(&d, Some(block));
-    (d, mcp)
+    (d, mcp, block)
 }
 
 /// `call` fails within the limit and a little, with #1850's words.
@@ -94,7 +94,7 @@ fn ends_in_time(what: &str, call: impl FnOnce() -> Result<Value, String>, said: 
 #[test]
 fn read_thread_on_staff_ends_within_the_limit_all_told() {
     let (_rt, url) = serve(Router::new().fallback(slow_or_never));
-    let (_d, mcp) = agent(&url);
+    let (_d, mcp, _) = agent(&url);
     // The project and the staff room come, each in a third of the limit;
     // the messages never do. Before #2412 that was 30 seconds for each.
     let read = || mcp.call("read_thread", json!({ "room": "staff" }));
@@ -104,10 +104,25 @@ fn read_thread_on_staff_ends_within_the_limit_all_told() {
 #[test]
 fn doc_new_ends_within_the_limit_when_control_never_answers() {
     let (_rt, url) = serve(Router::new().fallback(never));
-    let (_d, mcp) = agent(&url);
+    let (_d, mcp, _) = agent(&url);
     let new = || mcp.call("doc", json!({ "kind": "new", "title": "Stand-up", "project": "prj_1" }));
     ends_in_time("doc new", new, "no answer in 3s; try again");
     // read_thread too, on the first thing it asks.
     let read = || mcp.call("read_thread", json!({ "room": "staff" }));
     ends_in_time("read_thread", read, "can't reach Arugula cloud: no answer in 3s; try again");
+}
+
+#[test]
+fn a_wait_longer_than_the_limit_is_never_cut() {
+    let (_rt, url) = serve(Router::new().fallback(never));
+    let (_d, mcp, block) = agent(&url);
+    // It waits on purpose, past the limit, and says it's still running.
+    let asked = Duration::from_secs(5);
+    let start = Instant::now();
+    // The idle block never asks for input here.
+    let wait = json!({ "pane": format!("%{block}"), "until": "needs_input", "timeout": 5 });
+    let waited = mcp.call("wait", wait).unwrap();
+    let took = start.elapsed();
+    assert!(took >= asked, "{took:?}: {waited}");
+    assert_eq!(waited["state"], "still running", "{waited}");
 }

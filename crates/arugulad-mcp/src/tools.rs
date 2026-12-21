@@ -5289,6 +5289,39 @@ const NO_BROWSER: &str =
 mod tests {
     use crate::mcp::tools::open_lands_on_machine;
 
+    /// Arugula #2412: which calls answer within the limit all told, and
+    /// whether a cut one says it may have gone through. What waits on
+    /// purpose, or moves a file, isn't cut.
+    #[test]
+    fn only_calls_that_just_reach_control_are_cut_and_writes_say_so() {
+        use super::control_bound;
+        use serde_json::json;
+        let none = json!({});
+        for read in ["read_thread", "search_threads", "board_read", "forge_read", "read_invite", "read_cloud"] {
+            assert_eq!(control_bound(read, &none), Some(false), "{read}");
+        }
+        for read in ["read_deploy", "read_run"] {
+            assert_eq!(control_bound(read, &none), Some(false), "{read}");
+        }
+        for write in ["post_thread", "board_write", "issue_write", "tracker_write", "todo", "ask_approval", "link"] {
+            assert_eq!(control_bound(write, &json!({ "kind": "add" })), Some(true), "{write}");
+        }
+        assert_eq!(control_bound("invite_person", &none), Some(true));
+        assert_eq!(control_bound("watch", &json!({ "kind": "create" })), Some(true));
+        assert_eq!(control_bound("watch", &json!({ "kind": "list" })), Some(false));
+        assert_eq!(control_bound("doc", &json!({ "kind": "new" })), Some(true));
+        // Waits on purpose, starts something, or moves a file: never cut.
+        for long in ["wait", "run", "start_agent", "session_start", "start_run", "device_call", "capabilities"] {
+            assert_eq!(control_bound(long, &none), None, "{long}");
+        }
+        for kind in ["asset", "open", "fill"] {
+            assert_eq!(control_bound("doc", &json!({ "kind": kind })), None, "doc {kind}");
+        }
+        assert_eq!(control_bound("read_thread", &json!({ "room": "staff", "file": "cf_1" })), None);
+        assert_eq!(control_bound("post_thread", &json!({ "room": "staff", "files": ["a.png"] })), None);
+        assert_eq!(control_bound("post_thread", &json!({ "room": "staff", "files": [] })), Some(true));
+    }
+
     /// Arugula #2168: a chief of staff started by an agent names the grants
     /// web Start's card would have asked for, by scope.
     #[test]
