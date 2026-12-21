@@ -34,6 +34,8 @@ mod chief_of_staff_wakes;
 #[cfg(unix)]
 mod client_fixtures;
 mod control_moves;
+#[cfg(unix)]
+mod control_never_answers;
 mod control_refusal_words;
 mod control_state;
 mod conversations;

@@ -1053,19 +1053,31 @@ impl ServerHandler for Server {
             .ok_or_else(|| McpError::invalid_request("not a session's agent", None))?;
         info!(tool = %request.name, session, "session mcp call");
         let args = request.arguments.map(Value::Object).unwrap_or_else(|| json!({}));
-        let out = match &*request.name {
-            READ => self.read(&session, args).await,
-            COMMENT => self.comment(&session, args).await,
-            CREATE => self.create(&session, args).await,
-            CREATE_DOC => self.create_doc(&session, args).await,
-            FILL_DOC => self.fill_doc(&session, args).await,
-            READ_DOC => self.read_doc(&session, args).await,
-            READ_THREAD => self.read_thread(&session, args).await,
-            POST_THREAD => self.post_thread(&session, args).await,
-            BOARD_READ => self.board_read(&session, args).await,
-            ASK_APPROVAL => self.ask_approval(&session, args).await,
-            WATCH => self.watch(&session, args).await,
-            other => Err(format!("no tool {other}")),
+        // Each reaches control, and answers within its limit all told
+        // (Arugula #2412); a post's files take as long as they do.
+        let files = args["files"].as_array().is_some_and(|f| !f.is_empty());
+        let write = !matches!(&*request.name, READ | READ_DOC | READ_THREAD | BOARD_READ);
+        let call = async {
+            match &*request.name {
+                READ => self.read(&session, args).await,
+                COMMENT => self.comment(&session, args).await,
+                CREATE => self.create(&session, args).await,
+                CREATE_DOC => self.create_doc(&session, args).await,
+                FILL_DOC => self.fill_doc(&session, args).await,
+                READ_DOC => self.read_doc(&session, args).await,
+                READ_THREAD => self.read_thread(&session, args).await,
+                POST_THREAD => self.post_thread(&session, args).await,
+                BOARD_READ => self.board_read(&session, args).await,
+                ASK_APPROVAL => self.ask_approval(&session, args).await,
+                WATCH => self.watch(&session, args).await,
+                other => Err(format!("no tool {other}")),
+            }
+        };
+        let out = if files {
+            call.await
+        } else {
+            let limit = arugulad_base::control::agent_limit();
+            arugulad_base::control::agent_call(limit, write, call).await.and_then(|o| o)
         };
         let res = match out {
             Ok(v) => CallToolResult::structured(v),
