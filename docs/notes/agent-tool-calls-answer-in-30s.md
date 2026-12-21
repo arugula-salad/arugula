@@ -1,6 +1,6 @@
 ---
 section: Fixed
-title: An agent's tool call to Arugula cloud answers within 30s all told
+title: Agent tool calls to Arugula cloud end within 30s in all
 line: read_thread, doc new and the other tools that reach Arugula cloud answer within 30 seconds in all, even when they ask it several things in a row, instead of 30 seconds for each.
 headline: no
 ---
