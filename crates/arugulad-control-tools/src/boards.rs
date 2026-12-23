@@ -77,7 +77,7 @@ use arugulad_base::characters;
 pub(crate) const READ_TOOL: &str = "board_read";
 pub(crate) const WRITE_TOOL: &str = "board_write";
 
-pub(crate) const READ_DESCRIPTION: &str = "Read a project's board in Arugula cloud (an epic when it has a goal; with this machine's boards.read grant over its project). One row is one piece of work: an issue (or a PR with no issue), or a note, with a one-line note and what is attached to it (work: PRs, agent blocks, runs; proof: runs, links). The lanes follow the work and nobody sets them. Lane by the row's primary item: Next (Plane triage, backlog or unstarted; a note), Doing (a Plane started state; or an agent block that isn't closed, or a run running), Review (a PR is open; or a Plane started state with 'review' in its name), Done (the issue is completed or canceled, or the PR merged or closed). A canceled item (a Plane project's cancelled state, or a native issue closed as not planned or a duplicate) is Done, marked cancelled and never proven; any other Done row is proven by CI or by evidence, or not proven yet. Groups are the plan's phases or waves. Returns the board as 72-column text, each row by its item (#N, IDENT-N), its Docs (the research and prototypes linked to it, with the ids unlink_doc takes), and its progress; a Steps block after the lanes puts open rows in order by what they wait on (blocks edges, stacked PRs; Doing and Review rows are step 1), with the longest open chain; with verbose: true, also the JSON with ids, revs and each row's step. With board (brd_…): that board, or only its matching rows with q (an item's number #541, a Plane key ARUGU-12, or words in the title or note), lane (next, doing, review or done) and group (its title or zon_…), under a line that says how many of the rows are shown. Without: the project's boards (the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project), to pick one from. With live: true, what runs in each of the project's environments (commit, release, open pin, when observed; else unknown, never \"not live\"), and the board's rows each runs.";
+pub(crate) const READ_DESCRIPTION: &str = "Read a project's board in Arugula cloud (an epic when it has a goal; with this machine's boards.read grant over its project). One row is one piece of work: an issue (or a PR with no issue), or a note, with a one-line note and what is attached to it (work: PRs, agent blocks, runs; proof: runs, links). The lanes follow the work and nobody sets them. Lane by the row's primary item: Next (Plane triage, backlog or unstarted; a note), Doing (a Plane started state; or an agent block that isn't closed, or a run running), Review (a PR is open; or a Plane started state with 'review' in its name), Done (the issue is completed or canceled, or the PR merged or closed). A canceled item (a Plane project's cancelled state, or a native issue closed as not planned or a duplicate) is Done, marked cancelled and never proven; any other Done row is proven by CI or by evidence, or not proven yet. Groups are the plan's phases or waves. Returns the board as 72-column text, each row by its item (#N, IDENT-N), its Docs (the research and prototypes linked to it, with the ids unlink_doc takes), and its progress; a Steps block after the lanes puts open rows in order by what they wait on (blocks edges, stacked PRs; Doing and Review rows are step 1), with the longest open chain; with verbose: true, also the JSON with ids, revs and each row's step. With board (brd_…): that board, or only its matching rows with q (an item's number #541, a Plane key ARUGU-12, or words in the title or note), lane (next, doing, review or done) and group (its title or zon_…), under a line that says how many of the rows are shown. Without: the project's open boards (the current project: the project you pass, else the one your block was started on (start_agent's issue), else your session's, else the one this clone's GitHub repo is linked to, else your person's default project), to pick one from. With live: true, what runs in each of the project's environments (commit, release, open pin, when observed; else unknown, never \"not live\"), and the board's rows each runs.";
 
 pub(crate) const WRITE_DESCRIPTION: &str = "Write to a project's board in Arugula cloud, labelled as your person's agent on this machine, never as them. One row is one piece of work, addressed by its item (#N, owner/repo#N, IDENT-N or an iss_/fi_ id: a bare #N is the project's native issue when it has one, else the one linked repo's item, and a repo's PR or issue is owner/repo#N; IDENT-N, such as ALL-2212, is a Plane item, and forge_read items with provider plane gives its fi_ id), never by a row id. Lanes follow the work (board_read says how); you can't set one. Add issues with add. A PR or an agent block is not a row of its own: attach it to the row of its issue. A merged PR closes a native issue by Closes Arugula #N, or (#N) in its title; other mentions only link. hold marks an issue not finished, so a merged PR doesn't close it; release clears it, closing the issue if its PR already merged. When a PR is only part of an issue (part of Arugula #N), hold the issue with what's left. ask puts a decision to a person (who, the question, up to four options, a recommendation, why); their answer wakes you as a follow-up, so never wait. Groups are phases or waves: add_group, rename_group, move_group, delete_group; group puts a row in one. note sets a row's one-line note (rev refuses a stale write), drop removes a row you added, detach takes off an attachment you made. Blockers and order: the `link` tool (kind `blocks`). link_doc puts a Doc on a board, or on one row as its spike or research; unlink_doc takes it off. You may also make a board (an epic, with a goal; capabilities has epics_as_boards), set its title and goal, reopen it, or close it with a note on what a person can now do. A named session that makes a board leads it; lead_board takes the lead, release: true lets it go (only the lead's machine or a person can). verbose: true answers with the whole board. One failed item doesn't stop the rest.";
 
@@ -134,6 +134,10 @@ pub struct ReadBoardArgs {
     /// for them to approve.
     #[serde(default)]
     pub asks: bool,
+    /// Without board: the project's closed boards instead of its open ones,
+    /// the most recently closed first (Arugula #2413).
+    #[serde(default)]
+    pub closed: bool,
 }
 
 /// A board's lane, to read only its rows.
@@ -1634,21 +1638,53 @@ pub(crate) async fn board_read(c: &Call<'_>, a: ReadBoardArgs) -> Out {
     let list: BoardList =
         serde_json::from_value(v).map_err(|e| format!("Arugula cloud sent boards I can't read: {e}"))?;
     let which = chosen_line(c, &chosen).await;
-    let s = format!(
-        "{which}. {}",
-        match list.boards.len() {
-            0 => format!("Project {} has no boards. board_write create_board makes one.", list.project),
-            n => format!(
-                "{n} board(s) in project {}: {}. board_read with board reads one.",
-                list.project,
-                list.boards.iter().map(|b| format!("{} ({})", quoted(&b.title), b.id)).collect::<Vec<_>>().join("; ")
-            ),
-        }
-    );
+    let s = format!("{which}. {}", list_text(&list, a.closed));
     match a.verbose {
         true => done(s, list),
         false => done(s, serde_json::json!({})),
     }
+}
+
+/// The most closed boards `board_read` names with `closed`; verbose has
+/// them all.
+const CLOSED_SHOWN: usize = 100;
+
+/// `board_read` without a board (Arugula #2413): the project's open boards
+/// and how many are closed, or with `closed` its closed boards, the most
+/// recently closed first; a list cut short says so and how to see the rest.
+fn list_text(list: &BoardList, closed: bool) -> String {
+    let named = |b: &&wire::Board| format!("{} ({})", quoted(&b.title), b.id);
+    let (mut shut, open): (Vec<&wire::Board>, Vec<&wire::Board>) =
+        list.boards.iter().partition(|b| b.closed_at.is_some());
+    let p = &list.project;
+    if list.boards.is_empty() {
+        return format!("Project {p} has no boards. board_write create_board makes one.");
+    }
+    if !closed {
+        let open_part = match open.len() {
+            0 => format!("Project {p} has no open boards"),
+            n => format!("{n} open board(s) in project {p}: {}", open.iter().map(named).collect::<Vec<_>>().join("; ")),
+        };
+        let closed_part = match shut.len() {
+            0 => String::new(),
+            n => format!(" {n} closed: board_read with closed: true lists them."),
+        };
+        return format!("{open_part}.{closed_part} board_read with board reads one.");
+    }
+    if shut.is_empty() {
+        return format!("Project {p} has no closed boards; {} open.", open.len());
+    }
+    shut.sort_by(|a, b| b.closed_at.cmp(&a.closed_at).then_with(|| a.id.cmp(&b.id)));
+    let n = shut.len();
+    let cut = match n > CLOSED_SHOWN {
+        true => format!(" Showing {CLOSED_SHOWN} of {n}, the most recently closed; verbose: true has them all."),
+        false => String::new(),
+    };
+    format!(
+        "{n} closed board(s) in project {p}, the most recently closed first: {}.{cut} board_read with board reads one; \
+         board_write reopen_board opens one again.",
+        shut.iter().take(CLOSED_SHOWN).map(named).collect::<Vec<_>>().join("; ")
+    )
 }
 
 /// `board_read` with `live` (Arugula #1769): each of the project's
@@ -2227,6 +2263,7 @@ mod tests {
             person: None,
             live: false,
             asks: false,
+            closed: false,
         }
     }
 
@@ -2400,6 +2437,50 @@ mod tests {
             "zones": [{ "id": "lane_next", "rev": 0, "title": "Next", "kind": "lane", "rows": rows }],
         }))
         .unwrap()
+    }
+
+    /// A project's list of `open` open boards and `closed` closed ones,
+    /// brd_c0 closed first.
+    fn listing(open: u64, closed: u64) -> BoardList {
+        let b = |id: String, closed_at: Option<u64>| {
+            json!({ "id": id, "project": "prj_1", "title": "B", "created_by": "a1", "created_at": 1,
+                    "updated_at": 1, "closed_at": closed_at })
+        };
+        let open = (0..open).map(|n| b(format!("brd_o{n}"), None));
+        let closed = (0..closed).map(|n| b(format!("brd_c{n}"), Some(10 + n)));
+        serde_json::from_value(json!({ "project": "prj_1", "boards": open.chain(closed).collect::<Vec<_>>() })).unwrap()
+    }
+
+    /// board_read without a board names the open boards and counts the
+    /// closed ones (Arugula #2413); with closed it names those, the most
+    /// recently closed first, and says when it stops short of them all.
+    #[test]
+    fn the_board_list_names_open_boards_and_says_when_closed_ones_are_cut() {
+        assert_eq!(
+            list_text(&listing(0, 0), false),
+            "Project prj_1 has no boards. board_write create_board makes one."
+        );
+        assert_eq!(
+            list_text(&listing(2, 0), false),
+            "2 open board(s) in project prj_1: \"B\" (brd_o0); \"B\" (brd_o1). board_read with board reads one."
+        );
+        let s = list_text(&listing(35, 65), false);
+        assert!(s.starts_with("35 open board(s) in project prj_1: "), "{s}");
+        assert!(s.ends_with(" 65 closed: board_read with closed: true lists them. board_read with board reads one."));
+        assert!(!s.contains("brd_c"), "{s}");
+        assert_eq!(
+            list_text(&listing(0, 1), false),
+            "Project prj_1 has no open boards. 1 closed: board_read with closed: true lists them. board_read with board reads one."
+        );
+
+        assert_eq!(list_text(&listing(3, 0), true), "Project prj_1 has no closed boards; 3 open.");
+        let s = list_text(&listing(1, 2), true);
+        assert!(s.starts_with("2 closed board(s) in project prj_1, the most recently closed first: \"B\" (brd_c1); \"B\" (brd_c0). board_read"), "{s}");
+        assert!(!s.contains("Showing"), "{s}");
+        let s = list_text(&listing(35, 140), true);
+        assert!(s.contains(" Showing 100 of 140, the most recently closed; verbose: true has them all. "), "{s}");
+        assert!(s.contains("(brd_c139)") && s.contains("(brd_c40)") && !s.contains("(brd_c39)"), "{s}");
+        assert!(!s.contains("brd_o"), "{s}");
     }
 
     fn row(id: &str, pointer: Value, live: Value, attachments: Value) -> Value {
