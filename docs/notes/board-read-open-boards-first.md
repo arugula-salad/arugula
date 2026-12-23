@@ -1,6 +1,6 @@
 ---
 section: Changed
-title: board_read lists a project's open boards and counts its closed ones
+title: board_read lists open boards first and counts closed ones
 line: board_read with no board names the project's open boards and says how many are closed; closed: true lists the closed ones, the most recently closed first, and says when it shows only some of them.
 headline: no
 ---
