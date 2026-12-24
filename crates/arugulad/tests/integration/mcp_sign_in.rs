@@ -142,6 +142,12 @@ fn hidden_servers_stay_hidden_in_every_block_unless_the_agent_needs_one() {
     let hidden = |id: u64, name: &str| server(&auth(&d.state(id)), name)["hidden"].clone();
     assert_eq!(hidden(b, "claude.ai Gmail"), false);
 
+    // An agent on the person's CLI can't hide its own sign-in prompts.
+    for (method, args) in [("mcp_hide", json!({ "servers": ["vanta"] })), ("mcp_show", json!({}))] {
+        assert_eq!(as_agent(&d, &format!("/api/blocks/{a}/call/{method}"), &args), 403, "{method}");
+    }
+    assert_eq!(hidden(b, "vanta"), false);
+
     // Hidden in one block, it's hidden in the other at once, and kept.
     let (status, _) = d.raw("POST", &format!("/api/blocks/{a}/call/mcp_hide"), Some(json!({ "servers": [] })));
     assert_ne!(status, 200);
@@ -163,4 +169,20 @@ fn hidden_servers_stay_hidden_in_every_block_unless_the_agent_needs_one() {
     d.wait_for("both blocks to show them", || {
         [a, b].iter().all(|&id| auth(&d.state(id)).iter().all(|s| s["hidden"] == false))
     });
+}
+
+/// A request as an agent on the person's CLI sends it (`X-Arugula-Agent`):
+/// its status.
+fn as_agent(d: &Daemon, path: &str, body: &Value) -> u16 {
+    use std::io::{Read, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(d.sock()).unwrap();
+    let body = body.to_string();
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nX-Arugula-Agent: 1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
