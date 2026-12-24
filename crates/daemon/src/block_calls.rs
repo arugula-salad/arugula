@@ -177,6 +177,9 @@ mod tests {
             ("restart", "yyydn by"),
             // Arugula #2392: the sign-in is kept in the owner's Claude Code.
             ("mcp_sign_in", "yyynn by"),
+            // Arugula #2414: hidden on the owner's machine.
+            ("mcp_hide", O),
+            ("mcp_show", O),
             ("forget", W),
             ("set_title", W),
             ("set_work", W),

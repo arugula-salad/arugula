@@ -605,6 +605,10 @@ struct Inner {
     /// Arugula #2392: its MCP servers as Claude Code last listed them (a
     /// turn's `system/init`).
     mcp_seen: Vec<mcp_auth::Server>,
+    /// Arugula #2414: the servers it asked to sign in to (it called Claude
+    /// Code's sign-in stub for each), by their tools' name: shown even when
+    /// hidden, until they're signed in to.
+    mcp_needed: Vec<String>,
     /// Servers from your settings it reopened its session with to sign in
     /// to them (their configs, so in memory only).
     sign_in: Vec<Value>,
@@ -810,6 +814,15 @@ pub fn open_transcripts() -> Vec<arugulad_base::hosted::archive::Closed> {
     open.iter().filter(|a| !a.inner.lock().unwrap().closing).map(|a| a.transcript()).collect()
 }
 
+/// Every open agent block says its state again (Arugula #2414: the hidden
+/// servers changed).
+fn everyone_changed() {
+    let open: Vec<Arc<Agent>> = OPEN.lock().unwrap().iter().filter_map(std::sync::Weak::upgrade).collect();
+    for a in open {
+        a.changed();
+    }
+}
+
 fn is_finished_stop(s: &str) -> bool {
     !matches!(s, "cancelled")
 }
@@ -844,6 +857,7 @@ impl Inner {
             heard_ms: None,
             opening: None,
             mcp_seen: vec![],
+            mcp_needed: vec![],
             sign_in: vec![],
             signing: vec![],
             sign_in_waiting: false,
@@ -1045,9 +1059,11 @@ impl Inner {
     /// finishes when the server connects). A claude.ai connector signs in
     /// on claude.ai (`claude_ai`), and an agent on a VM can't. `machine`
     /// is where the sign-in page must be finished: its callback is on
-    /// localhost here.
+    /// localhost here. Arugula #2414: one `hidden` on this machine
+    /// is left off the strip unless the agent `needed` it.
     fn mcp_auth(&self, ctx: &AgentCtx) -> Value {
         let mut servers = vec![];
+        let hidden = mcp_auth::hidden(&ctx.state_dir);
         for s in self.mcp_seen.iter().filter(|s| s.status == "needs-auth") {
             let ask = self.asks.iter().find(|a| Self::oauth_of(a) == Some(s.name.as_str()));
             let (phase, url) = match ask {
@@ -1066,6 +1082,8 @@ impl Inner {
                 "ask": ask.map(|a| &a.ask.id),
                 "claude_ai": claude_ai,
                 "why_not": (ctx.sprite.is_some() && !claude_ai).then_some("Its Claude Code runs on a VM, which a sign-in page can't call back to"),
+                "hidden": hidden.contains(&s.name),
+                "needed": self.mcp_needed.contains(&mcp_auth::tool_name(&s.name)),
             }));
         }
         if servers.is_empty() {
@@ -1738,6 +1756,15 @@ impl Inner {
                         if self.replay.is_none() && self.live {
                             self.background.saw(u, std::time::Instant::now());
                         }
+                        // Arugula #2414: the agent asked to sign in to a server.
+                        if kind == "tool_call" && self.replay.is_none() {
+                            let tool = u["_meta"]["claudeCode"]["toolName"].as_str().or(u["title"].as_str());
+                            if let Some(server) = tool.and_then(mcp_auth::stub_server)
+                                && !self.mcp_needed.iter().any(|n| n == server)
+                            {
+                                self.mcp_needed.push(server.to_owned());
+                            }
+                        }
                         let applied = match self.replay.as_mut() {
                             Some(r) => r.apply(u, at),
                             None => self.t.apply(u, at),
@@ -1840,6 +1867,10 @@ impl Inner {
             // Arugula #2392: Claude Code's MCP servers, at a turn's start.
             (None, Some(mcp_auth::SDK_MESSAGE)) => {
                 if let Some(list) = mcp_auth::servers_of(m) {
+                    // One signed in to isn't needed any more.
+                    self.mcp_needed.retain(|n| {
+                        list.iter().any(|s| s.status == "needs-auth" && mcp_auth::tool_name(&s.name) == *n)
+                    });
                     self.mcp_seen = list;
                     // By now a sign-in that went has its link, or needs none;
                     // one waiting for a turn to end still waits.
@@ -4282,6 +4313,27 @@ impl Agent {
         Ok(json!({}))
     }
 
+    /// Arugula #2414: hide `servers` from the strip of every agent block on
+    /// this machine, for good.
+    fn mcp_hide(&self, args: &Value) -> Result<Value, String> {
+        let names: Vec<&str> = args["servers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if names.is_empty() {
+            return Err("mcp_hide takes servers".into());
+        }
+        let mut set = mcp_auth::hidden(&self.ctx.state_dir);
+        set.extend(names.into_iter().map(str::to_owned));
+        mcp_auth::set_hidden(&self.ctx.state_dir, set)?;
+        everyone_changed();
+        Ok(json!({}))
+    }
+
+    /// Arugula #2414: show every hidden server again.
+    fn mcp_show(&self) -> Result<Value, String> {
+        mcp_auth::set_hidden(&self.ctx.state_dir, Default::default())?;
+        everyone_changed();
+        Ok(json!({}))
+    }
+
     /// Arugula #2392: sign in to an MCP server of its that needs it, in
     /// the person's browser: the session reopens with it (after the turn,
     /// if one is running), and its link comes as the block's ask.
@@ -4465,6 +4517,8 @@ impl Block for Agent {
             "start" | "resume" | "continue" => self.start(),
             "restart" => self.restart(by),
             "mcp_sign_in" => self.mcp_sign_in(&args, by),
+            "mcp_hide" => self.mcp_hide(&args),
+            "mcp_show" => self.mcp_show(),
             "fork" => self.fork(),
             "forget" => {
                 let mut g = self.inner.lock().unwrap();

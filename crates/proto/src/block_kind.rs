@@ -161,6 +161,10 @@ const AGENT: &[Method] = &[
     // Signs in to one of its MCP servers (Arugula #2392): the sign-in is
     // kept in the owner's Claude Code, so it's theirs to start.
     m("mcp_sign_in", Owner, true),
+    // Hides its MCP servers from every block's strip on the machine, or
+    // shows them again (Arugula #2414): the owner's, as the sign-in is.
+    m("mcp_hide", Owner, false),
+    m("mcp_show", Owner, false),
     m("forget", Write, false),
     m("set_title", Write, false),
     m("set_work", Write, false),

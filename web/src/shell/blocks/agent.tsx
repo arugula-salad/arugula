@@ -30,6 +30,7 @@ import { Modal } from "../../shared/ui/modal";
 import { control } from "../../shared/controls";
 import { hintOf, pressed } from "../../shared/keys";
 import { McpAuthStrip, type McpAuth } from "./mcp-auth";
+import { hiddenSignIns } from "./mcp-auth-rows";
 
 export interface Perm {
   id: string;
@@ -727,6 +728,8 @@ registerBlock("agent", (client, id): BlockView => {
     setVisible: (v) => (host.style.display = v ? "" : "none"),
     update: (s) => {
       state = s as AgentState;
+      // Arugula #2414: for the pane menu's "Show hidden sign-ins".
+      hiddenSignIns.set(id, state.mcp_auth?.servers.filter((m) => m.hidden).length ?? 0);
       draw();
     },
     title: () => state?.title ?? state?.label ?? "agent",
@@ -734,6 +737,7 @@ registerBlock("agent", (client, id): BlockView => {
     focus: () => host.querySelector<HTMLElement>(".agent-composer textarea")?.focus(),
     dispose: () => {
       off();
+      hiddenSignIns.delete(id);
       forgetKept(client, id);
       render(null, host);
       host.remove();

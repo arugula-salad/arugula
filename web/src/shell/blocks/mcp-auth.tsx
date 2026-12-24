@@ -10,12 +10,19 @@
 //
 // One small component on purpose: the sidebar's Agent view (#2387) shows
 // the same strip.
+//
+// Arugula #2414: a person can have about 20 of them (claude.ai connectors),
+// so they're one line until opened, and the opened list scrolls in a capped
+// height, never over the transcript. Hidden, a server stays off every
+// block's strip on the agent's machine (the daemon keeps it), until the pane
+// menu shows them again; one the agent asked to sign in to shows anyway.
 
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { Client } from "../client";
 import type { PaneId } from "../../shared/proto";
 import { Button } from "../../shared/kit/button";
 import { ExternalIcon, LockIcon } from "../../shared/ui/icons";
+import { stripLine, stripRows } from "./mcp-auth-rows";
 
 export interface McpAuthServer {
   name: string;
@@ -32,6 +39,10 @@ export interface McpAuthServer {
   claude_ai: boolean;
   /** Why it can't be signed in to from here (an agent on a VM). */
   why_not: string | null;
+  /** Arugula #2414: hidden on the agent's machine. */
+  hidden?: boolean;
+  /** Arugula #2414: the agent asked to sign in to it. */
+  needed?: boolean;
 }
 
 export interface McpAuth {
@@ -70,8 +81,9 @@ export function McpAuthStrip({
   // When this page clicked Sign in, by server: its page opens unasked if it
   // comes soon after.
   const clicked = useRef(new Map<string, number>());
+  const [opened, setOpened] = useState(false);
   const servers = auth?.servers ?? [];
-  const call = (method: string, args: unknown) => client.api(`/api/blocks/${id}/call/${method}`, args, method === "mcp_sign_in" ? "couldn't start the sign-in" : "couldn't open the sign-in page");
+  const call = (method: string, args: unknown) => client.api(`/api/blocks/${id}/call/${method}`, args, ERRORS[method] ?? "couldn't open the sign-in page");
   // Opened, it's answered (the agent waits for the server to connect);
   // a window the browser blocked leaves its button.
   const open = (s: McpAuthServer) => {
@@ -89,31 +101,63 @@ export function McpAuthStrip({
       if (Date.now() - at < OPEN_WITHIN_MS) open(s);
     }
   });
-  if (!servers.length) return null;
-  return (
-    <div class="agent-mcp-auth" data-mcp-auth>
-      {servers.map((s) => (
-        <span key={s.name} class="agent-mcp-auth-server" data-mcp-server={s.name} data-phase={s.phase}>
-          <LockIcon size="xs" />{" "}
-          <span class="agent-mcp-auth-name" title={s.source ? `MCP server (${s.source === "claudeai" ? "claude.ai connector" : `${s.source} settings`})` : "MCP server"}>
-            {s.name}
-          </span>{" "}
-          <span class="dim">needs auth ·</span>{" "}
-          <Action s={s} owner={owner} signIn={() => {
-            clicked.current.set(s.name, Date.now());
-            void call("mcp_sign_in", { server: s.name });
-          }} open={() => open(s)} />
-          {!here && !s.claude_ai && !s.why_not && auth?.machine && (
-            <span class="dim" data-mcp-elsewhere>
-              {" "}
-              Finish in a browser on {auth.machine}
-            </span>
-          )}
+  const { needed, rest } = stripRows(servers);
+  if (!needed.length && !rest.length) return null;
+  const hide = (names: string[]) => void call("mcp_hide", { servers: names });
+  const row = (s: McpAuthServer) => (
+    <span key={s.name} class="agent-mcp-auth-server" data-mcp-server={s.name} data-phase={s.phase}>
+      <LockIcon size="xs" />{" "}
+      <span class="agent-mcp-auth-name" title={s.source ? `MCP server (${s.source === "claudeai" ? "claude.ai connector" : `${s.source} settings`})` : "MCP server"}>
+        {s.name}
+      </span>{" "}
+      <span class="dim">{s.needed ? "the agent needs it ·" : "needs auth ·"}</span>{" "}
+      <Action s={s} owner={owner} signIn={() => {
+        clicked.current.set(s.name, Date.now());
+        void call("mcp_sign_in", { server: s.name });
+      }} open={() => open(s)} />
+      {!here && !s.claude_ai && !s.why_not && auth?.machine && (
+        <span class="dim" data-mcp-elsewhere>
+          {" "}
+          Finish in a browser on {auth.machine}
         </span>
-      ))}
+      )}
+      {owner && !s.needed && s.phase === "needs" && (
+        <>
+          {" "}
+          <Button data-mcp-hide onClick={() => hide([s.name])} title="Hide it in every agent block on this machine: the pane menu shows it again">
+            Hide
+          </Button>
+        </>
+      )}
+    </span>
+  );
+  // One server is its own line; more fold under one.
+  const folded = rest.length > 1;
+  return (
+    <div data-mcp-auth>
+      {needed.length > 0 && <div class="agent-mcp-auth" data-mcp-needed>{needed.map(row)}</div>}
+      {folded && (
+        <div class="agent-mcp-auth" data-mcp-line>
+          <LockIcon size="xs" /> <span class="agent-mcp-auth-name">{stripLine(rest.length)}</span>
+          <Button data-mcp-toggle aria-expanded={opened} onClick={() => setOpened(!opened)}>
+            {opened ? "Close" : "Show"}
+          </Button>
+          {owner && (
+            <Button data-mcp-hide-all onClick={() => hide(rest.map((s) => s.name))} title="Hide them in every agent block on this machine: the pane menu shows them again">
+              Hide all
+            </Button>
+          )}
+        </div>
+      )}
+      {(!folded || opened) && rest.length > 0 && <div class={`agent-mcp-auth${folded ? " agent-mcp-auth-list" : ""}`}>{rest.map(row)}</div>}
     </div>
   );
 }
+
+const ERRORS: Record<string, string> = {
+  mcp_sign_in: "couldn't start the sign-in",
+  mcp_hide: "couldn't hide it",
+};
 
 function Action({ s, owner, signIn, open }: { s: McpAuthServer; owner: boolean; signIn: () => void; open: () => void }) {
   if (s.claude_ai) {

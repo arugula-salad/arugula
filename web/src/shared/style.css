@@ -1725,6 +1725,11 @@ button.att {
   color: var(--ink-dim);
 }
 
+.agent-mcp-auth-list {
+  max-height: min(160px, 25vh);
+  overflow-y: auto;
+}
+
 .agent-cost {
   color: var(--ink-dim);
   font-variant-numeric: tabular-nums;
@@ -3059,13 +3064,6 @@ button.agent-image {
 .fingerprint {
   font: 600 var(--text-xl) var(--font-mono);
   letter-spacing: 0;
-  color: var(--accent);
-}
-
-.fingerprint-inline {
-  font-family: var(--font-mono);
-  font-size: inherit;
-  font-weight: 600;
   color: var(--accent);
 }
 

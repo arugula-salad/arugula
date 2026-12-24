@@ -115,6 +115,9 @@ server's status. A session/new, resume or load whose mcpServers names one
 of them that isn't signed in to sends its OAuth link (a URL elicitation
 "Authenticate with MCP server N", elicitationId mcp-oauth-…); accepted, it
 is signed in to and the elicitation completed.
+The prompt "authenticate N" calls Claude Code's sign-in stub tool for N
+(mcp__N__authenticate, N as its tools name it), as the agent does when it
+needs a server that isn't signed in to (Arugula #2414).
 
 Scripted (--demo FILE, #399's demo fleet): the prompt's text is only shown,
 and each turn of the session plays the next list of steps in FILE
@@ -736,6 +739,14 @@ def prompt(mid, p):
             update(sid, s, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed",
                             "rawOutput": "User refused permission to run tool"})
             msg("Not allowed.")
+    elif text.startswith("authenticate "):
+        # Claude Code's sign-in stub for a server that needs one (Arugula #2414).
+        tid = f"tool{n}"
+        tool = f"mcp__{text[len('authenticate '):]}__authenticate"
+        update(sid, s, {"_meta": {"claudeCode": {"toolName": tool}}, "sessionUpdate": "tool_call", "toolCallId": tid,
+                        "title": tool, "kind": "other", "status": "pending"})
+        update(sid, s, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "completed"})
+        msg("It needs a sign-in.")
     elif text.startswith("read "):
         tid = f"tool{n}"
         update(sid, s, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"Read {text[5:]}",
