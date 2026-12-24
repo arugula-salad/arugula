@@ -14,6 +14,7 @@ import { cardItems } from "./pane-card";
 import { hasChat } from "./place-links";
 import { machineHandle } from "../../shared/chat/agents";
 import { openChanges, openEditor, openIssue, openPort, openPortAt, openPr, openWorkspace, pinBoard, pinChatRoom, openTeamChat } from "../blocks";
+import { hiddenSignIns } from "../blocks/mcp-auth-rows";
 import { startAgent } from "./agent-dialog";
 import { openYourWork, pickConversation } from "./conversations";
 import { pinDoc } from "./docs-route";
@@ -648,7 +649,19 @@ function machineItems(client: Client, tab: TabView): MenuItem[] {
 export function restartAgentItems(client: Client, id: PaneId): MenuItem[] {
   const info = client.info(id);
   if ((info?.type !== "agent" && info?.type !== "chat") || !client.mayType(id)) return [];
+  // Arugula #2414: MCP servers hidden from the sign-in strip, the owner's.
+  const hidden = hiddenSignIns.get(id) ?? 0;
   return [
+    ...(hidden && !client.state?.roles
+      ? [
+          {
+            label: `Show hidden sign-ins (${hidden})`,
+            hint: "MCP servers hidden from the sign-in strip, in every agent block on its machine",
+            attrs: { "data-show-sign-ins": "" },
+            run: () => void client.api(`/api/blocks/${id}/call/mcp_show`, {}, "couldn't show them"),
+          } as MenuItem,
+        ]
+      : []),
     {
       label: "Restart agent",
       hint: "Stop it and start it again here, on the same conversation",

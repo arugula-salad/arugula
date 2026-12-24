@@ -119,3 +119,70 @@ fn a_server_that_needs_a_sign_in_is_signed_in_from_the_block() {
         assert!(!text.contains(r#""tools":["Bash""#), "{}", f.path().display());
     }
 }
+
+/// Arugula #2414: servers hidden in one block are hidden in every block on
+/// the machine, and kept in its state dir; one the agent asks to sign in to
+/// (Claude Code's sign-in stub) still shows; show brings them back.
+#[test]
+fn hidden_servers_stay_hidden_in_every_block_unless_the_agent_needs_one() {
+    let d = Daemon::child();
+    std::fs::write(
+        d.sessions.join("needs-auth"),
+        json!([{ "name": "vanta", "source": "user" }, { "name": "claude.ai Gmail", "source": "claudeai" }]).to_string(),
+    )
+    .unwrap();
+    let config = json!({
+        "agent": "claude", "command": [PYTHON, fake()], "cwd": d.sessions,
+        "claude_config_dir": d.sessions, "prompt": "hello",
+    });
+    let a = d.open_with(json!({ "type": "agent", "config": config.clone() }));
+    let b = d.open_with(json!({ "type": "agent", "config": config }));
+    d.wait(a, "idle");
+    d.wait(b, "idle");
+    let hidden = |id: u64, name: &str| server(&auth(&d.state(id)), name)["hidden"].clone();
+    assert_eq!(hidden(b, "claude.ai Gmail"), false);
+
+    // An agent on the person's CLI can't hide its own sign-in prompts.
+    for (method, args) in [("mcp_hide", json!({ "servers": ["vanta"] })), ("mcp_show", json!({}))] {
+        assert_eq!(as_agent(&d, &format!("/api/blocks/{a}/call/{method}"), &args), 403, "{method}");
+    }
+    assert_eq!(hidden(b, "vanta"), false);
+
+    // Hidden in one block, it's hidden in the other at once, and kept.
+    let (status, _) = d.raw("POST", &format!("/api/blocks/{a}/call/mcp_hide"), Some(json!({ "servers": [] })));
+    assert_ne!(status, 200);
+    d.call(a, "mcp_hide", json!({ "servers": ["vanta", "claude.ai Gmail"] }));
+    d.wait_for("the other block to hide them", || hidden(b, "vanta") == true && hidden(b, "claude.ai Gmail") == true);
+    let kept: Value = serde_json::from_slice(&std::fs::read(d.state.join("mcp-hidden.json")).unwrap()).unwrap();
+    assert_eq!(kept, json!(["claude.ai Gmail", "vanta"]));
+
+    // The agent asks to sign in to one: in its block, it's needed.
+    d.call(b, "send", json!({ "text": "authenticate claude_ai_Gmail" }));
+    d.wait(b, "idle");
+    let gmail = server(&auth(&d.state(b)), "claude.ai Gmail").clone();
+    assert_eq!((gmail["hidden"].as_bool(), gmail["needed"].as_bool()), (Some(true), Some(true)), "{gmail}");
+    assert_eq!(server(&auth(&d.state(b)), "vanta")["needed"], false);
+    assert_eq!(server(&auth(&d.state(a)), "claude.ai Gmail")["needed"], false);
+
+    // Shown again, everywhere.
+    d.call(b, "mcp_show", json!({}));
+    d.wait_for("both blocks to show them", || {
+        [a, b].iter().all(|&id| auth(&d.state(id)).iter().all(|s| s["hidden"] == false))
+    });
+}
+
+/// A request as an agent on the person's CLI sends it (`X-Arugula-Agent`):
+/// its status.
+fn as_agent(d: &Daemon, path: &str, body: &Value) -> u16 {
+    use std::io::{Read, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(d.sock()).unwrap();
+    let body = body.to_string();
+    let req = format!(
+        "POST {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: application/json\r\nX-Arugula-Agent: 1\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
