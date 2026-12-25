@@ -278,3 +278,70 @@ fn a_team_docs_open_reads_share_one_deadline() {
     let e = opened["comments_error"].as_str().unwrap_or_else(|| panic!("{opened}"));
     assert!(e.contains("can't reach Arugula cloud: no answer in 3s; try again"), "{e}");
 }
+
+/// Arugula #2415: a team Doc's `fill` on a block that hasn't read its Doc
+/// reads it and then writes (#1764): with each taking a third of the
+/// limit, the read and the write share the call's one deadline and the
+/// fill lands whole. The block is left unread by a maintenance answer to
+/// its own reads, after the read that made it; then control turns slow.
+#[test]
+fn a_team_docs_slow_read_then_write_fill_lands_whole() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    let (slow, reads, slow_reads) =
+        (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (s, r, sr) = (slow.clone(), reads.clone(), slow_reads.clone());
+    let control = Router::new().fallback(move |req: Request| {
+        let (s, r, sr) = (s.clone(), r.clone(), sr.clone());
+        async move {
+            let (method, at) = (req.method().to_string(), req.uri().path().to_owned());
+            let doc = arugula_control_wire::project_docs::agent_project_doc("prj_1", "pdc_1");
+            let comments = arugula_control_wire::chat::agent_messages("pdc_1");
+            let slow = s.load(Ordering::SeqCst);
+            match (method.as_str(), at.as_str()) {
+                ("GET", arugula_control_wire::issues::AGENT_ISSUE_HOME) => {
+                    Json(json!({ "project": "prj_1", "name": "Launch crew", "home": "native", "team": true }))
+                        .into_response()
+                }
+                ("GET", p) if p == doc && slow => {
+                    sr.fetch_add(1, Ordering::SeqCst);
+                    tokio::time::sleep(LIMIT / 3).await;
+                    Json(team_doc()).into_response()
+                }
+                ("GET", p) if p == doc && r.fetch_add(1, Ordering::SeqCst) == 0 => Json(team_doc()).into_response(),
+                ("GET", p) if p == doc => {
+                    let down = json!({ "reason": arugula_control_wire::maintenance::MAINTENANCE });
+                    (axum::http::StatusCode::SERVICE_UNAVAILABLE, Json(down)).into_response()
+                }
+                ("GET", p) if p == comments => Json(json!({ "messages": [] })).into_response(),
+                ("PUT", p) if p == doc && slow => {
+                    tokio::time::sleep(LIMIT / 3).await;
+                    let mut filled = team_doc();
+                    filled["sections"][0]["body"] = json!("Shipped.");
+                    filled["sections"][0]["rev"] = json!(1);
+                    Json(filled).into_response()
+                }
+                _ => never().await,
+            }
+        }
+    });
+    let (_rt, url) = serve(control);
+    let (_d, mcp, _) = agent(&url);
+    // The block is made, then can't read its Doc: open says so, and the
+    // block stays, this agent's, unread.
+    let open = mcp.call("doc", json!({ "kind": "open", "doc": "pdc_1", "project": "prj_1" }));
+    assert!(open.as_ref().is_err_and(|e| e.starts_with("Offline: read-only")), "{open:?}");
+    let listed = mcp.call("doc", json!({ "kind": "list" })).unwrap();
+    let block = listed["team_docs"][0]["open"].as_u64().unwrap_or_else(|| panic!("{listed}"));
+
+    slow.store(true, Ordering::SeqCst);
+    let start = Instant::now();
+    let fill = json!({ "kind": "fill", "block": format!("%{block}"), "section": "s1", "markdown": "Shipped." });
+    let filled = mcp.call("doc", fill).unwrap();
+    let took = start.elapsed();
+    assert_eq!(filled["bytes"], 8, "{filled}");
+    assert_eq!(slow_reads.load(Ordering::SeqCst), 1, "the fill read the Doc first");
+    assert!(took >= LIMIT * 2 / 3 && took < LIMIT, "{took:?}: a read and a write, each a third of the limit");
+}
