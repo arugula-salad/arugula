@@ -700,7 +700,7 @@ async fn doc_open(call: &Call<'_>, a: DocOpenArgs) -> Out {
     // A team Doc's block reads it from control after it opens: read it now,
     // so the answer lists its sections (Arugula #1764). Offline, what the
     // block last read will do.
-    if b.config()["project"].as_str().is_some_and(|p| !p.is_empty())
+    if is_team(&b.config())
         && let Err(e) = b.call_by("doc_outline", json!({}), Some(&call.by())).await
         && b.state()["entries"].as_array().is_none_or(Vec::is_empty)
     {
@@ -930,6 +930,26 @@ async fn open_team(
     Ok((call.open(req).await?, true))
 }
 
+/// Whether a Doc block's config is a team Doc's, kept in its project.
+fn is_team(config: &Value) -> bool {
+    config["project"].as_str().is_some_and(|p| !p.is_empty())
+}
+
+/// A write to a Doc block (`config` its config): a team Doc's goes through
+/// control, so it answers within an agent's limit all told, and a cut one
+/// says it may have gone through (Arugula #2415). A library Doc's is this
+/// machine's and is never cut.
+async fn to_control(
+    config: &Value,
+    write: impl std::future::Future<Output = Result<Value, String>>,
+) -> Result<Value, String> {
+    use arugulad_base::control::{agent_call, agent_limit};
+    match is_team(config) {
+        true => agent_call(agent_limit(), true, write).await?,
+        false => write.await,
+    }
+}
+
 /// `doc fill`: one section of a Doc this caller may drive.
 async fn doc_fill(call: &Call<'_>, a: DocFillArgs) -> Out {
     let block = a.block.id()?;
@@ -939,7 +959,7 @@ async fn doc_fill(call: &Call<'_>, a: DocFillArgs) -> Out {
     }
     let b = call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or_else(|| format!("no block %{block}"))?;
     let args = json!({ "section": a.section, "markdown": a.markdown });
-    let out = b.call_by("doc_fill", args, Some(&call.by())).await?;
+    let out = to_control(&b.config(), b.call_by("doc_fill", args, Some(&call.by()))).await?;
     done(
         format!("Filled {} of Doc %{block} ({} bytes)", a.section, out["bytes"]),
         json!({ "block": block, "section": a.section, "bytes": out["bytes"] }),
@@ -956,7 +976,7 @@ async fn doc_add_section(call: &Call<'_>, a: DocAddSectionArgs) -> Out {
     }
     let b = call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or_else(|| format!("no block %{block}"))?;
     let args = json!({ "heading": a.heading, "intent": a.intent, "before": a.before, "after": a.after });
-    let out = b.call_by("doc_add_section", args, Some(&call.by())).await?;
+    let out = to_control(&b.config(), b.call_by("doc_add_section", args, Some(&call.by()))).await?;
     done(
         format!(
             "Added section {} {:?} to Doc %{block} at {}: fill it with doc fill",
@@ -989,7 +1009,7 @@ async fn doc_rename(call: &Call<'_>, a: DocRenameArgs) -> Out {
         }
         let b =
             call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or_else(|| format!("no block %{block}"))?;
-        b.call_by("doc_rename", json!({ "title": title }), Some(&call.by())).await?;
+        to_control(&b.config(), b.call_by("doc_rename", json!({ "title": title }), Some(&call.by()))).await?;
         return done(format!("Renamed Doc %{block} to {title:?}"), json!({ "block": block, "title": title }));
     }
     // Nothing shows it: the Doc is renamed where it's kept.

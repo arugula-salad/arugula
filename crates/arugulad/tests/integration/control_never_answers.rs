@@ -3,7 +3,8 @@
 //! `read_thread` on `staff` asks three things in a row (the project, the
 //! staff room, its messages), and `doc new` asks for its project; against a
 //! control that answers slowly, or never, each ends at the limit with
-//! #1850's words. Against a fake control and a real daemon whose agent block
+//! #1850's words. A team Doc's `open` and `fill` do too (Arugula #2415),
+//! and a library Doc's `fill` is never cut. Against a fake control and a real daemon whose agent block
 //! is the fake ACP agent, with the limit cut to seconds
 //! (`ARUGULA_AGENT_LIMIT_MS`).
 #![cfg(unix)]
@@ -125,4 +126,95 @@ fn a_wait_longer_than_the_limit_is_never_cut() {
     let took = start.elapsed();
     assert!(took >= asked, "{took:?}: {waited}");
     assert_eq!(waited["state"], "still running", "{waited}");
+}
+
+/// A team Doc, `pdc_1` in `prj_1`, as control answers it.
+fn team_doc() -> Value {
+    use arugula_control_wire::project_docs::{Doc, DocView, Section};
+    let doc = Doc {
+        id: "pdc_1".into(),
+        project: "prj_1".into(),
+        title: "Stand-up".into(),
+        author: "a".into(),
+        agent: None,
+        sections: 1,
+        written: 0,
+        rev: 1,
+        created_at: 10,
+        updated_at: 20,
+        layout: None,
+        moved_from: None,
+    };
+    let section =
+        Section { id: "s1".into(), heading: "Notes".into(), intent: "what came up".into(), body: None, rev: 0 };
+    let view = DocView {
+        doc,
+        sections: vec![section],
+        assets: vec![],
+        writer: true,
+        deleter: false,
+        link: Some("https://app.test/p/prj_1/docs/pdc_1".into()),
+        public: None,
+    };
+    serde_json::to_value(view).unwrap()
+}
+
+/// Control for a team Doc: the team project at once, and the Doc and its
+/// comments when `reads` (else never); a write never.
+fn team_docs(reads: bool) -> Router {
+    Router::new().fallback(move |req: Request| async move {
+        let (method, at) = (req.method().to_string(), req.uri().path().to_owned());
+        let doc = arugula_control_wire::project_docs::agent_project_doc("prj_1", "pdc_1");
+        let comments = arugula_control_wire::chat::agent_messages("pdc_1");
+        match (method.as_str(), at.as_str()) {
+            ("GET", arugula_control_wire::issues::AGENT_ISSUE_HOME) => {
+                Json(json!({ "project": "prj_1", "name": "Launch crew", "home": "native", "team": true }))
+                    .into_response()
+            }
+            ("GET", p) if reads && p == doc => Json(team_doc()).into_response(),
+            ("GET", p) if reads && p == comments => Json(json!({ "messages": [] })).into_response(),
+            _ => never().await,
+        }
+    })
+}
+
+/// Arugula #2415: a team Doc's `open` reads it through control; with the
+/// Doc never coming, it ends at the limit as a read.
+#[test]
+fn a_team_docs_open_ends_within_the_limit() {
+    let (_rt, url) = serve(team_docs(false));
+    let (_d, mcp, _) = agent(&url);
+    let open = || mcp.call("doc", json!({ "kind": "open", "doc": "pdc_1", "project": "prj_1" }));
+    ends_in_time("doc open", open, "can't reach Arugula cloud: no answer in 3s; try again");
+}
+
+/// Arugula #2415: a team Doc's `fill` is one PUT through control; with it
+/// never answered, it ends at the limit and says it may have gone through.
+#[test]
+fn a_team_docs_fill_ends_within_the_limit_and_may_have_gone_through() {
+    let (_rt, url) = serve(team_docs(true));
+    let (_d, mcp, _) = agent(&url);
+    let opened = mcp.call("doc", json!({ "kind": "open", "doc": "pdc_1", "project": "prj_1" })).unwrap();
+    let block = opened["block"].as_u64().unwrap_or_else(|| panic!("{opened}"));
+    let fill = json!({ "kind": "fill", "block": format!("%{block}"), "section": "s1", "markdown": "Shipped." });
+    let fill = || mcp.call("doc", fill);
+    ends_in_time("doc fill", fill, "no answer in 3s; it may have gone through: check before trying again");
+}
+
+/// Arugula #2415: a library Doc is this machine's: with control never
+/// answering, its fill is written as ever and nothing is cut.
+#[test]
+fn a_library_docs_fill_is_never_cut() {
+    let (_rt, url) = serve(Router::new().fallback(never));
+    let (_d, mcp, _) = agent(&url);
+    let sections = json!([{ "heading": "Notes", "intent": "what came up" }]);
+    let made =
+        mcp.call("doc", json!({ "kind": "new", "title": "Mine", "sections": sections, "private": true })).unwrap();
+    let block = made["block"].as_u64().unwrap_or_else(|| panic!("{made}"));
+    let section = made["sections"][0]["id"].as_str().unwrap_or_else(|| panic!("{made}")).to_owned();
+    let start = Instant::now();
+    let fill = json!({ "kind": "fill", "block": format!("%{block}"), "section": section, "markdown": "Mine." });
+    let filled = mcp.call("doc", fill).unwrap();
+    assert!(start.elapsed() < LIMIT, "{:?}: {filled}", start.elapsed());
+    assert_eq!(filled["bytes"], 5, "{filled}");
 }

@@ -113,8 +113,9 @@ impl Cloud for crate::control::Control {
             let m = reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| Refused::Said(e.to_string()))?;
             let got = match body {
                 // A read doesn't wait out a maintenance window: the block
-                // shows what it has.
-                Body::None if method == "GET" => self.cloud_now(m, &path, None).await,
+                // shows what it has. It ends by an agent's call's end
+                // (Arugula #2415).
+                Body::None if method == "GET" => self.cloud_read_now(&path).await,
                 Body::None => self.cloud(m, &path, None).await,
                 Body::Json(v) => self.cloud(m, &path, Some(&v)).await,
                 Body::Bytes(b) => self.cloud_bytes(m, &path, b).await,

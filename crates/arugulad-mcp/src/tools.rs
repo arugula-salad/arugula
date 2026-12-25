@@ -1985,7 +1985,10 @@ pub fn listed_names(scope: Scope, on: On, feedback: bool) -> Vec<String> {
 /// takes long, and if so whether it changes things: such a call answers
 /// within [`AGENT_LIMIT`](arugulad_base::control::AGENT_LIMIT) all told,
 /// its calls to control together (Arugula #2412). A file's upload or
-/// download isn't: it takes as long as the file does.
+/// download isn't: it takes as long as the file does. A team Doc's (`pdc_`)
+/// `open`, `read` and `rename` reach control (Arugula #2415); one named by
+/// its block (`fill`, `add_section`, `rename %N`) is bound by the `doc`
+/// tool, which knows whether the block is a team Doc.
 fn control_bound(name: &str, args: &Value) -> Option<bool> {
     let mut args = args.clone();
     old_names(name, &mut args).ok()?;
@@ -2005,6 +2008,11 @@ fn control_bound(name: &str, args: &Value) -> Option<bool> {
         "post_thread" | "board_write" | "issue_write" | "tracker_write" | "todo" | "ask_approval" | "link"
         | "invite_person" | "watch" => Some(!reads),
         "doc" if kind == Some("new") => Some(true),
+        "doc" if args["doc"].as_str().is_some_and(|d| d.trim().starts_with("pdc_")) => match kind {
+            Some("open" | "read") => Some(false),
+            Some("rename") => Some(true),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -5317,6 +5325,16 @@ mod tests {
         for kind in ["asset", "open", "fill"] {
             assert_eq!(control_bound("doc", &json!({ "kind": kind })), None, "doc {kind}");
         }
+        // Arugula #2415: a team Doc's open and read are reads, its rename a
+        // write; a library Doc's stay here, and a move copies its pictures.
+        let team = |kind: &str| control_bound("doc", &json!({ "kind": kind, "doc": "pdc_1" }));
+        assert_eq!((team("open"), team("read"), team("rename")), (Some(false), Some(false), Some(true)));
+        assert_eq!((team("move"), team("list")), (None, None));
+        for kind in ["open", "read", "rename", "move"] {
+            assert_eq!(control_bound("doc", &json!({ "kind": kind, "doc": "0123456789abcdef" })), None, "doc {kind}");
+        }
+        // Named by its block, a fill is bound by the doc tool, for a team Doc only.
+        assert_eq!(control_bound("doc", &json!({ "kind": "fill", "block": "%3" })), None);
         assert_eq!(control_bound("read_thread", &json!({ "room": "staff", "file": "cf_1" })), None);
         assert_eq!(control_bound("post_thread", &json!({ "room": "staff", "files": ["a.png"] })), None);
         assert_eq!(control_bound("post_thread", &json!({ "room": "staff", "files": [] })), Some(true));
