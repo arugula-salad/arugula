@@ -3050,6 +3050,13 @@ impl Control {
         self.cloud_with(None, method, path_and_query, body).await
     }
 
+    /// [`cloud_now`](Self::cloud_now) for a read an agent's call may wait
+    /// on, such as a team Doc's (Arugula #2415): within [`AGENT_LIMIT`], and
+    /// by the call's end inside [`agent_call`], said as [`no_answer`].
+    pub async fn cloud_read_now(&self, path_and_query: &str) -> Result<serde_json::Value, CloudRefused> {
+        within(AGENT_LIMIT, false, self.cloud_with(None, reqwest::Method::GET, path_and_query, None)).await
+    }
+
     async fn cloud_with(
         &self,
         patience: Option<Patience>,
@@ -3749,13 +3756,17 @@ pub fn agent_limit() -> Duration {
 /// The tool then has [`call_grace`] to answer with that (or to do without,
 /// as `doc new` keeps a Doc here); what else it waits on (the mux, a
 /// subprocess) is cut there, said the same way: `write` for a tool that
-/// changes things.
+/// changes things. One inside another ends by the outer one's end.
 pub async fn agent_call<T>(
     limit: Duration,
     write: bool,
     call: impl std::future::Future<Output = T>,
 ) -> Result<T, String> {
-    let ends = tokio::time::Instant::now() + limit;
+    let own = tokio::time::Instant::now() + limit;
+    let (ends, limit) = match CALL_ENDS.try_with(|c| *c) {
+        Ok((outer, of_call)) if outer < own => (outer, of_call),
+        _ => (own, limit),
+    };
     let cut = ends + call_grace(limit);
     tokio::time::timeout_at(cut, CALL_ENDS.scope((ends, limit), call)).await.map_err(|_| {
         info!(limit = limit.as_secs_f64(), write, "an agent's tool call didn't end in time");
@@ -5207,6 +5218,21 @@ pub(crate) mod tests {
             e,
             "can't reach Arugula cloud: no answer in 0.3s; it may have gone through: check before trying again"
         );
+
+        // A team Doc's read ends by the call's end too (Arugula #2415), and
+        // one call inside another ends by the outer one's.
+        let start = Instant::now();
+        let reads = async {
+            for _ in 0..3 {
+                c.cloud_read_now("/api/slow").await?;
+            }
+            Ok::<_, CloudRefused>(())
+        };
+        let inner = agent_call(Duration::from_secs(30), false, reads);
+        let e = agent_call(limit, false, inner).await.unwrap().unwrap().unwrap_err();
+        let took = start.elapsed();
+        assert!(took >= limit && took < limit + call_grace(limit), "{took:?}");
+        assert_eq!(e.to_string(), "can't reach Arugula cloud: no answer in 0.6s; try again");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
