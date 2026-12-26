@@ -133,6 +133,14 @@ pub async fn reach(app: &App) -> (CloudReach, ThreadsReach, RunsReach, TrackersR
     }
 }
 
+/// What [`ControlTools`] says of threads from here, alone (Arugula #2417).
+pub async fn threads_reach(app: &App) -> ThreadsReach {
+    match CONTROL_TOOLS.get() {
+        Some(c) => c.threads_reach(app).await,
+        None => ThreadsReach { live: false, scopes: vec![], note: NO_CONTROL_TOOLS.into(), answered: false },
+    }
+}
+
 /// What [`ControlTools`] says of boards from here: asked once, and only
 /// where boards are listed.
 pub async fn boards_reach(app: &App) -> BoardsReach {

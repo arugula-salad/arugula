@@ -243,6 +243,37 @@ pub struct LadderStopped {
     /// What became of its worktree, and whether control was told it closed
     /// (its grant's slot is free once it was).
     pub said: String,
+    /// Its worktree's outcome, when it owned one (Arugula #2417): what a
+    /// local `close` answers. None from an older target, or with no
+    /// worktree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<StoppedWorktree>,
+    /// The display blocks it opened that closed with it, there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opened: Vec<u32>,
+}
+
+/// What became of a stopped block's worktree: arugula-proto's
+/// `WorktreeOutcome`, which this crate can't name, in the same shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct StoppedWorktree {
+    /// The worktree, absolute, there.
+    pub path: String,
+    pub branch: String,
+    /// `removed` (with its local branch) or `kept`.
+    pub outcome: StoppedFate,
+    /// Why it was kept (or a note on removing it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum StoppedFate {
+    Removed,
+    Kept,
 }
 
 #[cfg(test)]

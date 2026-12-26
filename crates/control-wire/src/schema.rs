@@ -93,7 +93,7 @@ fn files() -> Vec<(&'static str, &'static [&'static str], fn(&mut SchemaGenerato
             join::JoinRequest, join::CliJoinRequest, join::JoinProof, join::JoinStarted, join::JoinPoll, join::PollQuery, join::JoinTeam, join::JoinTokenRequest, join::JoinTokenMade, join::TokenJoinRequest, join::Joined, join::JoinedTeam,
         ],
         "ladder" => [
-            ladder::Rung, ladder::StartTicketAsk, ladder::StartTicket, ladder::StartClaims, ladder::StartedBy, ladder::LadderStart, ladder::LadderStarted, ladder::LadderStop, ladder::LadderStopped,
+            ladder::Rung, ladder::StartTicketAsk, ladder::StartTicket, ladder::StartClaims, ladder::StartedBy, ladder::LadderStart, ladder::LadderStarted, ladder::LadderStop, ladder::LadderStopped, ladder::StoppedWorktree, ladder::StoppedFate,
         ],
         "layout" => [
             layout::PaneKind, layout::Intent, layout::By, layout::Pane, layout::Tab, layout::Changed, layout::PlaceLayout, layout::NewPane, layout::LayoutChange, layout::LayoutChanged, layout::LayoutPrefs, layout::tree::Dir, layout::tree::Edge, layout::tree::Node, layout::tree::Child,

@@ -36,7 +36,7 @@ use arugula_control_wire::{
     boards::{BoardLead, LeadBoard, agent_board_lead},
     ladder::{
         LadderStart, LadderStarted, LadderStop, LadderStopped, Rung, START_PATH, STOP_PATH, StartClaims, StartTicket,
-        StartTicketAsk, start_failed_path, start_ticket_path,
+        StartTicketAsk, StoppedFate, StoppedWorktree, start_failed_path, start_ticket_path,
     },
 };
 use axum::{
@@ -440,6 +440,25 @@ pub async fn start_here(
     {
         return Err((StatusCode::CONFLICT, format!("{held}; no agent was started")));
     }
+    // Arugula #2417: an issue agent reports by its row and its issue's
+    // thread; one started where it can do neither would work unheard.
+    let mut unknown = None;
+    if claims.rung == Rung::Issue {
+        let (boards, threads) =
+            tokio::join!(crate::mcp::registry::boards_reach(app), crate::mcp::registry::threads_reach(app));
+        match report_grants(&boards, &threads, &claims.project) {
+            Reports::Yes => {}
+            Reports::Missing { missing, project } => {
+                return Err(forbid(&format!(
+                    "this machine has no {} over {project}, so an issue agent here couldn't report \
+                     ({}): grant it to this machine in Arugula cloud, then start again; no agent was started",
+                    missing.join(" or "),
+                    missing.iter().map(|g| reports_by(g)).collect::<Vec<_>>().join("; "),
+                )));
+            }
+            Reports::Unknown(which) => unknown = Some(which),
+        }
+    }
     let (cwd, worktree) = match blank(&s.repo) {
         Some(repo) => {
             // The caller's own clone first (Arugula #1984): a given `cwd`
@@ -619,6 +638,12 @@ pub async fn start_here(
             }
         }
     };
+    let said = match unknown {
+        Some(which) => format!(
+            "{said}; control didn't say this machine's {which} grants, so whether it can post in its issue's thread and write its row is unknown"
+        ),
+        None => said,
+    };
     crate::remote_log::agent_started(
         app.control.state_dir(),
         &crate::remote_log::AgentStarted {
@@ -740,7 +765,97 @@ pub async fn stop_post(
         false => "; Arugula cloud wasn't told yet: its slot frees when it is",
     });
     tracing::info!(from = from.as_deref().unwrap_or("owner"), board = ladder.board, block, "ladder stop");
-    Json(LadderStopped { machine: app.hosts.name().to_owned(), id: e.keys.id(), block, said }).into_response()
+    let worktree = closed.worktree.as_ref().map(stopped_worktree);
+    Json(LadderStopped {
+        machine: app.hosts.name().to_owned(),
+        id: e.keys.id(),
+        block,
+        said,
+        worktree,
+        opened: closed.opened,
+    })
+    .into_response()
+}
+
+/// The grants an issue agent reports with (Arugula #2417): boards.write to
+/// keep its row, threads.post to answer in its issue's thread.
+const REPORTS_WITH: [&str; 2] = ["boards.write", "threads.post"];
+
+/// What `grant` of [`REPORTS_WITH`] does for an issue agent.
+fn reports_by(grant: &str) -> &'static str {
+    match grant {
+        "boards.write" => "boards.write keeps its board row",
+        _ => "threads.post answers in its issue's thread",
+    }
+}
+
+/// Whether this machine's grants let an issue agent report over a project.
+#[derive(Debug, PartialEq, Eq)]
+enum Reports {
+    Yes,
+    /// Control answered, and these are missing; `project` by its name.
+    Missing {
+        missing: Vec<&'static str>,
+        project: String,
+    },
+    /// Control didn't answer for these (`boards`, `threads`).
+    Unknown(&'static str),
+}
+
+/// What [`REPORTS_WITH`] this machine holds over `project`, as control says
+/// it; a reach control didn't answer is unknown, not missing.
+fn report_grants(
+    boards: &crate::mcp::results::BoardsReach,
+    threads: &crate::mcp::results::ThreadsReach,
+    project: &str,
+) -> Reports {
+    let board = boards.projects.iter().find(|p| p.id == project);
+    let thread = threads.scopes.iter().find(|t| t.kind == "project" && t.id == project);
+    let mut missing = vec![];
+    if boards.answered && !board.is_some_and(|p| p.powers.iter().any(|w| w == "boards.write")) {
+        missing.push(REPORTS_WITH[0]);
+    }
+    if threads.answered && !thread.is_some_and(|t| t.powers.iter().any(|w| w == "threads.post")) {
+        missing.push(REPORTS_WITH[1]);
+    }
+    if !missing.is_empty() {
+        let name = board.map(|p| p.name.clone()).or_else(|| thread.map(|t| t.name.clone()));
+        return Reports::Missing { missing, project: name.unwrap_or_else(|| project.to_owned()) };
+    }
+    match (boards.answered, threads.answered) {
+        (true, true) => Reports::Yes,
+        (false, true) => Reports::Unknown("boards"),
+        (true, false) => Reports::Unknown("threads"),
+        (false, false) => Reports::Unknown("boards and threads"),
+    }
+}
+
+/// A worktree's outcome as a [`LadderStopped`] carries it (Arugula #2417).
+pub fn stopped_worktree(w: &arugula_proto::api::WorktreeOutcome) -> StoppedWorktree {
+    use arugula_proto::api::WorktreeFate;
+    StoppedWorktree {
+        path: w.path.clone(),
+        branch: w.branch.clone(),
+        outcome: match w.outcome {
+            WorktreeFate::Removed => StoppedFate::Removed,
+            WorktreeFate::Kept => StoppedFate::Kept,
+        },
+        why: w.why.clone(),
+    }
+}
+
+/// A [`LadderStopped`]'s worktree as a local `close` answers it.
+pub fn worktree_outcome(w: &StoppedWorktree) -> arugula_proto::api::WorktreeOutcome {
+    use arugula_proto::api::{WorktreeFate, WorktreeOutcome};
+    WorktreeOutcome {
+        path: w.path.clone(),
+        branch: w.branch.clone(),
+        outcome: match w.outcome {
+            StoppedFate::Removed => WorktreeFate::Removed,
+            StoppedFate::Kept => WorktreeFate::Kept,
+        },
+        why: w.why.clone(),
+    }
 }
 
 /// The machine of the session that leads `board`, as control says it.
@@ -937,6 +1052,75 @@ fn repos_under(home: &std::path::Path, guarded: &[&str]) -> Vec<std::path::PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Arugula #2417: an issue agent's start checks the target holds
+    /// boards.write and threads.post over the issue's project, and names
+    /// what's missing; a reach control didn't answer is unknown, not missing.
+    #[test]
+    fn an_issue_start_names_the_grant_it_lacks() {
+        use crate::mcp::results::{BoardsProject, BoardsReach, ThreadScope, ThreadsReach};
+        let boards = |powers: &[&str], answered| BoardsReach {
+            projects: vec![BoardsProject {
+                id: "prj_1".into(),
+                name: "Arugula".into(),
+                powers: powers.iter().map(|p| p.to_string()).collect(),
+                boards: 1,
+            }],
+            note: String::new(),
+            answered,
+        };
+        let threads = |powers: &[&str], answered| ThreadsReach {
+            live: true,
+            scopes: vec![ThreadScope {
+                kind: "project".into(),
+                id: "prj_1".into(),
+                name: "Arugula".into(),
+                powers: powers.iter().map(|p| p.to_string()).collect(),
+            }],
+            note: String::new(),
+            answered,
+        };
+        let all = (boards(&["boards.read", "boards.write"], true), threads(&["threads.read", "threads.post"], true));
+        assert_eq!(report_grants(&all.0, &all.1, "prj_1"), Reports::Yes);
+        assert_eq!(
+            report_grants(&boards(&["boards.read"], true), &all.1, "prj_1"),
+            Reports::Missing { missing: vec!["boards.write"], project: "Arugula".into() }
+        );
+        assert_eq!(
+            report_grants(&all.0, &threads(&["threads.read"], true), "prj_1"),
+            Reports::Missing { missing: vec!["threads.post"], project: "Arugula".into() }
+        );
+        // Another project's grants are none of this one's.
+        assert_eq!(
+            report_grants(&all.0, &all.1, "prj_2"),
+            Reports::Missing { missing: vec!["boards.write", "threads.post"], project: "prj_2".into() }
+        );
+        assert_eq!(report_grants(&boards(&[], false), &all.1, "prj_1"), Reports::Unknown("boards"));
+        assert_eq!(
+            report_grants(&boards(&[], false), &threads(&[], false), "prj_1"),
+            Reports::Unknown("boards and threads")
+        );
+        // Known missing wins over unknown.
+        assert_eq!(
+            report_grants(&boards(&[], false), &threads(&[], true), "prj_1"),
+            Reports::Missing { missing: vec!["threads.post"], project: "Arugula".into() }
+        );
+    }
+
+    /// A stopped block's worktree crosses the wire and back unchanged.
+    #[test]
+    fn a_stopped_worktree_round_trips() {
+        use arugula_proto::api::{WorktreeFate, WorktreeOutcome};
+        let w = WorktreeOutcome {
+            path: "/w".into(),
+            branch: "ladder/x".into(),
+            outcome: WorktreeFate::Kept,
+            why: Some("2 uncommitted".into()),
+        };
+        let wire = stopped_worktree(&w);
+        assert_eq!(serde_json::to_value(&wire).unwrap(), serde_json::to_value(&w).unwrap());
+        assert_eq!(worktree_outcome(&wire), w);
+    }
 
     #[test]
     fn a_remote_is_its_repo_by_the_last_two_parts() {
