@@ -43,7 +43,7 @@ import { session } from "../platform/session";
 import { names } from "../platform/links";
 import { follow, pathOf } from "../platform/router";
 import { PERSONAL, ownerKey } from "../platform/owners";
-import { cosMissing, cosNeeds, liveNeed, needLabel, TEAM_PROJECT_GRANTS, type Grant, type NeedGrant, type Role } from "../platform/settings/grants";
+import { cosMissing, cosNeeds, liveNeed, needLabel, needList, TEAM_PROJECT_GRANTS, type Grant, type NeedGrant, type Role } from "../platform/settings/grants";
 import { Toggle } from "../shared/kit/field";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
@@ -277,7 +277,7 @@ function grantTitle(machine: string, grants: StaffGrant[], project: string): str
 
 /** Each grant the card gives, in words: exactly what Allow makes. */
 function grantList(grants: StaffGrant[], project: string): string[] {
-  return grants.map((g) => needLabel(g.power, whereOf(g, project)));
+  return needList(grants, (g) => whereOf(g, project));
 }
 
 function grantWhy(grants: StaffGrant[]): string {
