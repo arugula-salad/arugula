@@ -4431,7 +4431,7 @@ impl ToolCall<'_, '_> {
         if !to.trim().is_empty() {
             let pane = parse::<crate::mcp::tools::CloseArgs>(args.clone())?.pane.id()?;
             if let Some(stopped) = arugulad_base::ladder::stop(self.app, &to, pane).await? {
-                return done(format!("Closed %{pane} on {}: {}", stopped.machine, stopped.said), stopped);
+                return closed_there(pane, stopped);
             }
         }
         crate::mcp::ops::call::<ClosePane>(self, args).await
@@ -5191,6 +5191,27 @@ fn started_on(issue: &str, how: &str, boards: Vec<arugulad_base::board_attach::W
     results::StartedOn { issue: issue.to_owned(), boards, said }
 }
 
+/// `close` with `to`: what the other machine answered, as a local close
+/// answers (Arugula #2417): the pane, its worktree's outcome and the blocks
+/// that went with it, there.
+fn closed_there(pane: arugula_proto::PaneId, s: arugula_control_wire::ladder::LadderStopped) -> Out {
+    let n = s.opened.len();
+    let with = match n {
+        0 => String::new(),
+        1 => ", and the 1 block it opened".into(),
+        n => format!(", and the {n} blocks it opened"),
+    };
+    done(
+        format!("Closed %{pane} on {}{with}: {}", s.machine, s.said),
+        arugulad_base::mcp::results::ClosedPane {
+            pane,
+            worktree: s.worktree.as_ref().map(arugulad_base::ladder::worktree_outcome),
+            opened: s.opened,
+            machine: Some(s.machine),
+        },
+    )
+}
+
 /// What a board's start on a Cloud workspace answers (Arugula #1878): the
 /// agent session it started, on the row of `issue` on `board`, and how the
 /// lead follows it.
@@ -5494,6 +5515,49 @@ mod tests {
         assert_eq!(suggest_branch(357, "Plane: the connect form's fields"), "feat/357-plane-the-connect-form-s-fields");
         assert_eq!(suggest_branch(12, "  Fix it!! "), "feat/12-fix-it");
         assert_eq!(suggest_branch(5, "???"), "feat/5");
+    }
+
+    /// Arugula #2417: `close` with `to` answers as a local close does, and
+    /// fits `close`'s `outputSchema`: the pane, its worktree's outcome, the
+    /// blocks that went with it, and the machine. An older target's answer,
+    /// with no worktree, fits too.
+    #[test]
+    fn a_remote_close_fits_closes_schema() {
+        use arugula_control_wire::ladder::{LadderStopped, StoppedFate, StoppedWorktree};
+        let schema = Value::Object((*output_schema::<arugulad_base::mcp::results::ClosedPane>()).clone());
+        let fits = |s: LadderStopped| {
+            let sent = closed_there(12, s).unwrap();
+            if let Err(e) = arugula_testkit::schema::conforms(&sent, &schema) {
+                panic!("{sent} doesn't fit close's schema: {e}\n{schema:#}");
+            }
+            sent
+        };
+        let said = "kept ladder/x at /w: 2 uncommitted; Arugula cloud was told it closed".to_owned();
+        let sent = fits(LadderStopped {
+            machine: "dust".into(),
+            id: "da5b".into(),
+            block: 12,
+            said: said.clone(),
+            worktree: Some(StoppedWorktree {
+                path: "/w".into(),
+                branch: "ladder/x".into(),
+                outcome: StoppedFate::Kept,
+                why: Some("2 uncommitted".into()),
+            }),
+            opened: vec![14],
+        });
+        assert_eq!((&sent["pane"], &sent["machine"], &sent["opened"]), (&json!(12), &json!("dust"), &json!([14])));
+        assert_eq!(
+            sent["worktree"],
+            json!({ "path": "/w", "branch": "ladder/x", "outcome": "kept", "why": "2 uncommitted" })
+        );
+        assert_eq!(sent["summary"], json!(format!("Closed %12 on dust, and the 1 block it opened: {said}")));
+        let old: LadderStopped = serde_json::from_value(
+            json!({ "machine": "m", "id": "i", "block": 12, "said": "it had no worktree of its own" }),
+        )
+        .unwrap();
+        let sent = fits(old);
+        assert!(sent.get("worktree").is_none() && sent.get("opened").is_none(), "{sent}");
     }
 
     /// Arugula #1878: a board's start on a Cloud workspace answers with the

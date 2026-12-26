@@ -155,9 +155,29 @@
           "description": "The target's name and id.",
           "type": "string"
         },
+        "opened": {
+          "description": "The display blocks it opened that closed with it, there.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "said": {
           "description": "What became of its worktree, and whether control was told it closed\n(its grant's slot is free once it was).",
           "type": "string"
+        },
+        "worktree": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoppedWorktree"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Its worktree's outcome, when it owned one (Arugula #2417): what a\nlocal `close` answers. None from an older target, or with no\nworktree."
         }
       },
       "required": [
@@ -331,6 +351,42 @@
           ]
         }
       },
+      "type": "object"
+    },
+    "StoppedFate": {
+      "enum": [
+        "removed",
+        "kept"
+      ],
+      "type": "string"
+    },
+    "StoppedWorktree": {
+      "description": "What became of a stopped block's worktree: arugula-proto's\n`WorktreeOutcome`, which this crate can't name, in the same shape.",
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/StoppedFate",
+          "description": "`removed` (with its local branch) or `kept`."
+        },
+        "path": {
+          "description": "The worktree, absolute, there.",
+          "type": "string"
+        },
+        "why": {
+          "description": "Why it was kept (or a note on removing it).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "branch",
+        "outcome"
+      ],
       "type": "object"
     }
   },

@@ -165,7 +165,10 @@ impl McpOp for ClosePane {
             Some(w) => format!("Closed %{pane}{with}; {}", crate::worktree::sentence(w)),
             None => format!("Closed %{pane}{with}"),
         };
-        done(summary, crate::mcp::results::ClosedPane { pane, worktree: closed.worktree, opened: closed.opened })
+        done(
+            summary,
+            crate::mcp::results::ClosedPane { pane, worktree: closed.worktree, opened: closed.opened, machine: None },
+        )
     }
 }
 
