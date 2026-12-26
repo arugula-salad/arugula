@@ -4355,8 +4355,26 @@
       ],
       "type": "object"
     },
+    "ChatUploadAsk": {
+      "description": "What an agent's machine asks a ticket for (Arugula #2416), signed, to\n[`agent_file_tickets`]: one file's name and size. Control refuses it\nwhen the file is past its limit, before a byte of it is sent.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "size"
+      ],
+      "type": "object"
+    },
     "ChatUploadQuery": {
-      "description": "`POST /api/chat/rooms/{id}/files?name=`: the file's bytes are the body.\nAnswers [`ChatFile`]; it belongs to the uploader until a message is\nposted with its `id` in [`ChatPost::files`] (an hour, else it's swept).\nAgents use `/api/daemon/chat/rooms/{id}/files` the same way.",
+      "description": "`POST /api/chat/rooms/{id}/files?name=`: the file's bytes are the body.\nAnswers [`ChatFile`]; it belongs to the uploader until a message is\nposted with its `id` in [`ChatPost::files`] (an hour, else it's swept).\nAgents use `/api/daemon/chat/rooms/{id}/files` the same way for a file\nof at most [`MAX_SIGNED_FILE`], and [`agent_file_tickets`] for any.",
       "properties": {
         "name": {
           "type": "string"
@@ -4364,6 +4382,32 @@
       },
       "required": [
         "name"
+      ],
+      "type": "object"
+    },
+    "ChatUploadTicket": {
+      "description": "A ticket for one agent's file (Arugula #2416): `POST` exactly `size`\nbytes to `url` (a path on control, [`chat_upload`]) with no signature,\nwithin a few minutes, once. Answered a [`ChatFile`], kept for the\nmachine's account's next post in the room as a signed upload's is.",
+      "properties": {
+        "expires": {
+          "description": "When the ticket can no longer be used (ms).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max": {
+          "description": "The most a file in chat can be on this control, in bytes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "max",
+        "expires"
       ],
       "type": "object"
     },

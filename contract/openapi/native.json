@@ -12260,7 +12260,7 @@
         "type": "object"
       },
       "ChatUploadQuery": {
-        "description": "`POST /api/chat/rooms/{id}/files?name=`: the file's bytes are the body.\nAnswers [`ChatFile`]; it belongs to the uploader until a message is\nposted with its `id` in [`ChatPost::files`] (an hour, else it's swept).\nAgents use `/api/daemon/chat/rooms/{id}/files` the same way.",
+        "description": "`POST /api/chat/rooms/{id}/files?name=`: the file's bytes are the body.\nAnswers [`ChatFile`]; it belongs to the uploader until a message is\nposted with its `id` in [`ChatPost::files`] (an hour, else it's swept).\nAgents use `/api/daemon/chat/rooms/{id}/files` the same way for a file\nof at most [`MAX_SIGNED_FILE`], and [`agent_file_tickets`] for any.",
         "properties": {
           "name": {
             "type": "string"

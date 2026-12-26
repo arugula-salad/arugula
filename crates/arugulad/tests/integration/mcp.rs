@@ -2274,6 +2274,40 @@ async fn fake_threads(f: FakeThreads) -> String {
             }),
         )
         .route(
+            // Arugula #2416: a ticket for a file of any size, up to this
+            // control's 8 MB; `ch_old`'s control is from before tickets.
+            "/api/daemon/chat/rooms/{id}/file-tickets",
+            post(|Path(id): Path<String>, Json(a): Json<Value>| async move {
+                if id == "ch_old" {
+                    return StatusCode::NOT_FOUND.into_response();
+                }
+                if a["size"].as_u64().unwrap() > 8 << 20 {
+                    return (StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "error": "a file is at most 8 MB" })))
+                        .into_response();
+                }
+                let token = format!("tk_{}", a["size"]);
+                Json(json!({ "url": format!("/api/chat/uploads/{token}"), "max": 8 << 20, "expires": 1 }))
+                    .into_response()
+            }),
+        )
+        .route(
+            "/api/daemon/chat/rooms/{id}/files",
+            post(|Path(id): Path<String>, body: Bytes| async move {
+                Json(json!({ "id": format!("cf_signed_{id}_{}", body.len()) }))
+            }),
+        )
+        .route(
+            "/api/chat/uploads/{token}",
+            post(|State(f): State<FakeThreads>, Path(token): Path<String>, req: Request| async move {
+                let signed = req.headers().contains_key("x-arugula-auth");
+                let bytes = axum::body::to_bytes(req.into_body(), 64 << 20).await.unwrap();
+                let at = format!("/api/chat/uploads/{token}");
+                let png = bytes.starts_with(b"\x89PNG");
+                f.calls.lock().unwrap().push((at, String::new(), json!({ "len": bytes.len(), "signed": signed, "png": png })));
+                Json(json!({ "id": format!("cf_{token}") }))
+            }),
+        )
+        .route(
             "/api/daemon/chat/replies",
             get(|| async {
                 let m = |seq: i64, text: &str, agent: Value| {
@@ -2317,6 +2351,56 @@ const CHAT_PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really";
 /// MB, and of each chunk it comes in.
 const CHAT_BIG: usize = 25 << 20;
 const CHAT_BIG_CHUNK: usize = 64 << 10;
+
+/// Arugula #2416: an agent's file past a signed body's 1 MiB goes up with
+/// a ticket, its bytes unsigned; one past control's limit is refused at the
+/// ticket, before any is sent, naming the limit. A control from before
+/// tickets still takes a small file signed, and a big one is refused with
+/// its 1 MB named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agents_big_file_goes_up_with_a_ticket() {
+    let d = Daemon::child_with(&[]);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let keys = arugula_e2e::DeviceKeys::load_or_create(&d.state.join("daemon.key")).unwrap();
+    let fake = FakeThreads { me: format!("machine:{}", keys.id()), ..Default::default() };
+    let url = fake_threads(fake.clone()).await;
+    let cert = arugula_e2e::Cert::new(&keys, "a1", arugula_e2e::Kind::Daemon, "test");
+    let saved = json!({ "url": url, "trust": { "account": "a1", "root": keys.id() }, "cert": cert });
+    std::fs::write(d.state.join("control.json"), saved.to_string()).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while call(&s, "capabilities", json!({})).await["control"]["threads"]["live"] != true {
+        assert!(std::time::Instant::now() < deadline, "never live");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let dir = std::env::temp_dir().join(format!("arugula-2416-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, len: usize| {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(len, 7);
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path.to_str().unwrap().to_owned()
+    };
+    let (shot, huge, small) = (file("shot.png", 5 << 20), file("huge.png", 9 << 20), file("small.png", 4000));
+
+    call(&s, "post_thread", json!({ "room": "iss_0123", "text": "screens", "files": [shot] })).await;
+    let why = refused(&s, "post_thread", json!({ "room": "iss_0123", "files": [huge] })).await;
+    assert!(why.contains("a file is at most 8 MB"), "{why}");
+    call(&s, "post_thread", json!({ "room": "ch_old", "text": "old", "files": [small] })).await;
+    let why = refused(&s, "post_thread", json!({ "room": "ch_old", "files": [shot] })).await;
+    assert!(why.contains("at most 1 MB until it's updated"), "{why}");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let calls = fake.calls.lock().unwrap().clone();
+    let uploads: Vec<_> = calls.iter().filter(|(p, _, _)| p.starts_with("/api/chat/uploads/")).collect();
+    assert_eq!(uploads.len(), 1, "only the ticketed file's bytes went up: {calls:?}");
+    assert_eq!(uploads[0].2, json!({ "len": 5 << 20, "signed": false, "png": true }), "{calls:?}");
+    let ask =
+        calls.iter().find(|(p, _, b)| p == "/api/daemon/chat/rooms/iss_0123/file-tickets" && b["size"] == 5 << 20);
+    assert_eq!(ask.unwrap().2, json!({ "name": "shot.png", "size": 5 << 20 }), "{calls:?}");
+    let posts: Vec<_> = calls.iter().filter(|(p, _, _)| p.ends_with("/messages")).map(|c| &c.2["files"]).collect();
+    assert_eq!(posts, [&json!([format!("cf_tk_{}", 5 << 20)]), &json!(["cf_signed_ch_old_4000"])], "{calls:?}");
+}
 
 /// M198: an agent lists, reads (its mentions too), searches and posts in
 /// the owner's conversations through control, signed as this machine, with

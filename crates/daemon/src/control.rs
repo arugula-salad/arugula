@@ -3082,6 +3082,41 @@ impl Control {
         within(AGENT_LIMIT, write, sent).await
     }
 
+    /// A chat file's bytes to the upload a ticket named (Arugula #2416):
+    /// `path` on control, `POST`ed once with no signature, since the token
+    /// in it is the ticket and a signed body is at most 1 MiB. Not tried
+    /// again: the ticket is spent once control has the bytes.
+    pub async fn cloud_upload(&self, path: &str, bytes: Vec<u8>) -> Result<serde_json::Value, CloudRefused> {
+        let e = self.enrolled().ok_or(CloudRefused::NotJoined)?;
+        let sent = async {
+            let res = self
+                .http
+                .post(format!("{}{path}", e.saved.url))
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(bytes)
+                .send()
+                .await
+                .map_err(|e| {
+                    let timed_out = e.is_timeout();
+                    let e = format!("{:#}", anyhow::Error::from(e));
+                    info!(error = %e, "control didn't take a chat file");
+                    CloudRefused::Unreachable(if timed_out { no_answer(TRY_LIMIT, true) } else { e })
+                })?;
+            let status = res.status().as_u16();
+            let got = res.bytes().await.map(|b| b.to_vec()).unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_slice(&got).unwrap_or_default();
+            if (200..300).contains(&status) {
+                return Ok(v);
+            }
+            if maintenance::is_maintenance(status, &got) {
+                return Err(CloudRefused::Maintenance);
+            }
+            let said = refusal_said(status, &v, &got);
+            Err(CloudRefused::Said { status, said, reason: v["reason"].as_str().map(str::to_owned) })
+        };
+        within(AGENT_LIMIT, true, sent).await
+    }
+
     /// A file from control (a chat file's, #538), to read a chunk at a
     /// time, and the name control gave it (`Content-Disposition`'s, plain
     /// ASCII): refused past `max` bytes, before it's read when control says
