@@ -481,6 +481,42 @@ test.describe("on a computer", () => {
     await startsOnLaptop(page, move, head, "It leads your person's staff room in your personal projects");
   });
 
+  test("a first start whose room is listed before start_agent fails says why over the room, with Start again (Arugula #2419)", async ({ page }) => {
+    await overview(page);
+    const panel = page.locator("[data-kit=panel]");
+    await page.evaluate((P) => (window as unknown as { __projects(p: unknown[]): void }).__projects([{ id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } }]), P);
+    await chatOn(page);
+    await page.evaluate(() => {
+      const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === "/api/chat/rooms/dm_home/messages") return json({ messages: [], more: false });
+        return before(input, init);
+      };
+    });
+    // The room is listed before the machine answers (a grant's notice in it does that on control).
+    const listRoom = () =>
+      page.evaluate(() => {
+        const room = { id: "dm_home", kind: "dm", team: null, name: "Chief of staff · Personal", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: null };
+        const c = (window as unknown as { __chat: { rooms: { id: string }[]; emit(): void } }).__chat;
+        if (!c.rooms.some((x) => x.id === room.id)) c.rooms = [...c.rooms, room];
+        c.emit();
+      });
+    const why = "the chief of staff in %3 couldn't start (the agent couldn't start: Claude Code's adapter isn't installed), so it's closed";
+    await page.route("**/api/mcp/call", async (r) => {
+      await listRoom();
+      await r.fulfill({ json: { isError: true, content: [{ type: "text", text: why }] } });
+    });
+    const start = panel.locator("[data-ov-staff-start]");
+    await start.locator("[data-ov-staff-go]").click();
+    // The tab is the room's now; over it, why it didn't start, and Start to try again.
+    const move = panel.locator('[data-ov-staff-lead="none"]');
+    await expect(move.locator("[data-ov-staff-failed]")).toHaveText(why);
+    await expect(move.locator("[data-ov-staff-go]")).toHaveText("Start");
+    await expect(panel.locator('[data-ov-staff="dm_home"]')).toBeVisible();
+  });
+
   test("just started, a staff room whose lead control hasn't named yet offers no second Start, and is read again until it has one (Arugula #2419)", async ({ page }) => {
     const { head } = await staffRoomOn(page, null, undefined, true);
     const panel = page.locator("[data-kit=panel]");

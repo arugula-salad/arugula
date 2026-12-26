@@ -71,18 +71,28 @@ async function startOn(fleet: Fleet, host: string, project: string): Promise<voi
 export const LEAD_GRACE_MS = 30_000;
 
 /** When this page last started a chief of staff, by the tab's project:
- * Infinity while start_agent is answering. */
+ * Infinity while its grants are given and start_agent answers. */
 const startedAt = new Map<string, number>();
+/** Why this page's last start there failed, kept past the Start card: its
+ * grant announced in the staff room lists the room before start_agent
+ * answers, and the tab is the room's by the time it fails (#2419). */
+const failedWhy = new Map<string, string>();
 const startsHeard = new Set<() => void>();
 
-function markStart(project: string, at: number | null) {
+/** A start begun (Infinity), done (now) or failed (null, with why). */
+function markStart(project: string, at: number | null, why?: string) {
   if (at === null) startedAt.delete(project);
   else startedAt.set(project, at);
+  if (why) failedWhy.set(project, why);
+  else failedWhy.delete(project);
   for (const fn of startsHeard) fn();
 }
 
 /** Hear this page's starts begin, end and fail. */
 export const subscribeStarts = (fn: () => void): (() => void) => (startsHeard.add(fn), () => void startsHeard.delete(fn));
+
+/** Why this page's last start of `project`'s chief of staff failed, until the next begins. */
+export const startFailed = (project: string): string | undefined => failedWhy.get(project);
 
 /** Whether this page is starting `project`'s chief of staff, or started it within the grace. */
 export const justStarted = (project: string, now = Date.now()): boolean => now - (startedAt.get(project) ?? -Infinity) < LEAD_GRACE_MS;
@@ -160,7 +170,7 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
       try {
         await startOn(fleet, spot.name, project);
       } catch (e) {
-        markStart(project, null);
+        markStart(project, null, (e as Error).message);
         throw e;
       }
       markStart(project, Date.now());
@@ -175,9 +185,11 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
 
   async function allow(spot: StaffSpot, give: StaffGrant[]) {
     setStep({ at: "starting" });
+    markStart(project, Infinity);
     try {
       await giveAll(spot.id ?? "", give);
     } catch (e) {
+      markStart(project, null, (e as Error).message);
       return setStep({ at: "failed", why: (e as Error).message });
     }
     await start(spot, false);
@@ -385,8 +397,11 @@ export function StaffStart({ project, fleet, hostedIn, workspaceOf }: { project:
  * the tab has a way to start it. */
 export function StaffMove({ project, fleet, hostedIn, workspaceOf, asleepOn, waiting }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf; asleepOn?: string; waiting?: boolean }) {
   const s = useStaffStart(project, fleet, hostedIn, asleepOn);
+  useSubscribe(subscribeStarts);
   // Its lead on its way (#2419): nothing to offer, unless it's this card's own start.
   if (waiting && s.step.at === "idle") return null;
+  // A start that failed after the tab became the room says why here (#2419).
+  const failed = s.step.at === "idle" ? startFailed(project) : undefined;
   return (
     <Surface kind="card" data-ov-staff-move={asleepOn ?? ""} data-ov-staff-lead={asleepOn ? "asleep" : "none"}>
       {asleepOn ? (
@@ -396,6 +411,11 @@ export function StaffMove({ project, fleet, hostedIn, workspaceOf, asleepOn, wai
       )}
       {s.can.length > 0 && <StaffGo s={s} go={asleepOn ? "Run it on another machine" : "Start"} />}
       <StaffCannot s={s} workspaceOf={workspaceOf} />
+      {failed && (
+        <p role="alert" data-ov-staff-failed>
+          {failed}
+        </p>
+      )}
       <StaffAfter s={s} />
     </Surface>
   );
