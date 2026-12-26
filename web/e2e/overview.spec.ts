@@ -470,6 +470,51 @@ test.describe("on a computer", () => {
     await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
   });
 
+  test("a personal home's staff room no session leads starts it in the tab's project, never in \"personal\", which no grant can be over (Arugula #2419)", async ({ page }) => {
+    const { head } = await staffRoomOn(page, null, undefined, true);
+    const panel = page.locator("[data-kit=panel]");
+    await expect(head).toHaveAttribute("data-panel-state", "none");
+    const move = panel.locator('[data-ov-staff-lead="none"]');
+    await expect(move).toBeVisible();
+    await move.locator("[data-ov-staff-machine]").selectOption("laptop");
+    // The grant card names the project, and Allow gives over it and the DMs alone.
+    await startsOnLaptop(page, move, head, "It leads your person's staff room in your personal projects");
+  });
+
+  test("just started, a staff room whose lead control hasn't named yet offers no second Start, and is read again until it has one (Arugula #2419)", async ({ page }) => {
+    const { head } = await staffRoomOn(page, null, undefined, true);
+    const panel = page.locator("[data-kit=panel]");
+    const move = panel.locator('[data-ov-staff-lead="none"]');
+    await expect(move).toBeVisible();
+    // Control answers the staff room with no lead the first two times.
+    await page.evaluate((P) => {
+      const w = window as unknown as { __staffReads: number };
+      w.__staffReads = 0;
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === `/api/chat/projects/${P}/staff` && init?.method === "POST" && ++w.__staffReads <= 2) {
+          const room = { id: "dm_cos", kind: "dm", team: null, name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: null };
+          return new Response(JSON.stringify(room), { headers: { "Content-Type": "application/json" } });
+        }
+        return before(input, init);
+      };
+    }, P);
+    await page.route("**/api/grants", (r) => (r.request().method() === "POST" ? r.fulfill({ json: {} }) : r.fulfill({ json: { grants: [] } })));
+    await page.route("**/api/mcp/call", (r) => r.fulfill({ json: { content: [{ type: "text", text: "Started an agent in %9" }], structuredContent: { block: 9 } } }));
+    await move.locator("[data-ov-staff-go]").click();
+    await move.locator("[data-ov-staff-allow]").click();
+    // Started, no lead named yet: the room, and no Start over it.
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __staffReads: number }).__staffReads)).toBeGreaterThanOrEqual(1);
+    await expect(head).toHaveAttribute("data-panel-state", "none");
+    await expect(panel.locator("[data-ov-staff-move]")).toHaveCount(0);
+    await expect(panel.locator('[data-ov-staff="dm_cos"]')).toBeVisible();
+    // Read again, the room has its lead.
+    await expect(head).toHaveAttribute("data-panel-state", "idle", { timeout: 15_000 });
+    expect(await page.evaluate(() => (window as unknown as { __staffReads: number }).__staffReads)).toBeGreaterThanOrEqual(3);
+    await expect(panel.locator("[data-ov-staff-move]")).toHaveCount(0);
+  });
+
   test("a post from the chief of staff's composer shows no receipt for the chief of staff while on its way, as control sends it (machine mentioned, session renamed), and one once it has read it; one that names an agent does (Arugula #1751, #1877)", async ({ page }) => {
     await staffRoomOn(page, { machine: "m_laptop", machine_name: "laptop", session: "Chief of staff" });
     // Control, for each post: the lead's `machine:<id>` in its mentions though the text has none,

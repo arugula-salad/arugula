@@ -64,6 +64,29 @@ async function startOn(fleet: Fleet, host: string, project: string): Promise<voi
   if (v.isError) throw new Error((v.content ?? []).map((c) => c.text ?? "").join(" ").trim() || "it didn't start");
 }
 
+/** How long after a start from this page its room's lead may still be on
+ * its way (Arugula #2419): the room can be listed before control names its
+ * lead, even while start_agent is still answering, and Start over it then
+ * would start a second one. */
+export const LEAD_GRACE_MS = 30_000;
+
+/** When this page last started a chief of staff, by the tab's project:
+ * Infinity while start_agent is answering. */
+const startedAt = new Map<string, number>();
+const startsHeard = new Set<() => void>();
+
+function markStart(project: string, at: number | null) {
+  if (at === null) startedAt.delete(project);
+  else startedAt.set(project, at);
+  for (const fn of startsHeard) fn();
+}
+
+/** Hear this page's starts begin, end and fail. */
+export const subscribeStarts = (fn: () => void): (() => void) => (startsHeard.add(fn), () => void startsHeard.delete(fn));
+
+/** Whether this page is starting `project`'s chief of staff, or started it within the grace. */
+export const justStarted = (project: string, now = Date.now()): boolean => now - (startedAt.get(project) ?? -Infinity) < LEAD_GRACE_MS;
+
 /** The reader's grants (`GET /api/grants`), over their control session. */
 async function grants(): Promise<Grant[]> {
   const r = await platformFetch("/api/grants", { credentials: "same-origin" });
@@ -133,7 +156,14 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
         const missing = cosMissing(await grants(), spot.id, asksProject(project) ? project : "", roleIn(project));
         if (missing.length) return setStep({ at: "grant", spot, grants: missing });
       }
-      await startOn(fleet, spot.name, project);
+      markStart(project, Infinity);
+      try {
+        await startOn(fleet, spot.name, project);
+      } catch (e) {
+        markStart(project, null);
+        throw e;
+      }
+      markStart(project, Date.now());
       // The hub's staff room, with its lead: the tab becomes it, and its head
       // says "none" if the lead didn't take (its first turn tries again).
       await chat.staffRoom(project);
@@ -353,8 +383,10 @@ export function StaffStart({ project, fleet, hostedIn, workspaceOf }: { project:
  * lead, and the room's head follows it there. With no lead at all
  * (`asleepOn` absent, #1472), the same pick starts one, and every state of
  * the tab has a way to start it. */
-export function StaffMove({ project, fleet, hostedIn, workspaceOf, asleepOn }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf; asleepOn?: string }) {
+export function StaffMove({ project, fleet, hostedIn, workspaceOf, asleepOn, waiting }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf; asleepOn?: string; waiting?: boolean }) {
   const s = useStaffStart(project, fleet, hostedIn, asleepOn);
+  // Its lead on its way (#2419): nothing to offer, unless it's this card's own start.
+  if (waiting && s.step.at === "idle") return null;
   return (
     <Surface kind="card" data-ov-staff-move={asleepOn ?? ""} data-ov-staff-lead={asleepOn ? "asleep" : "none"}>
       {asleepOn ? (
