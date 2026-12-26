@@ -102,15 +102,24 @@ export function cosMissing(grants: Grant[], machine: string, project: string, ro
 /** What a grant lets it do, in words, over `where` ("Factorio mods", "your
  * DMs"): the card's list and the switches' labels. */
 export function needLabel(power: string, where: string): string {
-  const what: Record<string, string> = {
-    "threads.read": "Read threads",
-    "threads.post": "Post to threads",
-    "issues.write": "File and change issues",
-    "docs.write": "Write Docs",
-    "boards.read": "Read boards",
-    "boards.write": "Work on boards",
-  };
-  return `${what[power] ?? power} in ${where}`;
+  return `${NEED_WORDS[power] ?? power} in ${where}`;
+}
+
+/** Each power the chief of staff's template needs, in words: a power with
+ * none would show as its code (scripts/grant-words.test.mjs says each has). */
+export const NEED_WORDS: Record<string, string> = {
+  "threads.read": "Read threads",
+  "threads.post": "Post to threads",
+  "issues.write": "File and change issues",
+  "docs.write": "Write Docs",
+  "boards.read": "Read boards",
+  "boards.write": "Work on boards",
+};
+
+/** The grant card's list (Arugula #2420): a line for each grant in `give`,
+ * in its order, so the card says exactly what Start gives. */
+export function needList(give: NeedGrant[], where: (n: NeedGrant) => string): string[] {
+  return give.map((n) => needLabel(n.power, where(n)));
 }
 
 /** M218: an agent's power to plan a project's deploys and ask for their
