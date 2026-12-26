@@ -111,9 +111,13 @@ test("the real first start: Your work, not the daemon's idle shell; picking that
   await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
   // No tab strip or pane toolbar for the shell behind it.
   await expect(page.locator("[data-tab-id]")).toHaveCount(0);
+  // Nor does the frame say Machines, nor mark its shell picked (#2421).
+  await expect(page.locator(".k-foot-place")).toHaveText("Your work");
+  await expect(page.locator("[data-open-machines]")).not.toHaveAttribute("aria-current", /./);
   // Picking it in the rail shows its shell, and it's no longer a first start.
   const caret = page.locator("[data-open-sessions]");
   if ((await caret.getAttribute("aria-label"))?.startsWith("Show")) await caret.click();
+  await expect(page.locator(`.ws-session[data-session-id="${first[0]}"]`)).not.toHaveClass(/\bcurrent\b/);
   await page.locator(`.ws-session[data-session-id="${first[0]}"] .ws-session-main`).click();
   await expect(home(page)).toHaveCount(0);
   await expect.poll(() => panes(page)).toHaveLength(1);
@@ -134,6 +138,13 @@ test("the real first start: Your work, not the daemon's idle shell; picking that
   // fixtures): the next page load has it.
   await expect.poll(async () => (await open(page), await marked())).toBe(false);
   await expect(home(page)).toHaveCount(0);
+  // Machines on the rail goes to the shell too, ending the first start.
+  await page.evaluate((s) => window.__arugula.client.intent({ op: "set_option", scope: { kind: "session", id: s }, name: "@first-start", value: "1" }), first[0]);
+  await expect(home(page).locator(".page-head h1")).toHaveText("Your work");
+  await page.locator("[data-open-machines]").click();
+  await expect(home(page)).toHaveCount(0);
+  await expect.poll(marked).toBe(false);
+  await expect(page.locator(".k-foot-place")).toHaveText("Machines");
   rmSync(join(claude, "projects"), { recursive: true, force: true });
 });
 
