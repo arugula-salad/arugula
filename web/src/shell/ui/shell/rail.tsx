@@ -24,6 +24,7 @@ import { BOARDS_TO, DOCS_TO, INBOX_TO, PROJECTS_TO, chatUnread, closePlace, curr
 import { countView } from "../../../shared/telemetry";
 import { BellIcon, BoardsIcon, ChatIcon, DocsIcon, MachinesIcon, Mark, OverviewIcon, SettingsIcon } from "../../../shared/ui/icons";
 import { focusSessionSearch } from "./prefs";
+import { firstStartHome } from "../conversations";
 
 /** Re-render on any route change (a place closes without a
  * hashchange). */
@@ -49,6 +50,8 @@ export function Rail({ client }: { client: Client }) {
   };
   const machines = () => {
     if (at !== "panes") closePlace(at);
+    // From Your work on a first start, to its shell: picking it ends that home.
+    else if (firstStartHome(client)) client.selectSession(client.shownSessions()[0].id);
     else client.viewOf(client.active() ?? -1)?.focus();
   };
   /** One of the app's places, where control has a platform page (the
@@ -63,7 +66,8 @@ export function Rail({ client }: { client: Client }) {
     app(BOARDS_TO, "Boards", "Boards: your project's boards and tickets", "boards", <BoardsIcon />),
     app(DOCS_TO, "Docs", "Docs: your project's Docs", "docs", <DocsIcon />),
     // This page: the panes, this machine's Docs and recipes.
-    { key: "machines", label: "Machines", tip: "Machines: your panes and your team's machines", here: at !== "settings", icon: <MachinesIcon />, onClick: machines },
+    // Not while Your work is the first start's home (Arugula #2421): that isn't Machines.
+    { key: "machines", label: "Machines", tip: "Machines: your panes and your team's machines", here: at !== "settings" && !firstStartHome(client), icon: <MachinesIcon />, onClick: machines },
     threads && {
       key: "chat",
       label: "Chat",

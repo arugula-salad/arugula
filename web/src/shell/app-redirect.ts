@@ -23,6 +23,15 @@ export function appOrigin(info: PagesFlag | null): string | null {
   return /^https?:\/\/[^/]+$/.test(info.platform) ? info.platform : null;
 }
 
+/** Whether the page was opened bare, so it moves to the app once someone's
+ * signed in: no address of its own, or only the desktop app's sign-in
+ * (`#app-redeem=`), which the page redeems and drops. Without that the
+ * app's first window after signing in stayed on control's page, not the
+ * Overview (Arugula #2421). */
+export function bareAt(hash: string, search: string): boolean {
+  return !search && (!hash || hash.startsWith("#app-redeem="));
+}
+
 /** Where this page's address (`hash`, `search`) is in the app, or null
  * when it stays here. Bare (`/`), it moves only for someone signed in:
  * signed out, this is where they sign in. */
