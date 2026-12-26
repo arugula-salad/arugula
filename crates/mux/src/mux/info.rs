@@ -64,10 +64,20 @@ impl Daemon {
             self.procs.borrow_mut().remove(&id);
             self.mark(id);
         }
+        // A restart's resume is still running its agent while the pane's
+        // process runs its script (#2428): in its first moments the shell,
+        // `sh -c 'set -m …'` or a version manager's shim is in front, and the
+        // next look is seconds away.
+        let panes = &self.panes;
+        self.resuming.retain(|id, script| {
+            let argv = panes.get(id).filter(|h| h.running()).and_then(|h| h.pid_now()).and_then(crate::procinfo::argv);
+            argv.is_some_and(|a| a.contains(script))
+        });
         // Whether each pane's agent conversation is still the one running.
         for (id, agent) in &agents {
             if let Some(s) = self.meta.get_mut(id).and_then(|m| m.session.as_mut())
                 && s.running != (agent.as_deref() == Some(s.agent.as_str()))
+                && !(s.running && self.resuming.contains_key(id))
             {
                 s.running = !s.running;
                 changed_running.push(*id);
