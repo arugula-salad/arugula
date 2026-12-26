@@ -250,11 +250,15 @@ jobs:
   test:
     needs: changes
     if: needs.changes.outputs.suite == 'true'
-    runs-on: arugula-amd64
+    # TEMPORARY (Arugula #2424): back to arugula-amd64 when Jake's runners are on 2.339.1
+    # (GitHub refuses their runner 2.337.0), with the setup's user manager and tmux
+    # (pull-request.yml's pr-test), three build jobs and a longer timeout.
+    runs-on: ubuntu-24.04
     environment:
       name: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && 'ci-cache' || '' }}
       deployment: false
-    timeout-minutes: 45
+    # TEMPORARY (Arugula #2424): back to timeout-minutes: 45 when Jake's runners are on 2.339.1
+    timeout-minutes: 75
     permissions:
       # scripts/ci-wait-job reads the run's jobs; the rest is the default's.
       actions: read
@@ -269,6 +273,9 @@ jobs:
           # (clippy's adds macOS's, static's musl: their own).
           ghostty-key: gnu
           claude-code: "true"
+          # TEMPORARY (Arugula #2424): back to no packages or user-manager when Jake's runners are on 2.339.1
+          packages: tmux
+          user-manager: "true"
       - run: scripts/ci-env testnet
       - run: just bootstrap
       # reboot.rs drives Chromium (its watcher).
@@ -277,7 +284,9 @@ jobs:
       - name: The tests, built
         # Four, not ci-env's six: since platform step 8 three test compiles
         # of ~3.2-3.5 GiB each ran at once and the pod was OOM-killed.
-        run: CARGO_BUILD_JOBS=4 just test-build
+        # TEMPORARY (Arugula #2424): back to CARGO_BUILD_JOBS=4 when Jake's runners are on 2.339.1
+        # (a hosted runner has 16 GB: pull-request.yml's pr-test builds with three).
+        run: CARGO_BUILD_JOBS=3 just test-build
       - name: Wait for static
         run: scripts/ci-wait-job static
       - name: static's binaries
@@ -306,11 +315,15 @@ jobs:
   test-2:
     needs: changes
     if: needs.changes.outputs.suite == 'true'
-    runs-on: arugula-amd64
+    # TEMPORARY (Arugula #2424): back to arugula-amd64 when Jake's runners are on 2.339.1
+    # (GitHub refuses their runner 2.337.0), with the setup's user manager and tmux
+    # (pull-request.yml's pr-test), three build jobs and a longer timeout.
+    runs-on: ubuntu-24.04
     environment:
       name: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && 'ci-cache' || '' }}
       deployment: false
-    timeout-minutes: 45
+    # TEMPORARY (Arugula #2424): back to timeout-minutes: 45 when Jake's runners are on 2.339.1
+    timeout-minutes: 75
     permissions:
       actions: read
       contents: read
@@ -322,6 +335,9 @@ jobs:
           cache-key: test
           ghostty-key: gnu
           claude-code: "true"
+          # TEMPORARY (Arugula #2424): back to no packages or user-manager when Jake's runners are on 2.339.1
+          packages: tmux
+          user-manager: "true"
       - run: scripts/ci-env testnet
       - run: just bootstrap
       - name: Playwright's Chromium
@@ -329,7 +345,9 @@ jobs:
       - name: The tests, built
         # Four, not ci-env's six: since platform step 8 three test compiles
         # of ~3.2-3.5 GiB each ran at once and the pod was OOM-killed.
-        run: CARGO_BUILD_JOBS=4 just test-build
+        # TEMPORARY (Arugula #2424): back to CARGO_BUILD_JOBS=4 when Jake's runners are on 2.339.1
+        # (a hosted runner has 16 GB: pull-request.yml's pr-test builds with three).
+        run: CARGO_BUILD_JOBS=3 just test-build
       - name: Wait for static
         run: scripts/ci-wait-job static
       - name: static's binaries
@@ -506,11 +524,15 @@ jobs:
     # Our Macs (home-cloud's mac_runner: each job in a throwaway Tart VM, M4,
     # 5 cores, 6 GiB, from a golden image with Rust, mise, just, Node 24 and
     # pnpm 12), set up by .github/actions/macos-setup.
-    runs-on: [self-hosted, macos-arm64]
+    # TEMPORARY (Arugula #2424): back to [self-hosted, macos-arm64] when Jake's runners are on 2.339.1
+    # (their VMs exit at once on runner 2.337.0); macos-setup skips only
+    # what a golden image has, so it sets up GitHub's macos-15 too.
+    runs-on: macos-15
     environment:
       name: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && 'ci-cache' || '' }}
       deployment: false
-    timeout-minutes: 30
+    # TEMPORARY (Arugula #2424): back to timeout-minutes: 30 when Jake's runners are on 2.339.1
+    timeout-minutes: 75
     env:
       ARUGULA_SKIP_DOCKER: "1"
       # mise's GitHub downloads (nextest): unauthenticated, they share the
