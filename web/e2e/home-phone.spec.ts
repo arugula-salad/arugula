@@ -3,7 +3,7 @@
 // desktop's width nothing of it shows.
 
 import { expect, test } from "@playwright/test";
-import { addPaneAndBack, collapsed, homeRows, needsCard, newSheet, places, SIZES } from "./home-phone-steps";
+import { addPaneAndBack, collapsed, homeRows, needsCard, newSheet, personalChief, places, SIZES } from "./home-phone-steps";
 import { overview } from "./overview-fixture";
 
 test.use({ permissions: ["local-network-access"], isMobile: true, hasTouch: true });
@@ -15,6 +15,11 @@ for (const size of SIZES)
     test("Home lists what needs you, the chief of staff, Boards and what's placed, each one tap away; people are Chat's", async ({ page }, info) => {
       test.setTimeout(90_000);
       await homeRows(page, size, info);
+    });
+
+    test("a personal project's Home has the chief of staff too, chat off, one tap to its pane", async ({ page }, info) => {
+      test.setTimeout(90_000);
+      await personalChief(page, size, info);
     });
 
     test("Home shows New ideas and Boards cut short, each with its count, and Needs you as its card; Show all and a chip open the whole list", async ({ page }, info) => {

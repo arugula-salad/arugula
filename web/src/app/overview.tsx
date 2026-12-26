@@ -996,7 +996,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const home = phone && (
     <PhoneHome
       project={project}
-      chief={p?.team && chat.on ? { unread: staffRoom?.unread ?? 0, open: () => showPhone(CHIEF_VIEW) } : null}
+      // A personal project's too (Arugula #2423): a new account has only that, and its panel offers Start with chat off.
+      chief={p && (!p.team || chat.on) ? { unread: staffRoom?.unread ?? 0, open: () => showPhone(CHIEF_VIEW) } : null}
       needs={<NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} card={{ kind: (k) => (showPhone(NEEDS_VIEW), setNeedsOnly(k)), blocked: { n: blockedBoards(views ?? []), open: () => go(pathOf({ page: "boards", project }, names)) } }} />}
       ideas={ideas}
       allIdeas={() => showPhone(IDEAS_VIEW)}
