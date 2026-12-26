@@ -1532,12 +1532,54 @@ pub const MAX_FILES: usize = 10;
 /// `POST /api/chat/rooms/{id}/files?name=`: the file's bytes are the body.
 /// Answers [`ChatFile`]; it belongs to the uploader until a message is
 /// posted with its `id` in [`ChatPost::files`] (an hour, else it's swept).
-/// Agents use `/api/daemon/chat/rooms/{id}/files` the same way.
+/// Agents use `/api/daemon/chat/rooms/{id}/files` the same way for a file
+/// of at most [`MAX_SIGNED_FILE`], and [`agent_file_tickets`] for any.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ChatUploadQuery {
     pub name: String,
+}
+
+/// The most a file an agent uploads signed can be: control reads a signed
+/// request's body whole, to check its hash, and takes at most 1 MiB. A
+/// bigger file goes up with a ticket ([`agent_file_tickets`], Arugula
+/// #2416).
+pub const MAX_SIGNED_FILE: usize = 1 << 20;
+
+/// What an agent's machine asks a ticket for (Arugula #2416), signed, to
+/// [`agent_file_tickets`]: one file's name and size. Control refuses it
+/// when the file is past its limit, before a byte of it is sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatUploadAsk {
+    pub name: String,
+    pub size: u64,
+}
+
+/// A ticket for one agent's file (Arugula #2416): `POST` exactly `size`
+/// bytes to `url` (a path on control, [`chat_upload`]) with no signature,
+/// within a few minutes, once. Answered a [`ChatFile`], kept for the
+/// machine's account's next post in the room as a signed upload's is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ChatUploadTicket {
+    pub url: String,
+    /// The most a file in chat can be on this control, in bytes.
+    pub max: u64,
+    /// When the ticket can no longer be used (ms).
+    pub expires: u64,
+}
+
+/// A ticket's upload (Arugula #2416): `POST` the bytes; the token in the
+/// path is the ticket, which nothing else takes.
+pub const CHAT_UPLOADS: &str = "/api/chat/uploads";
+
+/// Where a ticket's bytes go: [`CHAT_UPLOADS`]`/{token}`.
+pub fn chat_upload(token: &str) -> String {
+    format!("{CHAT_UPLOADS}/{token}")
 }
 
 /// What a system line tells of (#119).
@@ -3045,6 +3087,12 @@ pub struct LeadRoom {
 /// [`ChatFile`]) and, with `/{file}`, its downloads (#107).
 pub fn agent_files(room: &str) -> String {
     format!("{AGENT_ROOMS}/{room}/files")
+}
+
+/// An agent's ticket for a file of any size (Arugula #2416): `POST` a
+/// [`ChatUploadAsk`] (`threads.post`), answered a [`ChatUploadTicket`].
+pub fn agent_file_tickets(room: &str) -> String {
+    format!("{AGENT_ROOMS}/{room}/file-tickets")
 }
 
 /// An agent's reactions to message `seq` (`threads.post`): `POST` a

@@ -2406,10 +2406,10 @@ sleeps, and control pushes and searches them itself.
 
 <!-- Written by `just control-tables` from crates/control/tables.toml. Edit that, not this. -->
 
-Control's database has 224 tables in two planes ("Two planes, two trust rules"):
+Control's database has 225 tables in two planes ("Two planes, two trust rules"):
 
 - **The machine plane** (55 tables) is what control needs to decide who reaches a machine and to route to it: ids, names, addresses, public keys and signed statements. What moves between a client and a machine passes through control's relay, which can read it and is built to keep none of it ([What control can do to your machines](#what-control-can-do-to-your-machines)).
-- **The platform plane** (169 tables) is what has to exist while every machine is asleep: billing and usage, chat and the threads on objects, Shared Docs, Cloud workspaces, linked repos' PRs and issues, and projects' native issues, runs and deploys. Control reads most of it, and says so here.
+- **The platform plane** (170 tables) is what has to exist while every machine is asleep: billing and usage, chat and the threads on objects, Shared Docs, Cloud workspaces, linked repos' PRs and issues, and projects' native issues, runs and deploys. Control reads most of it, and says so here.
 
 Every table is listed in `crates/control/tables.toml`, and a test fails when one isn't. **Holds** is what's in it: metadata (ids, names, addresses, times, counts, public keys, signed statements), ciphertext (encrypted to keys control never holds), or plaintext (what people or their agents wrote, or a secret control can read). **Gone with the account** is what deleting an account does to its rows.
 
@@ -2512,6 +2512,7 @@ Every table is listed in `crates/control/tables.toml`, and a test fails when one
 | `chat_avatars` | metadata | A GitHub login's public picture as control fetched it, so readers never load it from GitHub themselves (#112). | Pictures in chat, with every machine asleep. | kept: by GitHub login, not account: a public picture, fetched again after a day. |  |
 | `chat_presence` | metadata | When a person's pages were last heard from and last used, whether they chose away or offline (#110). Its `live` column (live presence, #341) is from before live presence was removed: nothing reads or writes it. | Who's around, with every machine asleep. | yes |  |
 | `chat_files` | **plaintext** | Files and images posted in chat, bytes included, with their sniffed type and the message they belong to (#107). | A room's files, served to its readers, with every machine asleep. | yes: the account's uploads, and the files on the messages it wrote. |  |
+| `chat_upload_tickets` | **plaintext** | Tickets for agents' chat files past a signed body's 1 MiB (Arugula #2416): the SHA-256 of each one-time token (never the token), the account and room it's for, the file's name and size, and when it was made and expires (10 minutes). Used up as its file is sent. | Held the few minutes between an agent's ask and its file's bytes, which the platform takes and keeps itself. | yes: its agents' tickets, and its rooms'; expired ones are swept. |  |
 | `chat_topics` | **plaintext** | A channel's topic and description, as its members wrote them (#119). | The room's header, with every machine asleep. | nothing of one: by room: gone with the room. |  |
 | `chat_pins` | metadata | Which messages are pinned in a room, by whom and when (#119). | The room's pins, with every machine asleep. | partly: pins of the account's own messages go with them; pins it made of others' messages stay, as the room's. |  |
 | `chat_system` | metadata | Which messages are system lines (a topic set, a message pinned) and what they're about (#119). | The room's history, drawn right, with every machine asleep. | nothing of one: by room and message number: gone with the message. |  |
