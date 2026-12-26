@@ -67,6 +67,20 @@ pub fn dir(meta: &PaneMeta) -> Option<&str> {
     meta.session.as_ref().and_then(|s| s.cwd.as_deref()).or(meta.cwd.as_deref())
 }
 
+/// Arugula #2428: the script of a restart's spawn that resumes this pane's
+/// conversation (`-c SCRIPT NAME claude --resume <id>`), or `None` when it
+/// doesn't resume one. The pane's own process carries it until the agent
+/// ends and the script `exec`s the shell: till then the agent is starting
+/// or running, whatever is in front.
+pub fn script(meta: &PaneMeta, args: &[String]) -> Option<String> {
+    let s = applies(meta)?;
+    if !args.ends_with(&argv(s)?) {
+        return None;
+    }
+    let c = args.iter().position(|a| a == "-c")?;
+    args.get(c + 1).cloned()
+}
+
 /// What a restart of this pane runs: `Ok(argv)` to resume its
 /// conversation, `Err(why)` for a shell that says why it couldn't, `None`
 /// when it doesn't resume one. `transcript` finds a Claude Code
@@ -148,5 +162,24 @@ mod tests {
         let bad = plan(&meta(Policy::Resume, true, "claude", "x'; touch pwned; '", Some(t)), none);
         assert_eq!(bad, Some(Err("not resuming Claude Code: its session id isn't one".into())));
         std::fs::remove_file(t).unwrap();
+    }
+
+    #[test]
+    fn the_script_that_resumes_it() {
+        let id = "0f3c2a9e-1b7d-4c8e-9f00-123456789abc";
+        let script = "/bin/sh -c 'set -m; \"$@\"' arugula \"$@\"; exec zsh -f";
+        let args = |tail: &[&str]| {
+            ["-f", "-i", "-c", script, "arugula"].iter().chain(tail).map(|w| w.to_string()).collect::<Vec<_>>()
+        };
+        let m = meta(Policy::Resume, true, "claude", id, None);
+        assert_eq!(super::script(&m, &args(&["claude", "--resume", id])).as_deref(), Some(script));
+        // A note that it couldn't, another conversation, or none to resume.
+        assert_eq!(super::script(&m, &args(&["can't resume it"])), None);
+        assert_eq!(super::script(&m, &args(&["claude", "--resume", "another"])), None);
+        assert_eq!(
+            super::script(&meta(Policy::Shell, true, "claude", id, None), &args(&["claude", "--resume", id])),
+            None
+        );
+        assert_eq!(super::script(&m, &["-l".to_owned()]), None);
     }
 }

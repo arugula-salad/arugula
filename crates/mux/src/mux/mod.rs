@@ -687,6 +687,10 @@ struct Daemon {
     machines: BTreeMap<MachineId, Machine>,
     /// Attention that belongs to no pane, by key (#551).
     pane_less: BTreeMap<String, arugula_proto::Notice>,
+    /// Panes a restart resumed an agent in, by the script resuming it
+    /// ([`crate::resume::script`]): while their process runs it, their
+    /// conversation is still running (#2428).
+    resuming: HashMap<PaneId, String>,
     next_machine: MachineId,
     save_due: Option<Instant>,
     last_saved: Option<SavedParts>,
@@ -864,6 +868,7 @@ pub fn start(
         access: access.clone(),
         machines: BTreeMap::new(),
         pane_less: BTreeMap::new(),
+        resuming: HashMap::new(),
         next_machine: 1,
         save_due: None,
         last_saved: None,
@@ -1060,6 +1065,11 @@ impl Daemon {
                 },
                 _ => self.config.restore(id, &meta),
             };
+            if let Start::Now(spawn) = &start
+                && let Some(script) = crate::resume::script(&meta, &spawn.args)
+            {
+                self.resuming.insert(id, script);
+            }
             if meta.kind == BlockType::Remote {
                 // A place for a pane on another daemon (#17, removed): the
                 // pane is still that daemon's own; this leaf goes, and the
