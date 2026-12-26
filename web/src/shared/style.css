@@ -5664,7 +5664,8 @@ html[data-scheme="light"] .doc {
 
 /* What your agent can do here (agent-can.tsx): "Ask it to …" lines, each
    with a prompt to copy, in Getting started, the agent dialog (folded) and
-   the Docs page's empty state. */
+   the Docs page's empty state. Its fold is also the chief of staff's grant
+   card's "What it can do" (panel-staff.tsx, Arugula #2420). */
 .agent-can {
   margin: 14px 0 0;
 }

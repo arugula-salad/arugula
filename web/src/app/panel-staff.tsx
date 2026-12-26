@@ -228,21 +228,28 @@ function StaffCannot({ s, workspaceOf }: { s: StaffStarting; workspaceOf?: Works
   );
 }
 
-/** A question on a card: its words and two buttons. */
+/** A question on a card: its words and two buttons. A `list` (what a grant
+ * card gives) folds, with `why`, behind a closed "What it can do" (Arugula
+ * #2420): the card is one line and its buttons. */
 function Ask({ label, title, why, list, yes, no, ...data }: { label: string; title: string; why: string; list?: string[]; yes: [string, () => void, string]; no: [string, () => void, string] } & { [d: `data-${string}`]: unknown }) {
   return (
     <Surface kind="card" role="group" aria-label={label} {...data}>
       <p>
         <b>{title}</b>
       </p>
-      {list && (
-        <ul data-ov-staff-gives>
-          {list.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
+      {list ? (
+        <details class="agent-can" data-ov-staff-what>
+          <summary>What it can do</summary>
+          <ul data-ov-staff-gives>
+            {list.map((l) => (
+              <li key={l}>{l}</li>
+            ))}
+          </ul>
+          <p class="dim">{why}</p>
+        </details>
+      ) : (
+        <p class="dim">{why}</p>
       )}
-      <p class="dim">{why}</p>
       <p>
         <Button kind="primary" {...{ [yes[2]]: "" }} onClick={yes[1]}>
           {yes[0]}
@@ -258,18 +265,19 @@ function Ask({ label, title, why, list, yes, no, ...data }: { label: string; tit
 /** Where a grant reaches, in words. */
 const whereOf = (g: StaffGrant, project: string) => (g.scope.kind === "project" ? (session.project(project)?.name ?? "this project") : "your DMs");
 
-/** What the grant card asks: to work in the project it starts in (to read
- * and post, when that's all it asks there), or only to read and post in
- * your DMs when the project's are given already. */
+/** The grant card's one line (Arugula #2420): what it does in the project it
+ * starts in (reads and posts, when that's all it asks there), or only talks
+ * with you in your DMs when the project's are given already, and from
+ * which machine. */
 function grantTitle(machine: string, grants: StaffGrant[], project: string): string {
   const here = grants.filter((g) => g.scope.kind === "project");
-  const what = here.length === 0 ? "read and post in your DMs" : here.every((g) => g.power.startsWith("threads.")) ? `read and post in ${whereOf(here[0]!, project)}` : `work in ${whereOf(here[0]!, project)}`;
-  return `Let ${shortHost(machine)}'s chief of staff ${what}?`;
+  const what = here.length === 0 ? "talks with you in your DMs" : here.every((g) => g.power.startsWith("threads.")) ? `reads and posts in ${whereOf(here[0]!, project)} as you` : `works in ${whereOf(here[0]!, project)} as you`;
+  return `Your chief of staff ${what}, from ${shortHost(machine)}.`;
 }
 
 /** Each grant the card gives, in words: exactly what Allow makes. */
 function grantList(grants: StaffGrant[], project: string): string[] {
-  return grants.map((g) => `${needLabel(g.power, whereOf(g, project))} (${g.power})`);
+  return grants.map((g) => needLabel(g.power, whereOf(g, project)));
 }
 
 function grantWhy(grants: StaffGrant[]): string {
@@ -294,7 +302,7 @@ function StaffAfter({ s }: { s: StaffStarting }) {
           title={grantTitle(step.spot.name, step.grants, s.project)}
           list={grantList(step.grants, s.project)}
           why={grantWhy(step.grants)}
-          yes={["Allow and start", () => void s.allow(step.spot, step.grants), "data-ov-staff-allow"]}
+          yes={["Start", () => void s.allow(step.spot, step.grants), "data-ov-staff-allow"]}
           no={["Not now", () => s.setStep({ at: "idle" }), "data-ov-staff-not-now"]}
         />
       )}

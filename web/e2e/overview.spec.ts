@@ -578,7 +578,11 @@ test.describe("on a computer", () => {
     await expect(head).toHaveAttribute("data-panel-state", "idle");
     // Start's one card, over its room: everything its template needs, on by default.
     const needs = panel.locator('[data-ov-staff-needs="laptop"]');
-    await expect(needs).toContainText("Let laptop's chief of staff work in");
+    await expect(needs).toContainText("Your chief of staff works in");
+    await expect(needs).toContainText("as you, from laptop.");
+    // One line and Allow; what it gives folds behind "What it can do" (Arugula #2420).
+    await expect(needs.locator("[data-ov-staff-what]")).not.toHaveAttribute("open", "");
+    await needs.locator("[data-ov-staff-what] summary").click();
     await expect(needs.locator("[data-ov-staff-gives] li")).toHaveCount(8);
     await page.screenshot({ path: info.outputPath("panel-chief-needs.png") });
     await needs.locator("[data-ov-staff-allow]").click();
@@ -901,17 +905,21 @@ async function startsWithProjectGrants(page: Page, owner: unknown) {
   await start.locator("[data-ov-staff-go]").click();
   // One card, in words: no command, no trip to Settings first.
   const card = start.locator(`[data-ov-staff-grant="${host}"]`);
-  await expect(card).toContainText(`Let ${host}'s chief of staff work in Factorio mods?`);
+  await expect(card).toContainText(`Your chief of staff works in Factorio mods as you, from ${host}.`);
+  await expect(card.locator("[data-ov-staff-allow]")).toHaveText("Start");
+  // The list is one click away, folded behind "What it can do" (Arugula #2420).
+  await expect(card.locator("[data-ov-staff-gives]")).toBeHidden();
+  await card.locator("[data-ov-staff-what] summary").click();
   await expect(card).not.toContainText("arugula grants");
   // It lists exactly what Allow gives: everything it needs over this project
   // (Arugula #2189), not the DMs' it has.
   await expect(card.locator("[data-ov-staff-gives] li")).toHaveText([
-    "Read threads in Factorio mods (threads.read)",
-    "Post to threads in Factorio mods (threads.post)",
-    "File and change issues in Factorio mods (issues.write)",
-    "Write Docs in Factorio mods (docs.write)",
-    "Read boards in Factorio mods (boards.read)",
-    "Work on boards in Factorio mods (boards.write)",
+    "Read threads in Factorio mods",
+    "Post to threads in Factorio mods",
+    "File and change issues in Factorio mods",
+    "Write Docs in Factorio mods",
+    "Read boards in Factorio mods",
+    "Work on boards in Factorio mods",
   ]);
   expect(calls).toHaveLength(0);
   await card.locator("[data-ov-staff-allow]").click();
