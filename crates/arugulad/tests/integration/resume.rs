@@ -177,6 +177,32 @@ fn an_agent_resumed_under_zsh_gets_the_terminal() {
     assert_eq!(pane(&b.d, 1)["resumes"], format!("Claude Code conversation {}", &A[..8]));
 }
 
+/// Arugula #2428: a second restart soon after the first still resumes the
+/// conversation. The first look at the panes after a restart comes before
+/// the resume has put the agent in front, and the next is seconds away:
+/// that look ended the conversation, and `layout.json` kept it so.
+#[test]
+fn a_second_restart_right_after_a_resume_resumes_it_again() {
+    let mut b = start("resume-again");
+    claude_in(&b, 1, A);
+    hook(&b, 1, A);
+    until("its conversation known", || pane(&b.d, 1)["resumes"] == format!("Claude Code conversation {}", &A[..8]));
+    let before = b.claude.starts().len();
+    b.d.stop();
+    b.d.start();
+    until("resumed", || starts_in(&b.claude, 1, before).len() == 1);
+    b.claude.reached("start", 2);
+    // At once, within the first look's window.
+    assert_eq!(pane(&b.d, 1)["resumes"], format!("Claude Code conversation {}", &A[..8]));
+    let before = b.claude.starts().len();
+    b.d.stop();
+    let layout: Value = serde_json::from_str(&std::fs::read_to_string(b.d.state.join("layout.json")).unwrap()).unwrap();
+    assert_eq!(layout["panes"]["1"]["session"]["running"], true);
+    b.d.start();
+    until("resumed again", || starts_in(&b.claude, 1, before).len() == 1);
+    assert_eq!(starts_in(&b.claude, 1, before), vec![json!(["--resume", A])]);
+}
+
 /// Arugula #2075: a restart resumes the person's own `claude` where only
 /// `~/.zshrc` puts it on PATH (nvm, fnm, Homebrew's shellenv,
 /// `~/.local/bin`): not the daemon's PATH, and a login shell alone doesn't
