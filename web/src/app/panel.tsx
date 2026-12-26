@@ -74,7 +74,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { StaffMove, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
+import { justStarted, LEAD_GRACE_MS, StaffMove, subscribeStarts, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -377,6 +377,20 @@ function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: Pan
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
   const voice = useStaffVoice(project);
   const grants = useStaffGrants(project, fleet, hostedIn, runs);
+  // Started here, or starting, and no lead named yet (Arugula #2419): its
+  // room is read again until it is, and no second Start is offered meanwhile.
+  useSubscribe(subscribeStarts);
+  const waiting = on && !!r && at.state === "none" && justStarted(project);
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    if (!waiting) return;
+    const read = setInterval(() => void chat.staffRoom(project).catch(() => {}), 2_000);
+    const done = setTimeout(() => recheck((n) => n + 1), LEAD_GRACE_MS);
+    return () => {
+      clearInterval(read);
+      clearTimeout(done);
+    };
+  }, [waiting, project]);
   const none = { room: null, head, more: [], agent: null };
   if (!on) return { ...none, body: null, start: null };
   if (!r) {
@@ -395,9 +409,11 @@ function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: Pan
   const why = r.lead
     ? `What you write here goes to ${agentName({ session: r.lead.session, machine: r.lead.machine_name })} on ${r.lead.machine_name || "its machine"}. Only you and your agents read it.`
     : "No session leads this room yet, so what you write waits here. Only you and your agents read it.";
+  // The tab's project, as Start's: a personal home room's is "personal",
+  // which no grant can be over (Arugula #2419).
   const move =
     (at.state === "asleep" || at.state === "none") && r.project ? (
-      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={r.project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} />
+      <StaffMove key={at.state === "asleep" ? at.machine : ""} project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} waiting={waiting} />
     ) : null;
   const lede =
     move ??
