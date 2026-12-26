@@ -408,3 +408,17 @@ export async function newIdeaOnMachine(page: Page, info: TestInfo, machines: { m
   await expect(idea).toHaveCount(0);
   await expect(page).toHaveURL(/ob_idea/);
 }
+
+/** A personal project's Home has the chief of staff too, with chat off (Arugula #2423): a new account has only that project. */
+export async function personalChief(page: Page, size: Size, info: TestInfo) {
+  await page.setViewportSize(size);
+  await page.addInitScript((p) => Object.assign(window, { __projectList: [{ id: p, name: "Default", owner: { kind: "personal" }, team: null }] }), P);
+  await overview(page);
+  await ovView(page, "Home");
+  const home = page.locator("[data-home]");
+  await expect(home.locator("[data-home-chief-open]")).toBeVisible();
+  await page.screenshot({ path: info.outputPath(`home-personal-${size.name}.png`), fullPage: true });
+  await home.locator("[data-home-chief-open]").click();
+  await expect(page.locator("[data-ov-pager]")).toHaveAttribute("data-ov-pager", "ov:chief");
+  await expect(page.locator("[data-kit=panel]")).toBeVisible();
+}
