@@ -135,8 +135,10 @@ struct Fake {
     before_tickets: Arc<AtomicBool>,
     /// The workspace's state, when it isn't paused (Arugula #1876).
     ws_state: Arc<Mutex<Option<String>>>,
-    /// The machines' thread grants leave out threads.post (Arugula #2417).
+    /// The machines' thread grants leave out threads.post, or control
+    /// doesn't answer for them (Arugula #2417).
     no_post: Arc<AtomicBool>,
+    rooms_down: Arc<AtomicBool>,
 }
 
 impl Fake {
@@ -412,11 +414,15 @@ async fn serve(f: Fake) -> String {
         .route(
             arugula_control_wire::chat::AGENT_ROOMS,
             get(|State(f): State<Fake>| async move {
+                if f.rooms_down.load(Ordering::SeqCst) {
+                    return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                }
                 let mut powers = vec!["threads.read"];
                 if !f.no_post.load(Ordering::SeqCst) {
                     powers.push("threads.post");
                 }
                 Json(json!({ "reach": [{ "kind": "project", "id": PROJECT, "name": "Arugula", "powers": powers }] }))
+                    .into_response()
             }),
         )
         .route("/api/daemon/projects/{p}/claim-check", post(claim_check))
@@ -806,13 +812,20 @@ async fn a_lead_staffs_its_board_inside_the_grant_and_stops_to_free_a_slot() {
     assert!(text(&r).contains("bravo refused it (403): this machine has no threads.post over Arugula"), "{}", text(&r));
     assert_eq!(f.attached.lock().unwrap().len(), 3, "nothing more started");
     f.no_post.store(false, Ordering::SeqCst);
+    // Control didn't say: unknown isn't missing, so it starts, and says so.
+    f.rooms_down.store(true, Ordering::SeqCst);
+    let r = call(&s, start("#4", Some("bravo"))).await;
+    assert_ne!(r.is_error, Some(true), "{}", text(&r));
+    assert!(text(&r).contains("control didn't say this machine's threads grants"), "{}", text(&r));
+    assert_eq!(f.attached.lock().unwrap().len(), 4);
+    f.rooms_down.store(false, Ordering::SeqCst);
 
     // Revoked: the next start is refused.
     f.revoked.store(true, Ordering::SeqCst);
-    let r = call(&s, start("#4", Some("bravo"))).await;
+    let r = call(&s, start("#5", Some("bravo"))).await;
     assert_eq!(r.is_error, Some(true));
     assert!(text(&r).contains("no grant to start agents"), "{}", text(&r));
-    assert_eq!(f.attached.lock().unwrap().len(), 3, "nothing more started");
+    assert_eq!(f.attached.lock().unwrap().len(), 4, "nothing more started");
 }
 
 /// Arugula #1851: a start that fails making its worktree (here a ref git
