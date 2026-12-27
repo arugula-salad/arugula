@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "branch": "main",
+  "stale": {
+    "since": "4805895084b35babe248b9e6e9043a229c640fe9",
+    "lastGreen": "b0f74a26254028a69ca0050aa233b86fbd3a35dc",
+    "at": "2026-12-27T15:56:43Z"
+  }
+}
