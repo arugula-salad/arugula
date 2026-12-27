@@ -3,7 +3,7 @@
   "commit": "4805895084b35babe248b9e6e9043a229c640fe9",
   "branch": "main",
   "state": "red",
-  "at": "2026-12-27T15:57:35Z",
+  "at": "2026-12-27T16:00:42Z",
   "revoked": true,
   "phases": {
     "lint": {
@@ -227,6 +227,7 @@
     }
   },
   "notified": {
-    "red": "2026-12-27T15:56:43Z"
+    "red": "2026-12-27T15:56:43Z",
+    "green": "4b2deb0ec37d0451ebb6cab58d2df21aaa6fe691"
   }
 }
