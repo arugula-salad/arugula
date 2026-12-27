@@ -143,6 +143,54 @@ async fn after_a_yes_opted_in_then_started_arrive() {
     assert_eq!(r.events().len(), 2, "each once");
 }
 
+/// What's counted between a yes and the look it wakes is the day's, and
+/// shown at once (#2429: a note right after a yes was lost to that look).
+#[tokio::test]
+async fn a_count_right_after_a_yes_is_kept() {
+    let r = rig("yes-count").await;
+    let t = r.telemetry(&[], Timing { started_after: Duration::from_secs(3600), ..FAST });
+    r.yes();
+    t.answered();
+    t.count(|c| c.web_errors += 1);
+    let daily = |t: &Telemetry| {
+        let p = t.info().preview.unwrap();
+        p["events"].as_array().unwrap().iter().find(|e| e["event"] == "daily").unwrap()["web_errors"].clone()
+    };
+    assert_eq!(daily(&t), 1, "shown before any look");
+    t.look().await;
+    assert_eq!(r.events(), [Event::OptedIn { via: Surface::Cli }]);
+    assert_eq!(daily(&t), 1, "and kept by it");
+}
+
+/// Keeping what a yes's first look finds never reaches back before the
+/// yes: what came while off was counted nowhere, so it isn't shown or sent.
+#[tokio::test]
+async fn a_count_before_a_yes_stays_uncounted() {
+    let r = rig("before-yes").await;
+    let t = r.telemetry(&[], Timing { started_after: Duration::from_secs(3600), ..FAST });
+    t.count(|c| c.web_errors += 1);
+    let n = TelemetryNoteRequest { views: [("chat".into(), 3)].into(), web_errors: 2 };
+    t.count(|c| add_note(c, &n));
+    t.look().await;
+    t.count(|c| c.web_errors += 1);
+    r.yes();
+    t.answered();
+    let daily = |t: &Telemetry| {
+        let p = t.info().preview.unwrap();
+        p["events"].as_array().unwrap().iter().find(|e| e["event"] == "daily").unwrap().clone()
+    };
+    assert_eq!(
+        (daily(&t)["web_errors"].clone(), daily(&t)["views"].clone()),
+        (serde_json::json!(0), serde_json::json!({}))
+    );
+    t.look().await;
+    t.live.lock().unwrap().kept.since = 0;
+    t.look().await;
+    let sent = r.events().into_iter().find_map(|e| if let Event::Daily(c) = e { Some(c) } else { None });
+    let sent = sent.expect("a day's counts");
+    assert_eq!((sent.web_errors, sent.views.len()), (0, 0), "nothing from before the yes is sent");
+}
+
 #[tokio::test]
 async fn do_not_track_sends_nothing_even_with_a_yes() {
     let r = rig("dnt").await;
