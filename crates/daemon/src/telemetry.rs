@@ -127,6 +127,30 @@ struct Live {
     refused: Option<String>,
 }
 
+impl Live {
+    /// A new yes (or one made while the daemon was stopped): `opted-in` is
+    /// queued for `install`. What was counted under no install was counted
+    /// since this yes (off empties what's kept, and counts nothing), so it
+    /// stays; another install's counts go.
+    fn take_up(&mut self, state: &consent::State, install: &str, now: u64) {
+        if self.kept.install == install {
+            return;
+        }
+        let via = state.consent.as_ref().and_then(|c| c.via.clone()).unwrap_or_default();
+        let via = serde_json::from_value(Value::String(via)).unwrap_or(Surface::Other);
+        let counts =
+            if self.kept.install.is_empty() { std::mem::take(&mut self.kept.counts) } else { Counts::default() };
+        self.kept = Kept {
+            install: install.to_owned(),
+            since: now,
+            counts,
+            queue: vec![Queued { at: now, event: Event::OptedIn { via } }],
+        };
+        self.wait_until = None;
+        self.queued = true;
+    }
+}
+
 /// The daemon's telemetry.
 pub struct Telemetry {
     dir: PathBuf,
@@ -355,6 +379,11 @@ impl Telemetry {
     /// The owner answered (`telemetry.set`): follow at once.
     pub fn answered(&self) {
         let state = self.state();
+        // A yes is taken up before `set` answers, not at the look it wakes:
+        // a note right after it counts, and `get` shows it (#2429).
+        if let Some(install) = state.install() {
+            self.live.lock().unwrap().take_up(&state, install, now_ms());
+        }
         self.on.store(state.on, Ordering::Relaxed);
         if !state.on {
             self.live.lock().unwrap().kept = Kept::default();
@@ -377,19 +406,7 @@ impl Telemetry {
         let now = now_ms();
         let kept = {
             let mut l = self.live.lock().unwrap();
-            if l.kept.install != install {
-                // A new yes (or one made while the daemon was stopped).
-                let via = state.consent.as_ref().and_then(|c| c.via.clone()).unwrap_or_default();
-                let via = serde_json::from_value(Value::String(via)).unwrap_or(Surface::Other);
-                l.kept = Kept {
-                    install: install.clone(),
-                    since: now,
-                    queue: vec![Queued { at: now, event: Event::OptedIn { via } }],
-                    ..Default::default()
-                };
-                l.wait_until = None;
-                l.queued = true;
-            }
+            l.take_up(&state, &install, now);
             if !l.started && self.up.elapsed() >= self.timing.started_after {
                 l.started = true;
                 l.kept.queue.push(Queued { at: now, event: Event::Started { service: self.service } });
