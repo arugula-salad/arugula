@@ -202,7 +202,10 @@ jobs:
   # other half until #305, set up the same way (.github/actions/macos-setup).
   # Not named macos: ci.green requires check.yml's macos (test).
   webkit:
-    runs-on: [self-hosted, macos-arm64]
+    # TEMPORARY (Arugula #2427): back to [self-hosted, macos-arm64] when Jake's runners are on 2.339.1
+    # (their VMs exit at once on runner 2.337.0); macos-setup skips only
+    # what a golden image has, so it sets up GitHub's macos-15 too.
+    runs-on: macos-15
     environment:
       name: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/gh-readonly-queue/main/')) && 'ci-cache' || '' }}
       deployment: false
