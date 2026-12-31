@@ -111,20 +111,12 @@ jobs:
 
   macos:
     needs: cut
-    # TEMPORARY (Arugula #2427): back to [self-hosted, macos-arm64] when Jake's runners are on 2.339.1
-    # (their VMs exit at once on runner 2.337.0), without the macos-setup step below.
-    runs-on: macos-15
+    runs-on: [self-hosted, macos-arm64]
     environment: app-release
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      # TEMPORARY (Arugula #2427): delete when Jake's runners are on 2.339.1. GitHub's
-      # macos-15 has no golden image (Rust, mise, just, Node 24, pnpm 12).
-      # No sccache: this workflow sets no SCCACHE_WEBDAV_PASSWORD.
-      - uses: ./.github/actions/macos-setup
-        with:
-          cache-key: app-release-macos
       - run: echo "CARGO_TARGET_DIR=$HOME/.cache/illogical-ci/app-release" >> "$GITHUB_ENV"
       - run: scripts/ci-cap-target 30
       - run: just bootstrap
