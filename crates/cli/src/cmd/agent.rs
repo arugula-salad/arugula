@@ -244,7 +244,7 @@ pub fn run(args: Args, ctx: Ctx) -> anyhow::Result<i32> {
             if !prompt.is_empty() {
                 config["prompt"] = json!(prompt);
             }
-            // #335: Claude Code's or Codex's adapter isn't installed here:
+            // #335: Claude Code's or Codex's adapter has no Node to run on here:
             // say how, rather than make a block that can't start.
             if acp.is_none()
                 && !vm
@@ -296,9 +296,7 @@ fn adapter_fix(a: &Value) -> Option<String> {
     let why = a["why"].as_str().map(str::to_owned).unwrap_or_else(|| format!("{kind}'s adapter can't start"));
     let npm = a["npm"].as_str().unwrap_or_default();
     match a["state"].as_str()? {
-        "missing" => Some(format!(
-            "{why}: agent blocks run it through it.\n`arugula setup {kind}` installs it (or: {npm}); then run this again."
-        )),
+        // Arugula #2426: a missing one is installed by the block's start.
         "no_node" => Some(format!(
             "{why}.\nInstall Node (`mise use -g node@22`, or nodejs.org), then `arugula setup {kind}` (or: {npm})."
         )),
@@ -311,16 +309,15 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_missing_adapter_says_how() {
+    fn no_node_says_how() {
+        // Arugula #2426: missing, the block's start installs it.
         let a = json!({
             "kind": "claude",
             "state": "missing",
             "why": "Claude Code's adapter isn't installed",
             "npm": "npm install --prefix ~/.local/share/arugula/agents/claude p@1",
         });
-        let said = super::adapter_fix(&a).unwrap();
-        assert!(said.starts_with("Claude Code's adapter isn't installed"), "{said}");
-        assert!(said.contains("`arugula setup claude`") && said.contains("npm install --prefix"), "{said}");
+        assert!(super::adapter_fix(&a).is_none());
         let node =
             json!({ "kind": "codex", "state": "no_node", "why": "Codex's adapter needs Node 20+", "npm": "npm i" });
         assert!(super::adapter_fix(&node).unwrap().contains("mise use -g node@22"));

@@ -53,7 +53,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::agent::{
-    adapters::{ADAPTERS, Adapter, State as AdapterState},
+    adapters::{ADAPTERS, Adapter, INSTALLING, InstallFailed, State as AdapterState},
     defs::Kind,
 };
 use crate::{ops::OpRoutes, server::App};
@@ -680,10 +680,6 @@ async fn add_mcp(app: &App) -> Result<Vec<String>, Outcome> {
 // ---- agents' adapters (#335)
 
 const NODE_DOWNLOAD: &str = "https://nodejs.org/en/download";
-/// How long an install may take (npm fetching a few MB, or a slow network).
-const NPM_TIMEOUT: Duration = Duration::from_secs(300);
-/// One install at a time.
-static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Where else an agent's CLI is, when the shell's PATH doesn't have it.
 async fn agent_cli(app: &App, a: &Adapter) -> Option<PathBuf> {
@@ -748,28 +744,15 @@ async fn install(app: &App, a: &'static Adapter) -> Result<Option<String>, Outco
     let Ok(_one) = INSTALLING.try_lock() else {
         return Err(Outcome::err("An adapter is being installed already: try again when it's done."));
     };
-    let Some(cmd) = crate::agent::adapters::npm_install(a, &home, &path) else {
-        return Err(Outcome::err("There's no npm next to this machine's Node: install it, or run this:").fix(st.npm));
-    };
-    let mut cmd = tokio::process::Command::from(cmd);
-    cmd.kill_on_drop(true);
-    tracing::info!(adapter = a.package, "installing an agent's adapter (#335)");
-    match tokio::time::timeout(NPM_TIMEOUT, cmd.output()).await {
-        Err(_) => {
-            Err(Outcome::err(format!("npm didn't finish in {} s: run it yourself:", NPM_TIMEOUT.as_secs())).fix(st.npm))
+    match crate::agent::adapters::install(a, &home, &path).await {
+        Ok(()) => Ok(Some(installed_line(a, &st.state))),
+        Err(InstallFailed::NoNpm) => {
+            Err(Outcome::err("There's no npm next to this machine's Node: install it, or run this:").fix(st.npm))
         }
-        Ok(Err(e)) => Err(Outcome::err(format!("npm: {e}")).fix(st.npm)),
-        Ok(Ok(o)) if !o.status.success() => {
-            let said = String::from_utf8_lossy(&o.stderr);
-            let tail: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
-            let tail = tail[tail.len().saturating_sub(4)..].join("\n");
-            Err(Outcome::err(format!(
-                "npm install failed: {}",
-                if tail.is_empty() { "it didn't say why" } else { &tail }
-            ))
-            .fix(st.npm))
+        Err(InstallFailed::TimedOut) => {
+            Err(Outcome::err(format!("{}: run it yourself:", InstallFailed::TimedOut.said())).fix(st.npm))
         }
-        Ok(Ok(_)) => Ok(Some(installed_line(a, &st.state))),
+        Err(e) => Err(Outcome::err(e.said()).fix(st.npm)),
     }
 }
 

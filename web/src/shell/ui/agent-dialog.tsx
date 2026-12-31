@@ -119,8 +119,10 @@ function AgentDialog({ client, where, close }: { client: Client; where: AgentWhe
   useEffect(() => {
     void loadAcpAgents(client).then(setNamed);
   }, [client]);
-  const adapter = vm && canVm ? undefined : adapters?.find((a) => a.kind === kind);
-  const blocked = !!adapter && adapter.state !== "installed";
+  // Arugula #2426: a missing one is installed by the block's start, so
+  // only no Node stops Start.
+  const adapter = vm && canVm ? undefined : adapters?.find((a) => a.kind === kind && a.state !== "missing");
+  const blocked = !!adapter && adapter.state === "no_node";
 
   const remember = () => {
     try {

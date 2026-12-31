@@ -125,6 +125,14 @@ impl Daemon {
         Self::child_built(args, env, setup, |b| b)
     }
 
+    /// ...with `$HOME` in its state dir, and without `remove` in its
+    /// environment (Arugula #2426: the test's own npm stand-ins).
+    #[allow(dead_code)]
+    pub fn child_home(env: &[(&str, &str)], remove: &[&str]) -> Self {
+        let remove: Vec<String> = remove.iter().map(|r| r.to_string()).collect();
+        Self::child_built(&[], env, |_| {}, move |b| remove.iter().fold(b.home_in_state(), |b, r| b.env_remove(r)))
+    }
+
     /// ...with panes in `shell` (`zsh -f`) instead of the testkit's bash.
     pub fn child_shell_env(shell: &str, env: &[(&str, &str)]) -> Self {
         Self::child_built(&[], env, |_| {}, |b| b.shell(shell))

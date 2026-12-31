@@ -274,69 +274,41 @@ test("a standing rule outlives its block and is forgotten from the account menu"
   await second.getByRole("button", { name: "Deny", exact: true }).click();
 });
 
-// #111: Codex's adapter isn't in the run's agents directory (Claude Code's
-// is the fake), and Install runs a stand-in npm (playwright.config.ts).
-test("an adapter that isn't installed: its command to copy, and Install in a pane", async ({ page }) => {
+// #111, Arugula #2426: Codex's adapter isn't in the run's agents directory
+// (Claude Code's is the fake). Start installs it, with the stand-in npm
+// (playwright.config.ts), says so on the block, and then the block starts;
+// the dialog doesn't hold Start for it.
+test("an adapter that isn't installed: Start installs it, then the agent starts", async ({ page }) => {
   rmSync(join(process.env.ARUGULA_AGENTS_DIR!, "codex"), { recursive: true, force: true });
   await reset(page);
   const status = () =>
     page.evaluate(async () => {
       const r = await window.__arugula.client.request("GET", "/api/agents/adapters");
-      return (await r.json<{ adapters: { kind: string; state: string; on_path?: boolean; npm: string }[] }>()).adapters.find((a) => a.kind === "codex")!;
+      return (await r.json<{ adapters: { kind: string; state: string; on_path?: boolean; npm: string; pinned: string }[] }>()).adapters.find((a) => a.kind === "codex")!;
     });
   const before = await status();
   test.skip(before.state === "installed", "codex-acp is on this machine's PATH");
   expect(before.state).toBe("missing");
-  const pinned = /^npm install --prefix \S+\/codex @agentclientprotocol\/codex-acp@\d+\.\d+\.\d+$/;
-  expect(before.npm).toMatch(pinned);
   const [term] = await panes(page);
 
-  // A block started anyway says why once, with the command and Install.
-  await page.evaluate((t) => window.__arugula.client.newAgent({ config: { agent: "codex" }, vm: false, split: t, from: t }), term);
-  await expect.poll(() => agentBlock(page)).not.toBeNull();
-  const id = (await agentBlock(page))!;
-  const block = paneEl(page, id);
-  await expect(block.locator(".agent-error")).toHaveText("the agent couldn't start: Codex's adapter isn't installed");
-  await expect(block.locator("[data-adapter-npm]")).toHaveText(pinned);
-  await expect(block.getByRole("button", { name: "Install" })).toBeVisible();
-  await expect(block.getByRole("button", { name: "Copy" })).toBeVisible();
-
-  // The dialog says so before Start, which waits for it.
+  // The dialog has nothing to say of it, and Start is there to press.
   await menu(page, paneEl(page, term), "Start an agent…");
   const dialog = page.getByRole("dialog", { name: "Start an agent" });
   await dialog.locator("select[name=agent]").selectOption("codex");
-  await expect(dialog.locator(".adapter-help")).toContainText("Codex's adapter isn't installed");
-  await expect(dialog.locator("[data-adapter-npm]")).toHaveText(pinned);
-  await expect(dialog.getByRole("button", { name: "Start" })).toBeDisabled();
-  // Claude Code's is installed: nothing to say.
-  await dialog.locator("select[name=agent]").selectOption("claude");
   await expect(dialog.locator(".adapter-help")).toBeHidden();
   await expect(dialog.getByRole("button", { name: "Start" })).toBeEnabled();
-  // On a VM it installs its own (where VMs are set up, #180).
-  await dialog.locator("select[name=agent]").selectOption("codex");
-  if (await page.evaluate(() => window.__arugula.client.has("vms"))) {
-    await dialog.locator("input[name=vm]").check();
-    await expect(dialog.locator(".adapter-help")).toBeHidden();
-    await dialog.locator("input[name=vm]").uncheck();
-  } else {
-    await expect(dialog.locator("input[name=vm]")).toHaveCount(0);
-  }
-
-  // Install: the command runs in a new pane to watch.
-  await dialog.getByRole("button", { name: "Install" }).click();
+  await dialog.getByRole("button", { name: "Start" }).click();
   await expect(dialog).toBeHidden();
-  await expect.poll(() => panes(page)).toHaveLength(3);
-  const pane = (await panes(page)).find((p) => p !== term && p !== id)!;
-  // (The pane is narrow: its lines wrap.)
-  await expect.poll(async () => (await text(page, pane)).replace(/\s/g, ""), { timeout: 15_000 }).toContain("Installed@agentclientprotocol/codex-acp@");
-  await expect.poll(() => text(page, pane)).toContain("exited with code 0");
-  expect((await status()).state).toBe("installed");
 
-  // Then the block starts.
-  await block.getByRole("button", { name: "Resume" }).click();
-  await expect(block.locator(".agent-status")).toHaveText("Ready");
+  // The block installs it, says so, and starts.
+  await expect.poll(() => agentBlock(page)).not.toBeNull();
+  const block = paneEl(page, (await agentBlock(page))!);
+  await expect(block.locator(".agent-status")).toHaveText("Ready", { timeout: 15_000 });
+  await expect(block).toContainText("Installing Codex's adapter…");
+  await expect(block).toContainText(`Installed Codex's adapter ${before.pinned}`);
   await expect(block.locator(".agent-error")).toBeHidden();
   await expect(block.locator(".adapter-help")).toBeHidden();
+  expect((await status()).state).toBe("installed");
 });
 
 // #335: one click installs an adapter (`POST /api/setup/agents/…`, the

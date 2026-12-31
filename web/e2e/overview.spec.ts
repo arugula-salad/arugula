@@ -503,7 +503,7 @@ test.describe("on a computer", () => {
         if (!c.rooms.some((x) => x.id === room.id)) c.rooms = [...c.rooms, room];
         c.emit();
       });
-    const why = "the chief of staff in %3 couldn't start (the agent couldn't start: Claude Code's adapter isn't installed), so it's closed";
+    const why = "Your chief of staff couldn't start: Claude Code needs Node 20+ on this machine. Install Node (nodejs.org, or `mise use -g node@22`), then start it again. Its block (%3) is closed.";
     await page.route("**/api/mcp/call", async (r) => {
       await listRoom();
       await r.fulfill({ json: { isError: true, content: [{ type: "text", text: why }] } });
@@ -549,6 +549,41 @@ test.describe("on a computer", () => {
     await expect(head).toHaveAttribute("data-panel-state", "idle", { timeout: 15_000 });
     expect(await page.evaluate(() => (window as unknown as { __staffReads: number }).__staffReads)).toBeGreaterThanOrEqual(3);
     await expect(panel.locator("[data-ov-staff-move]")).toHaveCount(0);
+  });
+
+  test("a chief of staff that started but never takes the room's lead says why once its grace is over, with Start again (Arugula #2426)", async ({ page }) => {
+    const { head } = await staffRoomOn(page, null, undefined, true);
+    const panel = page.locator("[data-kit=panel]");
+    const move = panel.locator('[data-ov-staff-lead="none"]');
+    await expect(move).toBeVisible();
+    // Control never names a lead; the page's clock runs ahead by what the test says.
+    await page.evaluate((P) => {
+      const w = window as unknown as { __skew: number };
+      w.__skew = 0;
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + w.__skew;
+      const before = window.fetch;
+      window.fetch = async (input, init) => {
+        const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
+        if (url.pathname === `/api/chat/projects/${P}/staff` && init?.method === "POST") {
+          const room = { id: "dm_cos", kind: "dm", team: null, name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: null };
+          return new Response(JSON.stringify(room), { headers: { "Content-Type": "application/json" } });
+        }
+        return before(input, init);
+      };
+    }, P);
+    await page.route("**/api/grants", (r) => (r.request().method() === "POST" ? r.fulfill({ json: {} }) : r.fulfill({ json: { grants: [] } })));
+    const chief = { project: P, session: "Chief of staff · Arugula", lead: false, said: "It doesn't lead your person's staff room in Arugula (control is away): it tries again on its first turn", lead_why: "control is away" };
+    await page.route("**/api/mcp/call", (r) => r.fulfill({ json: { content: [{ type: "text", text: "Started an agent in %9" }], structuredContent: { block: 9, chief_of_staff: chief } } }));
+    await move.locator("[data-ov-staff-go]").click();
+    await move.locator("[data-ov-staff-allow]").click();
+    // Within the grace: no Start over the room, and nothing said.
+    await expect(panel.locator("[data-ov-staff-move]")).toHaveCount(0);
+    await expect(head).toHaveAttribute("data-panel-state", "none");
+    // Past it, nothing leads: why, and Start.
+    await page.evaluate(() => ((window as unknown as { __skew: number }).__skew += 31_000));
+    await expect(move.locator("[data-ov-staff-failed]")).toHaveText(/^Your chief of staff started on .+, but couldn't lead this room \(control is away\)\. It tries again on its first turn; if nothing leads by then, press Start again\.$/, { timeout: 10_000 });
+    await expect(move.locator("[data-ov-staff-go]")).toHaveText("Start");
   });
 
   test("a post from the chief of staff's composer shows no receipt for the chief of staff while on its way, as control sends it (machine mentioned, session renamed), and one once it has read it; one that names an agent does (Arugula #1751, #1877)", async ({ page }) => {
