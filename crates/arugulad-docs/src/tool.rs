@@ -35,13 +35,19 @@ pub struct DocShareArgs {
 }
 
 /// One section of a Doc's outline.
+// A field it doesn't know is refused, not dropped: `markdown` was once
+// dropped unsaid (Arugula #2434).
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DocSection {
     /// The section's heading.
     pub heading: String,
     /// One line on what the section will hold: the user reads it while the section is pending.
     #[serde(default)]
     pub intent: String,
+    /// Its body now, in Markdown (at most 64 KB), written as doc fill writes it. Leave it out to fill it later with doc fill.
+    #[serde(default)]
+    pub markdown: Option<String>,
 }
 
 /// How a Doc is laid out: doc, tabs or prototype.
@@ -407,7 +413,7 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
             return Err("a prototype Doc has one section".into());
         }
         if sections.is_empty() {
-            sections.push(DocSection { heading: a.title.clone(), intent: "the prototype".into() });
+            sections.push(DocSection { heading: a.title.clone(), intent: "the prototype".into(), markdown: None });
         }
     }
     let (beside, host) = call.beside(a.beside.as_ref()).await?;
@@ -455,6 +461,7 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
             return Err(e);
         }
     };
+    let given = given(&sections);
     let sections: Vec<Value> = sections.iter().map(|s| json!({ "heading": s.heading, "intent": s.intent })).collect();
     let args = json!({ "title": a.title, "sections": sections, "layout": layout.name() });
     let outlined = match call.app().mux.api(|r| Api::Block(block, r)).await.flatten() {
@@ -471,6 +478,8 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
     };
     let sections = outline["sections"].clone();
     let ids: Vec<&str> = sections.as_array().into_iter().flatten().filter_map(|s| s["id"].as_str()).collect();
+    let written =
+        fill_given(call, block, &ids, &given).await.map_err(|e| format!("Doc block %{block} was made, but {e}"))?;
     let home = match &kept {
         None if a.private => " It is kept on this machine, only your person sees it.".to_owned(),
         Some(why) => format!(" It is kept on this machine; control didn't name a team's project ({why})."),
@@ -478,11 +487,12 @@ async fn doc_new(call: &Call<'_>, a: DocNewArgs) -> Out {
     };
     done(
         format!(
-            "Doc block %{block} with {} sections ({}): fill them in order with doc fill.{home}",
+            "Doc block %{block} with {} sections ({}): {}.{home}",
             ids.len(),
-            ids.join(", ")
+            ids.join(", "),
+            to_fill(&ids, &written)
         ),
-        json!({ "block": block, "doc": meta.id, "sections": sections, "home": "machine" }),
+        json!({ "block": block, "doc": meta.id, "sections": sections, "written": written, "home": "machine" }),
     )
 }
 
@@ -503,6 +513,7 @@ async fn doc_new_team(
         return Err("a Doc needs at least one section".into());
     }
     let cloud: Arc<dyn Cloud> = call.app().control.clone();
+    let given = given(&sections);
     let plan: Vec<(String, String)> = sections.into_iter().map(|s| (s.heading, s.intent)).collect();
     // The session making it, by name, for a comment to mention (#1258), and
     // by its conversation, for a comment to reach it by (Arugula #1933).
@@ -545,16 +556,63 @@ async fn doc_new_team(
     };
     let sections = outline["sections"].clone();
     let ids: Vec<&str> = sections.as_array().into_iter().flatten().filter_map(|s| s["id"].as_str()).collect();
+    let written = fill_given(call, block, &ids, &given).await.map_err(&kept)?;
     done(
         format!(
-            "{}. Doc block %{block} with {} sections ({}): fill them in order with doc fill",
+            "{}. Doc block %{block} with {} sections ({}): {}",
             made_in(&chosen),
             ids.len(),
-            ids.join(", ")
+            ids.join(", "),
+            to_fill(&ids, &written)
         ),
-        json!({ "block": block, "doc": id, "sections": sections, "home": "team", "project": chosen.id,
-                "link": view.link }),
+        json!({ "block": block, "doc": id, "sections": sections, "written": written, "home": "team",
+                "project": chosen.id, "link": view.link }),
     )
+}
+
+/// The Markdown `doc new` was given for each section, in order; a blank one
+/// is none.
+fn given(sections: &[DocSection]) -> Vec<Option<String>> {
+    sections.iter().map(|s| s.markdown.clone().filter(|m| !m.trim().is_empty())).collect()
+}
+
+/// The sections `doc new` was given Markdown for, written through the Doc's
+/// block as `doc fill` writes them, after its outline (Arugula #2434): the
+/// same checks, and a team Doc's text kept by control as a filled one's is.
+/// The ids written; on a refusal, which section and why.
+async fn fill_given(
+    call: &Call<'_>,
+    block: arugula_core::PaneId,
+    ids: &[&str],
+    given: &[Option<String>],
+) -> Result<Vec<String>, String> {
+    let mut written = Vec::new();
+    if given.iter().all(Option::is_none) {
+        return Ok(written);
+    }
+    let b = call.app().mux.api(|r| Api::Block(block, r)).await.flatten().ok_or("the Doc's block closed")?;
+    for (id, md) in ids.iter().zip(given) {
+        let Some(md) = md else { continue };
+        let args = json!({ "section": id, "markdown": md });
+        if let Err(e) = to_control(&b.config(), b.call_by("doc_fill", args, Some(&call.by()))).await {
+            let before = if written.is_empty() { String::new() } else { format!(" ({} written)", written.join(", ")) };
+            return Err(format!("its section {id} wasn't written{before}: {e}; doc fill writes it"));
+        }
+        written.push((*id).to_owned());
+    }
+    Ok(written)
+}
+
+/// What `doc new` says is left to do: the sections still to fill.
+fn to_fill(ids: &[&str], written: &[String]) -> String {
+    if written.is_empty() {
+        return "fill them in order with doc fill".into();
+    }
+    let rest: Vec<&str> = ids.iter().copied().filter(|i| !written.iter().any(|w| w == i)).collect();
+    if rest.is_empty() {
+        return "all written; doc fill rewrites one".into();
+    }
+    format!("{} written; fill the rest ({}) in order with doc fill", written.join(", "), rest.join(", "))
 }
 
 /// Where `doc new` made a project's Doc: a team's says its rule; the
