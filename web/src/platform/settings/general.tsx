@@ -7,6 +7,9 @@
 // its people change, and the grants over it go. Its owner also moves some of
 // its work elsewhere: "Move to project…" (Arugula #971, ../move). Under it,
 // the week's moves into and out of it, with their Undo (Arugula #1039).
+// A team's project says under its name that the team keeps its own, and
+// where it's renamed (Arugula #2435): a team's default project is named
+// after it at first, and the two were easy to mix up.
 
 import { useEffect, useState } from "preact/hooks";
 import { ConfirmRemove } from "../../shared/ui/confirm";
@@ -71,6 +74,7 @@ export function General({ p }: { p: PlatformProject }) {
           {err.text}
         </p>
       )}
+      {mine?.kind === "team" && <TeamKeepsItsName team={mine.key} name={mine.name} />}
       <p class="dim" data-project-owner>
         Owner: {mine?.name ?? "Just you"}
         {p.archived ? " · archived" : ""}
@@ -161,6 +165,20 @@ export function General({ p }: { p: PlatformProject }) {
         </ConfirmRemove>
       )}
     </Section>
+  );
+}
+
+/** Under a team's project's name: renaming it isn't renaming the team. */
+function TeamKeepsItsName({ team, name }: { team: string; name: string }) {
+  const to = pathOf({ page: "settings", scope: "team", owner: team, section: "team-name" }, names);
+  return (
+    <p class="dim" data-project-rename-note>
+      Renames this project. The team <i>{name}</i> keeps its name:{" "}
+      <a href={to} data-project-team-settings onClick={(e) => follow(e, to)}>
+        rename it in the team's settings
+      </a>
+      .
+    </p>
   );
 }
 
