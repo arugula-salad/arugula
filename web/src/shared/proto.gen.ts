@@ -7202,6 +7202,13 @@ activity?: Activity | null,
  */
 title?: string | null, 
 /**
+ * The name an agent block's session goes by apart from its title
+ * (Arugula #1457): a chief of staff's, by its character or project's
+ * id. A room's lead is named by it, so the page finds the lead's pane
+ * by it, whatever the block is titled (Arugula #2444).
+ */
+agent_session?: string | null, 
+/**
  * The file an editor block shows (M27), relative to its folder.
  */
 file?: string | null, 

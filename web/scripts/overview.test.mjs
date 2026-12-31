@@ -278,6 +278,22 @@ test("a chief of staff leading its staff room by its project's id is found by it
   assert.deepEqual(theirs.peek.panes.map((p) => p.key), ["workstation:5"]);
 });
 
+test("a new account's chief of staff, by its character's id and titled by its personal project's word, is the block whose session goes by that name (Arugula #2444)", () => {
+  const lead = { machine: "m_ws", machine_name: "workstation", session: "Chief of staff · chr_1" };
+  // The machine's first session, its tab group; the block's title is the daemon's "Personal", the page's project "Default".
+  const group = { machine: "m_ws", session: { id: 1, name: "hollow prairie" } };
+  const shell = pane("workstation", 1, { ...group, standing: "working" });
+  const chief = pane("workstation", 2, { ...group, title: "Chief of staff · Personal", agentSession: "Chief of staff · chr_1", agent: true, standing: "quiet" });
+  const l = boardLead(lead, [shell, chief], null, hostOf, () => "Default");
+  assert.equal(l.peek.lead?.id, 2);
+  // That pane alone, standing and all: not its tab group's shell.
+  assert.deepEqual(l.peek.panes.map((p) => p.id), [2]);
+  assert.equal(l.standing, "quiet");
+  // Another machine's block of that name isn't it.
+  const elsewhere = { ...chief, key: "laptop:2", host: "laptop", machine: "m_lp" };
+  assert.equal(boardLead(lead, [shell, elsewhere], null, hostOf, () => "Default").peek.lead, undefined);
+});
+
 test("a lead found by its title is that pane, not a neighbour in its tab group that asks or runs Claude Code (Arugula #2388)", () => {
   const lead = { machine: "m_ws", machine_name: "workstation", session: "Chief of staff · prj_1" };
   const group = { machine: "m_ws", session: { id: 8, name: "arugula" } };

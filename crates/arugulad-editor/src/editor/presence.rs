@@ -100,6 +100,7 @@ impl Block for Presence {
             }),
             file,
             editor: Some(self.link.info()),
+            session: None,
             on_issue: None,
             worktree: None,
             stopped: false,

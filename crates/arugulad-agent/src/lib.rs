@@ -4445,7 +4445,8 @@ impl Block for Agent {
                 .collect(),
         });
         let worktree = g.cfg.worktree.as_ref().map(|w| w.path.clone());
-        crate::block::Summary { title: g.shown_title(), on_issue, worktree, stopped, ..Default::default() }
+        let session = g.cfg.session.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+        crate::block::Summary { title: g.shown_title(), session, on_issue, worktree, stopped, ..Default::default() }
     }
 
     fn state(&self) -> Value {

@@ -131,6 +131,9 @@ pub struct Summary {
     pub project: Option<arugula_proto::Project>,
     pub file: Option<String>,
     pub title: Option<String>,
+    /// The name an agent block's session goes by (Arugula #1457), as its
+    /// pane says it (Arugula #2444).
+    pub session: Option<String>,
     /// An editor's own report (M28).
     pub editor: Option<arugula_proto::EditorInfo>,
     /// The issue an agent block was started on, and its boards (#372).
