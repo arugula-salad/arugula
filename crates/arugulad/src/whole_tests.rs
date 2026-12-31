@@ -146,7 +146,8 @@ fn every_tool_a_recipe_names_is_granted() {
 /// lead's `repo` when its board has no rows in one (#2274), and a board
 /// ask raised in `staff` only by its link, when it brings it up (#2192),
 /// and a hand-off's reply that needn't repeat a card its talker says
-/// (#2331).
+/// (#2331), and a deploy watch only once there's an environment, with no
+/// grant command passed on (#2445).
 #[test]
 fn cos_prompt_is_unchanged() {
     use sha2::{Digest, Sha256};
@@ -154,7 +155,7 @@ fn cos_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("e6697a8041a3e88489a65d88904f7598daace3d09677c8c86cd2ce85e2cd003c", 51792)
+        ("71053e2fc6edb02084bd1a046cd4cca0a4daae6a80dd22e225b3e0c15b103c33", 52388)
     );
     let cos = arugula_proto::characters::by_recipe(arugulad_base::mcp::registry::CHIEF_OF_STAFF);
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
@@ -241,6 +242,30 @@ fn the_chief_of_staff_uses_standing_watches_asks_and_gates() {
     let from = text.find("## Gates and milestones").expect("the gates section");
     let gates = &text[from..text[from + 1..].find("\n## ").map_or(text.len(), |n| from + 1 + n)];
     assert!(gates.contains("`link` with `kind` `blocks`") && gates.contains("Ready line"), "{gates}");
+}
+
+/// A new project has no deploys to watch, so the chief of staff's
+/// first message raises no runs.read gap (Arugula #2445): the deploy watch
+/// waits for a digest's `Live:` line, a missing grant is told only for what
+/// the project has, and never as a command for a terminal.
+#[test]
+fn the_chief_of_staff_raises_no_runs_gap_on_a_project_with_nothing_to_watch() {
+    register();
+    let text = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let deploys =
+        text.lines().find(|l| l.trim_start().starts_with("- `event` `deploy.ended`")).expect("the deploy watch");
+    for want in
+        ["only once a digest has a `Live:` line", "skip this one, and say nothing of it, nor of the runs.read grant"]
+    {
+        assert!(deploys.contains(want), "{want}: {deploys}");
+    }
+    let bells = text.lines().find(|l| l.starts_with("5. **Keep the doorbells.**")).expect("step 5");
+    assert!(bells.contains("or when the deploy watch comes due (below)"), "{bells}");
+    let missing = text.lines().find(|l| l.starts_with("- **Missing tools:**")).expect("missing tools");
+    for want in ["only when it's for something the project has", "Never pass on a command", "Settings, under Agents"] {
+        assert!(missing.contains(want), "{want}: {missing}");
+    }
+    assert!(!text.contains("--project <name>"), "no grant command to pass on: {text}");
 }
 
 /// The chief of staff keeps its notes in a Doc its person reads and edits

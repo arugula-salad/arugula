@@ -23,7 +23,7 @@ const answer = {
     "5": [boardCard],
   },
   // Message 4's Doc is one the reader can't see: control says nothing of it.
-  chips: { "1": [doc(DOC_LINK)], "2": [board(BOARD_LINK)], "3": [doc(DOC), board(BOARD)] },
+  chips: { "1": [doc(DOC_LINK)], "2": [board(BOARD_LINK)], "3": [doc(DOC), board(BOARD)], "6": [doc(DOC)] },
 };
 
 for (const theme of ["dark", "light"]) {
@@ -62,6 +62,10 @@ for (const theme of ["dark", "light"]) {
     await expect(msg(4).locator("[data-link-chip]")).toHaveCount(0);
     await expect(msg(4).locator("a")).toHaveAttribute("href", `https://app.arugula.io/p/prj_9/docs/${HIDDEN}`);
     await expect(msg(4)).toContainText(`or ${HIDDEN}`);
+
+    // A title written before its own chip is said once, by the chip (Arugula #2445); another name stays.
+    await expect(msg(6).locator('[data-link-chip="doc"]')).toHaveCount(2);
+    await expect(msg(6)).toHaveText("notes: Design pass: v7, and Old name (Design pass: v7)");
 
     await page.locator("[data-chips]").screenshot({ path: info.outputPath(`link-chips-${theme}.png`) });
   });

@@ -7,7 +7,7 @@ import "../src/shared/style.css";
 import "../src/shared/kit/kit.css";
 import { apply, setAppearance } from "../src/shared/appearance";
 import { ChatMarkdown } from "../src/shared/chat/chat-markdown";
-import { MessagePreviews, useChips, useLinked } from "../src/shared/chat/previews";
+import { MessagePreviews, unsaid, useChips, useLinked } from "../src/shared/chat/previews";
 
 setAppearance({ theme: new URLSearchParams(location.search).get("theme") === "light" ? "light" : "dark" } as never);
 apply();
@@ -23,6 +23,7 @@ const MESSAGES = [
   `see ${DOC} and ${BOARD}, not \`${BOARD}\``,
   `and https://app.arugula.io/p/prj_9/docs/${HIDDEN} or ${HIDDEN}`,
   `again https://app.arugula.io/boards/${BOARD}`,
+  `notes: Design pass: v7 (${DOC}), and Old name (${DOC})`,
 ];
 
 function Message({ seq, text }: { seq: number; text: string }) {
@@ -32,7 +33,7 @@ function Message({ seq, text }: { seq: number; text: string }) {
     <div class="thread-msg" data-seq={seq}>
       <div class="msg-gutter" />
       <div class="msg-body">
-        <ChatMarkdown text={text} chip={chip} />
+        <ChatMarkdown text={unsaid(text, linked.chips)} chip={chip} />
         <MessagePreviews room="room_chips" seq={seq} text={text} mine={false} linked={linked} />
       </div>
     </div>
