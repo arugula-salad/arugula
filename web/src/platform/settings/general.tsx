@@ -32,16 +32,18 @@ export function General({ p }: { p: PlatformProject }) {
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  // A refusal, said beside what was refused: the rename's under its field
+  // (Arugula #2435), the rest under the section.
+  const [err, setErr] = useState<{ of: "rename" | "rest"; text: string } | null>(null);
   useEffect(() => setName(p.name), [p.name]);
   const target = elsewhere.find((o) => o.key === to) ?? elsewhere[0];
-  const act = async (f: () => Promise<unknown>) => {
+  const act = async (f: () => Promise<unknown>, of: "rename" | "rest" = "rest") => {
     setBusy(true);
-    setErr("");
+    setErr(null);
     try {
       await f();
     } catch (e) {
-      setErr((e as Error).message);
+      setErr({ of, text: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -54,7 +56,7 @@ export function General({ p }: { p: PlatformProject }) {
         onSubmit={(e) => {
           e.preventDefault();
           const n = name.trim();
-          if (n && n !== p.name) void act(() => session.patch(p.id, { name: n }));
+          if (n && n !== p.name) void act(() => session.patch(p.id, { name: n }), "rename");
         }}
       >
         <input class="field" aria-label="Name" value={name} maxLength={100} disabled={!writes} data-project-name onInput={(e) => setName(e.currentTarget.value)} />
@@ -64,6 +66,11 @@ export function General({ p }: { p: PlatformProject }) {
           </button>
         )}
       </form>
+      {err?.of === "rename" && (
+        <p class="control-error" role="alert" data-project-rename-error>
+          {err.text}
+        </p>
+      )}
       <p class="dim" data-project-owner>
         Owner: {mine?.name ?? "Just you"}
         {p.archived ? " · archived" : ""}
@@ -114,9 +121,9 @@ export function General({ p }: { p: PlatformProject }) {
         <p class="dim">Its owners archive, move and delete it.</p>
       )}
       <RecentSplits project={p.id} />
-      {err && (
+      {err?.of === "rest" && (
         <p class="control-error" data-project-general-error>
-          {err}
+          {err.text}
         </p>
       )}
       {deleting && (
