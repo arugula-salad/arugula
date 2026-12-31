@@ -311,7 +311,7 @@ impl InstallFailed {
         match self {
             Self::NoNpm => "there's no npm next to this machine's Node".into(),
             Self::TimedOut => format!("npm didn't finish in {} s", npm_timeout().as_secs()),
-            Self::Spawn(e) => format!("npm: {e}"),
+            Self::Spawn(e) => format!("npm couldn't run: {e}"),
             Self::Npm(tail) if tail.is_empty() => "npm install failed: it didn't say why".into(),
             Self::Npm(tail) => format!("npm install failed: {tail}"),
         }
