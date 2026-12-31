@@ -477,6 +477,7 @@ impl Block for Editor {
                 None => st.name.clone(),
             }),
             editor: self.link.lock().unwrap().as_ref().map(|l| l.info()),
+            session: None,
             on_issue: None,
             worktree: None,
             stopped: false,

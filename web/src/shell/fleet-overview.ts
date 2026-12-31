@@ -52,6 +52,8 @@ export interface OvPane {
   on_issue?: OnIssue | null;
   /** Its title as people read it: the Claude Code conversation's name in a terminal or an agent block, which is how a session is named to the hub and to a board's lead. */
   title: string;
+  /** The name an agent block's session goes by apart from its title (a chief of staff's, by its character's id): a room's lead is named by it (Arugula #2444). */
+  agentSession?: string;
   /** Its agent and title, or what it runs: `Claude · #983 cloud half`. */
   name: string;
   /** Whether it's an agent (it leads its session's tile). */
@@ -342,8 +344,8 @@ export function boardLead(
   const named = panes.filter((p) => on(p) && p.session?.name === l.session);
   const titled = new Set(called.map((p) => `${p.host}#${p.session!.id}`));
   const guessed = named.length ? named : panes.filter((p) => p.session && titled.has(`${p.host}#${p.session.id}`));
-  // A lead that carries its pane (#1368) is that pane alone, standing and all: a terminal's session is its whole tab group, and the rest of it isn't the lead. Only a lead from an older daemon, or one whose pane isn't in this fleet, is guessed from the name or title, by its session.
-  const pinned = l.pane === undefined ? undefined : panes.find((p) => on(p) && p.id === l.pane);
+  // A lead that carries its pane (#1368), or the block whose session goes by the lead's name as its pane says (Arugula #2444: a chief of staff's goes by its character's id, whatever its block is titled), is that pane alone, standing and all: a terminal's session is its whole tab group, and the rest of it isn't the lead. Only a lead from an older daemon, or one whose pane isn't in this fleet, is guessed from the name or title, by its session.
+  const pinned = (l.pane === undefined ? undefined : panes.find((p) => on(p) && p.id === l.pane)) ?? panes.find((p) => on(p) && p.agentSession === l.session);
   const mine = pinned ? [pinned] : guessed;
   const hub = byCard?.groups.flatMap((g) => g.sessions).find((s) => s.on.kind === "machine" && s.on.id === l.machine && s.name === l.session);
   const standing = mine.length ? worst(mine.map(paneStanding)) : hub ? hubStanding(hub) : null;

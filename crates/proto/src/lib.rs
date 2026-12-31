@@ -1288,6 +1288,12 @@ pub struct PaneInfo {
     /// The title its program set (OSC 0/2), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The name an agent block's session goes by apart from its title
+    /// (Arugula #1457): a chief of staff's, by its character or project's
+    /// id. A room's lead is named by it, so the page finds the lead's pane
+    /// by it, whatever the block is titled (Arugula #2444).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_session: Option<String>,
     /// The file an editor block shows (M27), relative to its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,

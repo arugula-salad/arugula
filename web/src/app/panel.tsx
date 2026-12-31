@@ -127,6 +127,7 @@ export function ovPane(fleet: Fleet, p: FleetPane): OvPane {
     project: p.info.session_project?.id ?? null,
     on_issue: p.info.on_issue,
     title: cleanTitle(p.info.title ?? ""),
+    ...(p.info.agent_session ? { agentSession: p.info.agent_session } : {}),
     name: sessionName(p),
     agent: kindOf(p) === "agent",
     ...(owner !== null ? { owner } : {}),
@@ -372,8 +373,17 @@ function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: Pan
   const head = chiefHead(at);
   const pane = lead?.peek.lead;
   // Its lead's pane, which Agent draws: an agent block's own view, or the terminal it runs in.
-  const agent: AgentTarget | null = on && pane ? { kind: "agent", role: "lead", machine: pane.machine ?? pane.host, pane: pane.id, title: head.name } : null;
-  const runs = on && r?.project && (at.state === "awake" || at.state === "idle" || at.state === "unknown") ? at.machine : undefined;
+  // Running where this page sees no pane of it (Arugula #2444), Agent says
+  // which machine and how to reach it, as for any agent there.
+  const running = at.state === "awake" || at.state === "idle" || at.state === "unknown";
+  const agent: AgentTarget | null = !on
+    ? null
+    : pane
+      ? { kind: "agent", role: "lead", machine: pane.machine ?? pane.host, pane: pane.id, title: head.name }
+      : lead && running
+        ? { kind: "agent", role: "lead", machine: lead.machineName || lead.machine, session: lead.session, title: head.name }
+        : null;
+  const runs = on && r?.project && running ? at.machine : undefined;
   const restart = useStaffRestart(project, fleet, hostedIn, runs);
   const voice = useStaffVoice(project);
   const grants = useStaffGrants(project, fleet, hostedIn, runs);
