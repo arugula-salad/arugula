@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "commit": "82593a43d79b65b05b7fc1890c47161f972a2f54",
+  "branch": "main",
+  "state": "pending",
+  "at": "2026-12-31T11:59:30Z",
+  "phases": {
+    "lint": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "lint",
+          "id": 163971775931,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163971775931"
+        },
+        {
+          "name": "changes",
+          "id": 163971775545,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163971775545"
+        },
+        {
+          "name": "suite-changed",
+          "id": 163971775561,
+          "conclusion": null,
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455413/job/163971775561"
+        }
+      ]
+    },
+    "build": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "test": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "e2e": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "claims": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "macos": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "windows": {
+      "verdict": "pending",
+      "build": "newest",
+      "runs": []
+    },
+    "windows-desktop": {
+      "verdict": "pass",
+      "build": "newest",
+      "runs": [
+        {
+          "name": "desktop",
+          "id": 163972057777,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455397/job/163972057777"
+        }
+      ]
+    }
+  }
+}
