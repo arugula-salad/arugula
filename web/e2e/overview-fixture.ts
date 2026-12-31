@@ -213,7 +213,9 @@ export async function proposing(page: Page, proposal: typeof START | typeof CLOS
  * `window.said`): the fixture page answers chat itself, so it's made up in
  * the page. */
 
-export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host: string; term: number }) => unknown): Promise<{ host: string; head: Locator }> {
+/** `home`: P is a personal project, and the room the home of all of them,
+ * whose project control names "personal" (Arugula #1909). */
+export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host: string; term: number }) => unknown, home = false): Promise<{ host: string; head: Locator }> {
   await page.route("**/api/hosts", async (r) => {
     const list = (await (await r.fetch()).json()) as { this: string; hosts: unknown[] };
     const pi = { name: "pi", id: "m_pi", urls: ["http://127.0.0.1:9"], transport: "tailnet", added_ms: 0, last_seen_ms: null, status: "offline" };
@@ -231,12 +233,13 @@ export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host
     Object.defineProperty(fleet, "list", { configurable: true, get: () => [...(real() as unknown[]), { name: "laptop", id: "m_laptop", transport: "tailnet", state: "connected", lastSeen: null, summary: null, path: null }] });
     w.__asked = [];
     fleet.clientOf = (h) => proto.clientOf.call(fleet, h === "laptop" ? host : h);
-    fleet.request = (h, ...rest) => (w.__asked.push(h), proto.request.call(fleet, h === "laptop" ? host : h, ...rest));
+    fleet.request = (h, ...rest) => (rest[0] !== "GET" && w.__asked.push(h), proto.request.call(fleet, h === "laptop" ? host : h, ...rest));
   }, host);
+  if (home) await page.evaluate((P) => (window as unknown as { __projects(p: unknown[]): void }).__projects([{ id: P, name: "Arugula", owner: { kind: "personal", account: "a1" } }]), P);
   await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
   await page.evaluate(
-    ({ P, first }) => {
-      const room = (lead: unknown) => ({ id: "dm_cos", kind: "dm", team: "t", name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead });
+    ({ P, first, home }) => {
+      const room = (lead: unknown) => ({ id: "dm_cos", kind: "dm", team: home ? null : "t", name: "Chief of staff · Arugula", machine: null, machine_name: null, target: null, project: home ? "personal" : P, with: null, others: [], private: false, last: 0, read: 0, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead });
       const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
       let lead = first;
       const before = window.fetch;
@@ -254,7 +257,7 @@ export async function staffRoomOn(page: Page, lead: unknown, leadOf?: (o: { host
       c.rooms = [...c.rooms, room(lead)];
       c.emit();
     },
-    { P, first: lead },
+    { P, first: lead, home },
   );
   return { host, head: page.locator("[data-kit=panel] [data-panel-head]") };
 }
@@ -285,6 +288,8 @@ export async function startsOnLaptop(page: Page, move: Locator, head: Locator, s
   expect(await page.evaluate(() => (window as unknown as { __asked: string[] }).__asked)).toEqual(["laptop"]);
   expect(given.length).toBeGreaterThan(0);
   expect(new Set(given.map((g) => (g as { daemon: string }).daemon))).toEqual(new Set(["m_laptop"]));
+  // Each over the reader's DMs or the project itself (Arugula #2419).
+  for (const g of given) expect(["account", `project:${P}`]).toContain(((s) => (s.kind === "project" ? `project:${s.id}` : s.kind))((g as { scope: { kind: string; id?: string } }).scope));
   await expect(head).toHaveAttribute("data-panel-state", "idle");
   await expect(head).toContainText("laptop");
   await expect(page.locator("[data-ov-staff-move]")).toHaveCount(0);
