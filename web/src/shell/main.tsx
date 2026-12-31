@@ -37,7 +37,7 @@ import { AppearanceLayer } from "../shared/ui/appearance";
 import { Client } from "./client";
 import { directory } from "./hosts";
 import { followSource, Machines } from "./machines";
-import { appAddress, type PagesFlag } from "./app-redirect";
+import { appAddress, bareAt, type PagesFlag } from "./app-redirect";
 import { Connecting, MachineView, OldLinkLanding } from "./views";
 import { openTeamChat } from "./blocks";
 import { measureCell } from "./ui/cells";
@@ -105,7 +105,7 @@ addEventListener("hashchange", () => {
 // opens there, now and on a later hash change. Signing in, passkeys,
 // secrets, approvals and chat stay (./app-redirect). A bare address moves
 // once someone's signed in, below.
-const bareAtLoad = !location.hash && !location.search;
+const bareAtLoad = bareAt(location.hash, location.search);
 const toApp = (signedIn: boolean) => (linkMatch ? null : appAddress(info as PagesFlag | null, location.hash, location.search, signedIn));
 const early = toApp(false);
 if (early) {

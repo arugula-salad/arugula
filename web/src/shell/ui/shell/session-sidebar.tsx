@@ -17,6 +17,7 @@ import { needsYou, NEEDS_YOU, placeOf, sortNeedsYou } from "../../../shared/need
 import { sessionItems, sessionMenuHint } from "../commands";
 import { openFresh } from "../open-fresh";
 import { closePlace, currentPlace, machinesAt, openMachinesAt } from "../place-links";
+import { firstStartHome } from "../conversations";
 import { sessionUnread } from "../threads";
 import { BranchIcon, Caret, MoreIcon, PanesIcon, PinIcon, PlusIcon, TabsIcon } from "../../../shared/ui/icons";
 import { PINNED, sessionGroups, type Group as ListGroup } from "../../../shared/session-pins";
@@ -254,7 +255,8 @@ export function SessionSidebar({
                   key={r.session.id}
                   client={client}
                   row={r}
-                  current={r.session.id === client.session}
+                  // Your work stands in for the first start's shell (Arugula #2421).
+                  current={r.session.id === client.session && !firstStartHome(client)}
                   hi={!!q && r.session.id === hiId}
                   pinned={canPin ? pinned.includes(r.session.id) : undefined}
                   renaming={renaming?.kind === "session" && renaming.id === r.session.id}

@@ -12,6 +12,7 @@ import { normalizeCode, normalizeSecret, splitJoinCode } from "../e2e/cert.ts";
 import { addsInOneClick, cantAdd } from "../../shared/team-adds.ts";
 import { WhosePicker } from "./whose";
 import { clearHash } from "./common";
+import { appAddress, type PagesFlag } from "../app-redirect";
 import { noteAdded } from "../ui/added-note";
 
 /** A machine's join, by its code: from its approval link, or typed in.
@@ -70,7 +71,12 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       () => {
         forgetSignInJoin();
         noteAdded(j.cert.name);
-        clearHash();
+        // Signed up or in from the machine's link: on to the app's Overview,
+        // where the machine is now, not to that machine's page, which the
+        // `?machine=` the page took would open (Arugula #2421).
+        const home = appAddress(s.info as PagesFlag, "", "", true);
+        if (home) location.replace(home);
+        else clearHash();
       },
       (e: unknown) => {
         forgetSignInJoin();

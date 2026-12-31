@@ -3,7 +3,7 @@
 // someone signed in. Run with `node --experimental-strip-types`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { appAddress, appOrigin } from "../src/shell/app-redirect.ts";
+import { appAddress, appOrigin, bareAt } from "../src/shell/app-redirect.ts";
 
 const APP = "https://app.arugula.io";
 const on = { control: true, pages: "app", platform: APP };
@@ -32,4 +32,12 @@ test("bare, it moves only for someone signed in; signing in, secrets and the res
   assert.equal(appAddress(on, "", "", false), null);
   for (const h of ["#platform-signin=x", "#issuer-signin=x", "#link=a.b.c.d", "#join=x", "#device=x", "#k=x", "#add-passkey", "#reset", "#email=verified", "#github-link=ok", "#deploy=dep_0", "#chat=ch_0123456789abcdef", "#settings=account", "#settings", "#getting-started=cloud", "#teams"])
     assert.equal(appAddress(on, h, "", true), null, h);
+});
+
+test("the desktop app's sign-in counts as bare, so its first window moves to the Overview (Arugula #2421)", () => {
+  assert.ok(bareAt("", ""));
+  assert.ok(bareAt("#app-redeem=ab.cd.ef", ""));
+  // Its sign-in itself doesn't move: the page redeems it first.
+  assert.equal(appAddress(on, "#app-redeem=ab.cd.ef", "", true), null);
+  for (const [h, q] of [["#settings", ""], [`#pane=${D}.3`, ""], ["", "?machine=mini"], ["#app-redeem=ab.cd.ef", "?machine=mini"], ["#link=a.b.c.d", ""]]) assert.ok(!bareAt(h, q), `${h}${q}`);
 });

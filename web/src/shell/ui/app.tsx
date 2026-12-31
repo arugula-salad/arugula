@@ -462,5 +462,7 @@ const PLACE_NAME: Record<Place, string> = { panes: "Machines", settings: "Settin
  * agent isn't, UI audit #154). The activity drawer went in Lift 6a (#1483). */
 function WorkFooter({ client }: { client: Client }) {
   const running = client.connected ? (client.state?.panes ?? []).filter(agentRunning).length : 0;
-  return <Footer place={PLACE_NAME[currentPlace()]} running={running} />;
+  const at = currentPlace();
+  // Your work stands in for the first start's shell (Arugula #2074, #2421).
+  return <Footer place={at === "panes" && firstStartHome(client) ? "Your work" : PLACE_NAME[at]} running={running} />;
 }
