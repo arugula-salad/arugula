@@ -364,7 +364,10 @@ desktop-macos arch="" *tauri_args="":
 # platform.sh: control's platform page stays in the window and its window
 # controls work there; lookalikes go to the browser) and `first`
 # (Arugula #2398, first.sh: with no daemon the app installs its own, and
-# its setup page says what it put there and waits for Next). Needs podman or docker; the
+# its setup page says what it put there and waits for Next) and `offline`
+# (Arugula #2433, offline.sh: a signed-in app whose control doesn't answer
+# shows this machine's page with a notice, and goes back once it answers).
+# Needs podman or docker; the
 # container runs the host's architecture (aarch64 under Docker Desktop on
 # a Mac). `just desktop-xvfb app keys` runs one claim.
 #
@@ -374,7 +377,7 @@ desktop-macos arch="" *tauri_args="":
 # pull the test image from, tagged by what it's built from, in place of
 # building it (6 min on a fresh runner); built when the pull fails, and
 # pushed there too with ARUGULA_DESKTOP_IMAGE_PUSH=1.
-desktop-xvfb *tests="join app stale platform first":
+desktop-xvfb *tests="join app stale platform first offline":
     #!/usr/bin/env bash
     set -euo pipefail
     root={{justfile_directory()}}

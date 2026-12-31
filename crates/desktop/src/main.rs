@@ -137,6 +137,7 @@ mod newest;
 mod notices;
 #[cfg(target_os = "macos")]
 mod notify_mac;
+mod offline;
 mod own_daemon;
 mod panics;
 mod platform;
@@ -481,6 +482,7 @@ fn start_agent() -> Result<(), String> {
 /// - a daemon speaking a protocol this app doesn't (#390): the setup page,
 ///   which says which side is behind and offers its update (`compat.rs`);
 /// - joined to control and signed in: control's client, every machine;
+///   while control doesn't answer, the daemon's own page (`offline.rs`);
 /// - joined, not signed in: the app's sign-in page;
 /// - otherwise (or "just this machine"): the daemon's own page.
 fn target(app: &AppHandle) -> WebviewUrl {
@@ -494,6 +496,7 @@ fn home(app: &AppHandle) -> tauri::Url {
     let control = cloud::local().control;
     let to = home_of(control.as_deref(), |c| cloud::local_only(app, c), |c| cloud::signed_in(app, c));
     match to {
+        Home::Control(c) if offline::down(&c) => page_at("/"),
         Home::Control(c) => format!("{c}/").parse().unwrap(),
         Home::SignIn => cloud::app_url(cloud::SIGNIN),
         Home::Page => page_at("/"),
@@ -655,12 +658,18 @@ fn follow_join(app: AppHandle) {
             if cloud::moves(was.as_deref(), was_platform.as_ref(), now.as_deref(), &url, daemons(&url)) {
                 let to = home.clone();
                 let _ = app.run_on_main_thread(move || {
-                    let _ = w.navigate(to);
+                    let _ = go_home(&w, to);
                 });
             }
         }
         was = now;
     }
+}
+
+/// Window `w` goes to `to`, its home (`home`).
+fn go_home(w: &tauri::WebviewWindow, to: tauri::Url) -> tauri::Result<()> {
+    offline::went_home(w.label(), &to);
+    w.navigate(to)
 }
 
 /// How often the app asks the daemon whether it joined or left control.
@@ -813,6 +822,10 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
     // A pane popped out (#497, `#pop=`): a window of its own, for another
     // monitor, never a tab of the window it came from; and pane-sized.
     let popped = matches!(&url, WebviewUrl::External(u) if pop_out(u));
+    let opens_on = match &url {
+        WebviewUrl::External(u) => Some(u.clone()),
+        _ => None,
+    };
     let n = WINDOWS.fetch_add(1, Ordering::SeqCst);
     let label = format!("w{n}");
     let handle = app.clone();
@@ -900,6 +913,11 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
                 // And the screen recording it started (`screen.rs`).
                 screen::page_gone(_w.label());
             }
+            // The daemon's page in place of control's, which doesn't
+            // answer: its notice (`offline.rs`).
+            if let tauri::webview::PageLoadEvent::Finished = _load.event() {
+                offline::loaded(&_w, _load.url());
+            }
             #[cfg(target_os = "macos")]
             if let tauri::webview::PageLoadEvent::Finished = _load.event() {
                 let _ = _w.set_title(&title_for(_load.url()));
@@ -933,6 +951,9 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         })
         .build()?;
     let label = w.label().to_owned();
+    if let Some(u) = &opens_on {
+        offline::went_home(&label, u);
+    }
     w.on_window_event(move |e| match e {
         tauri::WindowEvent::Focused(f) => {
             settings::focus_changed(&label, *f);
@@ -940,6 +961,7 @@ fn open_window(app: &AppHandle, url: WebviewUrl) -> tauri::Result<tauri::Webview
         }
         tauri::WindowEvent::Destroyed => {
             settings::window_gone(&label);
+            offline::gone(&label);
             own_daemon::close_window(&label);
             screen::page_gone(&label);
         }
@@ -1080,10 +1102,16 @@ fn this_machine(app: &AppHandle) {
         let _ = open_window(app, target(app));
         return;
     }
+    // Asked for: it stays when control answers again (`offline.rs`).
     match showing(app, daemons) {
-        Some(w) => bring_forward(&w),
+        Some(w) => {
+            offline::keep(&w);
+            bring_forward(&w);
+        }
         None => {
-            let _ = open_window(app, WebviewUrl::External(page_at("/")));
+            if let Ok(w) = open_window(app, WebviewUrl::External(page_at("/"))) {
+                offline::keep(&w);
+            }
         }
     }
 }
@@ -1247,7 +1275,7 @@ async fn retry(app: AppHandle, window: tauri::WebviewWindow, wait: Option<bool>)
         return Ok(());
     }
     let to = tauri::async_runtime::spawn_blocking(move || home(&app)).await.map_err(|e| e.to_string())?;
-    window.navigate(to).map_err(|e| e.to_string())
+    go_home(&window, to).map_err(|e| e.to_string())
 }
 
 // ---- notifications
@@ -1768,6 +1796,8 @@ fn main() {
             notices::resume(app.handle());
             let handle = app.handle().clone();
             std::thread::Builder::new().name("join".into()).spawn(move || follow_join(handle))?;
+            let handle = app.handle().clone();
+            std::thread::Builder::new().name("offline".into()).spawn(move || offline::follow(handle))?;
             if !cfg!(windows) {
                 let handle = app.handle().clone();
                 std::thread::Builder::new().name("daemon".into()).spawn(move || daemon::follow(handle))?;

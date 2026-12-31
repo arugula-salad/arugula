@@ -2,15 +2,16 @@
 # Runs the desktop tests named in its arguments, in the Xvfb container
 # (`just desktop-xvfb`): `join`, `app [claim...]` (Nautilus among its
 # claims), `stale [claim...]` (#317), `platform` (M157), `first` (a first
-# install's setup page waits for Next, Arugula #2398). APP is the app, BIN the directory
+# install's setup page waits for Next, Arugula #2398), `offline` (a signed-in
+# app while control doesn't answer, Arugula #2433). APP is the app, BIN the directory
 # with the static arugulad and arugula, HOST their triple.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 tests=()
 for w in "$@"; do
   case "$w" in
-    join | app | stale | platform | first) tests+=("$w") ;;
-    *) [ ${#tests[@]} -gt 0 ] || { echo "no desktop test $w (join, app, stale, platform, first)" >&2; exit 2; }
+    join | app | stale | platform | first | offline) tests+=("$w") ;;
+    *) [ ${#tests[@]} -gt 0 ] || { echo "no desktop test $w (join, app, stale, platform, first, offline)" >&2; exit 2; }
        tests[${#tests[@]}-1]+=" $w" ;;
   esac
 done
@@ -50,6 +51,7 @@ for t in "${tests[@]}"; do
     stale) "$here/stale.sh" "$APP" "$@" ;;
     platform) "$here/platform.sh" "$APP" "$BIN/arugulad-$HOST" ;;
     first) "$here/first.sh" "$APP" ;;
+    offline) "$here/offline.sh" "$APP" "$BIN/arugulad-$HOST" ;;
   esac || failed+=("$name")
 done
 [ ${#failed[@]} -eq 0 ] || { echo "failed: ${failed[*]}" >&2; exit 1; }

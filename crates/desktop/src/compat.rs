@@ -336,7 +336,7 @@ pub async fn compat_fix(app: AppHandle, window: WebviewWindow) -> Result<(), Str
             .map_err(|e| e.to_string())??;
             let to =
                 tauri::async_runtime::spawn_blocking(move || crate::home(&app)).await.map_err(|e| e.to_string())?;
-            window.navigate(to).map_err(|e| e.to_string())
+            crate::go_home(&window, to).map_err(|e| e.to_string())
         }
         Behind::App if app_updates(&app) => match crate::updates::fetch(&app, true).await? {
             Some(_) => app.restart(),
@@ -356,7 +356,7 @@ pub async fn compat_skip(app: AppHandle, window: WebviewWindow) -> Result<(), St
     *SKIPPED.lock().unwrap() = Some(m.version);
     *MISMATCH.lock().unwrap() = None;
     let to = tauri::async_runtime::spawn_blocking(move || crate::home(&app)).await.map_err(|e| e.to_string())?;
-    window.navigate(to).map_err(|e| e.to_string())
+    crate::go_home(&window, to).map_err(|e| e.to_string())
 }
 
 /// This app can update itself.

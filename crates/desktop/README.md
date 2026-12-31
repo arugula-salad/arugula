@@ -15,6 +15,9 @@ the app runs, once control's page turns *Notify this device* on: a webview
 has no Web Push. Only the app's own pages,
 the daemon's, control's and the platform page's stay in the window; other
 sites go to the browser.
+`src/offline.rs` keeps a signed-in window usable while control doesn't
+answer (Arugula #2433): it shows the daemon's page with a notice, and goes
+back to control's page once control answers.
 `src/frames.rs` is why a block's frame stays too, and `src/platform.rs`
 why the platform page does (on the origin control's `/control.json` says,
 with the same window permissions as control's page).

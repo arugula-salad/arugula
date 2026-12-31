@@ -17,6 +17,11 @@ too (DIR/other-port), another lookalike:
                      with the hub's `connect-src` for its host
 
 Each request's line in the log says the Host it was made to.
+
+For offline.sh (Arugula #2433): with a file DIR/down, every request to the
+first port is answered 503, as Fly's proxy answers for an app that's down;
+FAKE_CONTROL_PORT is the port to take (a control that comes back where it
+was).
 """
 
 import json
@@ -60,7 +65,16 @@ class Control(BaseHTTPRequestHandler):
     def answer(self, status, body):
         self.send(status, json.dumps(body).encode(), "application/json")
 
+    def down(self):
+        if pages is None or self.server is not srv or not os.path.exists(os.path.join(pages, "down")):
+            return False
+        self.note()
+        self.send(503, b"no healthy upstream", "text/plain")
+        return True
+
     def do_POST(self):
+        if self.down():
+            return
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         self.note(body)
         if self.path == "/auth/app":
@@ -73,6 +87,8 @@ class Control(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         query = dict(parse_qsl(url.query))
         host = self.headers.get("host", "")
+        if self.down():
+            return
         if pages is None:
             self.note()
             self.answer(404, {"error": "not here"})
@@ -110,7 +126,7 @@ if pages is None:
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Control)
 else:
     # Every loopback address: 127.0.0.2 and .3 are other hosts on this port.
-    srv = ThreadingHTTPServer(("0.0.0.0", 0), Control)
+    srv = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("FAKE_CONTROL_PORT") or 0)), Control)
     other = ThreadingHTTPServer(("0.0.0.0", 0), Control)
     threading.Thread(target=other.serve_forever, daemon=True).start()
     with open(os.path.join(pages, "other-port.tmp"), "w") as f:
