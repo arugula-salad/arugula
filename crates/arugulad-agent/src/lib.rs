@@ -111,6 +111,10 @@ use crate::{
     store::{Event, PaneLog, now_ms},
 };
 
+/// Arugula #2426: how long an adapter's install runs before the block says
+/// it's still at it.
+const STILL_INSTALLING: Duration = Duration::from_secs(15);
+
 /// Entries in the state clients get (the rest are in `capture --text`).
 const ENTRIES_IN_STATE: usize = 400;
 /// Clients get the new state at most this often while the agent streams.
@@ -1224,6 +1228,14 @@ impl Inner {
                 self.adapter = None;
                 self.t.note(format!("Installing {}'s adapter…", e["label"].as_str().unwrap_or("its agent")), at);
             }
+            "still_installing" => self.t.note(
+                format!(
+                    "Still installing {}'s adapter: npm can take a few minutes (it gives up after {} s)",
+                    e["label"].as_str().unwrap_or("its agent"),
+                    e["secs"].as_u64().unwrap_or_default()
+                ),
+                at,
+            ),
             "installed" => self.t.note(
                 format!(
                     "Installed {}'s adapter {}",
@@ -2789,7 +2801,23 @@ impl Agent {
             // Another start, or `arugula setup`, may have installed it.
             let (h, e) = (home.clone(), env.clone());
             let there = crate::task::spawn_blocking(move || adapters::status(a, &h, &e).ok()).await.unwrap_or(false);
-            let done = if there { Ok(()) } else { adapters::install(a, &home, &path).await };
+            let done = if there {
+                Ok(())
+            } else {
+                // A slow npm is said on the block while it runs, until it
+                // ends or times out (`adapters::npm_timeout`).
+                let install = adapters::install(a, &home, &path);
+                tokio::pin!(install);
+                tokio::select! {
+                    done = &mut install => done,
+                    _ = tokio::time::sleep(STILL_INSTALLING) => {
+                        let secs = adapters::npm_timeout().as_secs();
+                        agent.inner.lock().unwrap().note(json!({ "e": "still_installing", "label": a.label, "secs": secs }));
+                        agent.changed();
+                        install.await
+                    }
+                }
+            };
             let st = crate::task::spawn_blocking(move || adapters::status(a, &home, &env)).await.ok();
             let mut g = agent.inner.lock().unwrap();
             g.installing = false;

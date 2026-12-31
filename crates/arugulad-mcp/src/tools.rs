@@ -4394,7 +4394,7 @@ impl ToolCall<'_, '_> {
                 // npm's while: it's waited for, up to npm's timeout.
                 Some("starting")
                     if state["installing"] == true
-                        && Instant::now() < deadline + arugulad_base::agent::adapters::NPM_TIMEOUT => {}
+                        && Instant::now() < deadline + arugulad_base::agent::adapters::npm_timeout() => {}
                 _ => return Ok(()),
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

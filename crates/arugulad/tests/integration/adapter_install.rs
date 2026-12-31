@@ -2,7 +2,9 @@
 //! as it starts, with the install `arugula setup` runs (`ARUGULA_NPM`: a
 //! stand-in npm that "installs" the fake ACP agent), says so on the block,
 //! and then starts. An install that fails says why in plain words, and
-//! Resume tries again.
+//! Resume tries again. Under launchd's bare PATH it finds the Node (and its
+//! npm) that mise or `~/.local/bin` has; an npm that hangs is given up on,
+//! and said.
 
 // A stand-in npm, a shell script.
 #![cfg(unix)]
@@ -94,4 +96,84 @@ fn a_missing_adapter_is_installed_by_its_start_then_it_starts() {
     let two = d.open_with(json!({ "type": "agent", "config": config }));
     assert_eq!(d.wait(two, "idle"), "done", "{}", d.state(two));
     assert!(!notes(&d.state(two)).iter().any(|n| n.starts_with("Install")), "{}", d.state(two));
+}
+
+/// The Python running the tests, by its real path: a bare PATH has no
+/// pyenv shim to find it.
+fn python() -> String {
+    let out = std::process::Command::new(PYTHON).args(["-c", "import sys; print(sys.executable)"]).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn script(path: &std::path::Path, body: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// launchd's PATH, as the Mac app's daemon has it.
+const BARE: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// A daemon as launchd runs it on a fresh Mac: the bare PATH, its own
+/// home, no stand-in npm but the one beside the Node in `node_dir` (under
+/// that home).
+fn bare_daemon(node_dir: &str, npm: &str) -> (Daemon, std::path::PathBuf) {
+    let d = Daemon::child_home(&[("PATH", BARE)], &["ARUGULA_NPM", "ARUGULA_AGENTS_DIR", "ARUGULA_NPM_TIMEOUT_SECS"]);
+    let home = d.state.join("home");
+    let bin = home.join(node_dir);
+    script(&bin.join("node"), "echo v22.1.0");
+    script(&bin.join("npm"), npm);
+    (d, home)
+}
+
+/// npm's `install --prefix DIR name@version`, "installing" the fake agent
+/// (run by the real Python, as a bare PATH has none of the test's).
+fn installing_npm() -> String {
+    format!(
+        r#"while [ $# -gt 0 ]; do case "$1" in --prefix) p=$2; shift 2 ;; install|--*) shift ;; *) pkg=$1; shift ;; esac; done
+name=${{pkg%@*}}; bin=${{name##*/}}
+mkdir -p "$p/node_modules/.bin" "$p/node_modules/$name"
+printf '{{"version": "%s"}}\n' "${{pkg##*@}}" >"$p/node_modules/$name/package.json"
+printf '#!/bin/sh\nexec {py} {fake} "$@"\n' >"$p/node_modules/.bin/$bin"
+chmod +x "$p/node_modules/.bin/$bin""#,
+        py = python(),
+        fake = fake(),
+    )
+}
+
+#[test]
+fn under_launchds_bare_path_the_node_under_mise_or_local_bin_installs_it() {
+    for node_dir in [".local/share/mise/installs/node/22.1.0/bin", ".local/bin"] {
+        let (d, home) = bare_daemon(node_dir, &installing_npm());
+        let config = json!({ "agent": "claude", "cwd": d.sessions, "prompt": "hello" });
+        let id = d.open_with(json!({ "type": "agent", "config": config }));
+        assert_eq!(d.wait(id, "idle"), "done", "{node_dir}: {}", d.state(id));
+        let s = d.state(id);
+        assert!(notes(&s).iter().any(|n| n.starts_with("Installed Claude Code's adapter ")), "{node_dir}: {s}");
+        // In the agents folder under its home, where `arugula setup` puts it.
+        let acp = home.join(".local/share/arugula/agents/claude/node_modules/.bin/claude-agent-acp");
+        assert!(acp.exists(), "{node_dir}: {}", acp.display());
+        assert_eq!(s["server"]["name"], "fake-acp", "{node_dir}: {s}");
+    }
+}
+
+#[test]
+fn an_npm_that_hangs_is_given_up_on_and_said() {
+    let d = Daemon::child_home(
+        &[("PATH", BARE), ("ARUGULA_NPM_TIMEOUT_SECS", "2")],
+        &["ARUGULA_NPM", "ARUGULA_AGENTS_DIR"],
+    );
+    script(&d.state.join("home/.local/bin/node"), "echo v22.1.0");
+    script(&d.state.join("home/.local/bin/npm"), "exec sleep 60");
+    let config = json!({ "agent": "claude", "cwd": d.sessions, "prompt": "hello" });
+    let id = d.open_with(json!({ "type": "agent", "config": config }));
+    // Installing, then not left starting: it gives up, and says so.
+    d.wait_for("it to give up", || d.state(id)["status"] == "exited");
+    let s = d.state(id);
+    let error = s["error"].as_str().unwrap();
+    assert!(
+        error.starts_with("the agent couldn't start: Claude Code's adapter couldn't be installed (npm didn't finish in 2 s). Run `arugula setup claude`"),
+        "{error}"
+    );
+    assert_eq!(s["installing"], false, "{s}");
 }
