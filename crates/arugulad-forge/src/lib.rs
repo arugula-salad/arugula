@@ -2323,6 +2323,9 @@ impl ForgeBlock {
 /// is.
 /// Says `ok WORKTREE MERGE_BASE` or `err WHY` last.
 const WORKTREE: &str = r#"dir=$1; n=$2; head=$3; base=$4; repo=$5; mb=$6
+# Why git failed: its fatal:/error: lines, else its last (Apple git 2.50
+# spreads a lock error over several lines, ending in advice).
+why() { printf '%s\n' "$1" | awk '/^(fatal|error): / { k = k (k == "" ? "" : " ") $0; next } NF { l = $0 } END { print (k != "" ? k : l) }'; }
 case $dir in "~") dir=$HOME ;; "~/"*) dir=$HOME/${dir#"~/"} ;; esac
 cd -- "$dir" 2>/dev/null || { printf 'err no such directory: %s\n' "$dir"; exit 0; }
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { printf 'err not a git repository: %s\n' "$dir"; exit 0; }
@@ -2333,7 +2336,7 @@ for r in $(git remote); do
 done
 [ -n "$remote" ] || remote=origin
 out=$(git fetch -q --no-tags "$remote" "+$head:refs/arugula/pr/$n" "+refs/heads/$base:refs/arugula/pr/$n-base" 2>&1) ||
-  { printf 'err git fetch %s failed: %s\n' "$remote" "$(printf '%s' "$out" | tail -n 1)"; exit 0; }
+  { printf 'err git fetch %s failed: %s\n' "$remote" "$(why "$out")"; exit 0; }
 if [ -d .claude/worktrees ]; then w=.claude/worktrees/pr-$n
 elif [ -e ".illogical/worktrees/pr-$n/.git" ]; then w=.illogical/worktrees/pr-$n; else
   w=.arugula/worktrees/pr-$n; mkdir -p .arugula/worktrees
@@ -2345,7 +2348,7 @@ if [ -e "$w/.git" ]; then
     git -C "$w" checkout -q --detach "refs/arugula/pr/$n" 2>/dev/null
   fi
 else
-  out=$(git worktree add -q --detach "$w" "refs/arugula/pr/$n" 2>&1) || { printf 'err git worktree add failed: %s\n' "$(printf '%s' "$out" | tail -n 1)"; exit 0; }
+  out=$(git worktree add -q --detach "$w" "refs/arugula/pr/$n" 2>&1) || { printf 'err git worktree add failed: %s\n' "$(why "$out")"; exit 0; }
 fi
 if [ -z "$mb" ] || ! git cat-file -e "$mb^{commit}" 2>/dev/null; then
   mb=$(git merge-base "refs/arugula/pr/$n-base" "refs/arugula/pr/$n" 2>/dev/null) || { echo 'err no merge base between the PR and its base'; exit 0; }
@@ -3239,6 +3242,46 @@ mod tests {
         let want = format!("ok {d}/.illogical/worktrees/pr-5 ");
         assert!(out.lines().last().is_some_and(|l| l.starts_with(&want)), "{out}");
         assert!(!dir.join(".arugula").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Arugula #2438: a PR's worktree that git can't add says git's
+    /// `fatal:` line, not the advice Apple git 2.50 ends its lock error with.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_pr_worktree_says_gits_fatal_line() {
+        let dir = repo_with_old_worktree("why", "other", true);
+        let d = dir.display().to_string();
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let git = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+        std::fs::write(
+            dir.join("said"),
+            "fatal: cannot lock ref 'HEAD': Unable to create '/r/.git/HEAD.lock': File exists.\n\n\
+             Another git process seems to be running in this repository, e.g.\n\
+             an editor opened by 'git commit'. Please make sure all processes\n\
+             are terminated then try again. If it still fails, a git process\n\
+             may have crashed in this repository earlier:\n\
+             remove the file manually to continue.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("bin/git"),
+            format!("#!/bin/sh\n[ \"$1\" = worktree ] && [ \"$2\" = add ] && {{ cat '{d}/said' >&2; exit 128; }}\nexec '{}' \"$@\"\n", git.trim()),
+        )
+        .unwrap();
+        let st = std::process::Command::new("chmod").arg("+x").arg(dir.join("bin/git")).status().unwrap();
+        assert!(st.success());
+        let out = std::process::Command::new("sh")
+            .args(["-c", WORKTREE, "sh", &d, "5", "refs/heads/main", "main", "o/r", ""])
+            .env("PATH", format!("{d}/bin:{}", std::env::var("PATH").unwrap()))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(
+            out.lines().last(),
+            Some("err git worktree add failed: fatal: cannot lock ref 'HEAD': Unable to create '/r/.git/HEAD.lock': File exists."),
+            "{out}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -14,6 +14,9 @@
 /// (`start_agent`'s `worktree`, AR-2): refuse a branch or a worktree
 /// that's there already, rather than use it.
 pub const SCRIPT: &str = r#"dir=$1; branch=$2; base=$3; repo=$4; fresh=$5
+# Why git failed: its fatal:/error: lines, else its last (Apple git 2.50
+# spreads a lock error over several lines, ending in advice).
+why() { printf '%s\n' "$1" | awk '/^(fatal|error): / { k = k (k == "" ? "" : " ") $0; next } NF { l = $0 } END { print (k != "" ? k : l) }'; }
 case $dir in "~") dir=$HOME ;; "~/"*) dir=$HOME/${dir#"~/"} ;; esac
 cd -- "$dir" 2>/dev/null || { printf 'err no such directory: %s\n' "$dir"; exit 0; }
 top=$(git rev-parse --show-toplevel 2>/dev/null) || { printf 'err not a git repository: %s\n' "$dir"; exit 0; }
@@ -41,13 +44,13 @@ fi
 if [ "$fresh" = new ] && [ -e "$w" ]; then printf 'err %s exists already\n' "$top/$w"; exit 0; fi
 if [ -e "$w/.git" ]; then printf 'ok %s/%s %s\n' "$top" "$w" "$base"; exit 0; fi
 out=$(git fetch -q --no-tags "$remote" "+refs/heads/$base:refs/remotes/$remote/$base" 2>&1) ||
-  { printf 'err git fetch %s %s failed: %s\n' "$remote" "$base" "$(printf '%s' "$out" | tail -n 1)"; exit 0; }
+  { printf 'err git fetch %s %s failed: %s\n' "$remote" "$base" "$(why "$out")"; exit 0; }
 if git show-ref --verify -q "refs/heads/$branch"; then
   out=$(git worktree add -q "$w" "$branch" 2>&1)
 else
   out=$(git worktree add -q --no-track -b "$branch" "$w" "refs/remotes/$remote/$base" 2>&1)
 fi
-[ $? -eq 0 ] || { printf 'err git worktree add failed: %s\n' "$(printf '%s' "$out" | tail -n 1)"; exit 0; }
+[ $? -eq 0 ] || { printf 'err git worktree add failed: %s\n' "$(why "$out")"; exit 0; }
 printf 'ok %s/%s %s\n' "$top" "$w" "$base"
 "#;
 
@@ -175,6 +178,63 @@ mod tests {
             .unwrap();
         let out = String::from_utf8_lossy(&out.stdout);
         assert_eq!(out.lines().last(), Some(format!("ok {clone}/.arugula/worktrees/i3-x main").as_str()), "{out}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What Apple git 2.50.1 (Apple Git-155) says when another git holds
+    /// the new branch's ref locked (Arugula #2438): the reason is on the
+    /// `fatal:` line, and the last line is only advice.
+    const APPLE_GIT_LOCKED: &str = "fatal: cannot lock ref 'refs/heads/i3-x': Unable to create '/r/.git/refs/heads/i3-x.lock': File exists.
+
+Another git process seems to be running in this repository, e.g.
+an editor opened by 'git commit'. Please make sure all processes
+are terminated then try again. If it still fails, a git process
+may have crashed in this repository earlier:
+remove the file manually to continue.
+";
+
+    /// Arugula #2438: a failed `git worktree add` says git's `fatal:` line,
+    /// not the advice after it; with no such line, its last line.
+    #[test]
+    fn a_failed_worktree_add_says_gits_fatal_line() {
+        let dir = std::env::temp_dir().join(format!("arugula-worktree-why-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let sh = |script: &str| {
+            let out = std::process::Command::new("sh").arg("-c").arg(script).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        sh("git init -q -b main up && git -C up -c user.name=t -c user.email=t@t commit -q --allow-empty -m one \
+            && git clone -q up clone");
+        let git = sh("command -v git");
+        let clone = dir.join("clone").display().to_string();
+        let add_says = |stderr: &str| {
+            // A git whose `worktree add` fails as Apple's does.
+            std::fs::write(dir.join("said"), stderr).unwrap();
+            std::fs::write(
+                dir.join("bin/git"),
+                format!("#!/bin/sh\n[ \"$1\" = worktree ] && [ \"$2\" = add ] && {{ cat '{}' >&2; exit 128; }}\nexec '{git}' \"$@\"\n", dir.join("said").display()),
+            )
+            .unwrap();
+            sh("chmod +x bin/git");
+            let out = std::process::Command::new("sh")
+                .args(["-c", super::SCRIPT, "sh", &clone, "i3-x", "", "", ""])
+                .env("PATH", format!("{}:{}", dir.join("bin").display(), std::env::var("PATH").unwrap()))
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or_default().to_owned()
+        };
+        assert_eq!(
+            add_says(APPLE_GIT_LOCKED),
+            "err git worktree add failed: fatal: cannot lock ref 'refs/heads/i3-x': Unable to create '/r/.git/refs/heads/i3-x.lock': File exists."
+        );
+        assert_eq!(
+            add_says("error: one\nhint: try\nfatal: two\n"),
+            "err git worktree add failed: error: one fatal: two"
+        );
+        assert_eq!(add_says("something odd\nand then this\n\n"), "err git worktree add failed: and then this");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
