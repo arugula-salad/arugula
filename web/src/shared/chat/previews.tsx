@@ -223,6 +223,18 @@ export function useChips(chips: LinkChip[]): ((ref: string) => ComponentChildren
   }, [chips]);
 }
 
+/** A message's text without the title it wrote before a chip that says it
+ * (Arugula #2445): "Chief of staff notes · Ana (pdc_…)" is the chip alone,
+ * not its title twice. A title the chip doesn't say (the Doc was renamed)
+ * stays. */
+export function unsaid(text: string, chips: LinkChip[]): string {
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return chips.reduce((t, c) => {
+    const at = /^https?:/i.test(c.ref) ? `${esc(c.ref)}(?:#[^\\s)]*)?` : esc(c.ref);
+    return t.replace(new RegExp(`${esc(c.title)}\\s*\\(\\s*(${at})\\s*\\)`, "g"), "$1");
+  }, text);
+}
+
 /** The cards to draw under a message: one per link, so a board whose link
  * is a chip in the text has no card too (Arugula #1749). Its asks' cards,
  * and issues' and PRs', stay. A board with no chip (a control that sends

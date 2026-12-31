@@ -33,7 +33,7 @@ import { BROADCAST_CONFIRM_OVER, broadcastOptions, usesBroadcast } from "./alert
 // Saved items (#116) fill the toolbar's save, mark-unread and reminder hooks.
 import "./saved-hooks";
 import { EmojiPicker } from "./emoji-picker";
-import { MessagePreviews, useChips, useLinked } from "./previews";
+import { MessagePreviews, unsaid, useChips, useLinked } from "./previews";
 import { useBackCloses } from "../ui/back-closes";
 import { closeMenu, MenuHost, pressedShut, type MenuItem } from "../ui/menu";
 import { hookFor, itemsOf, openMsgMenu } from "./msg-actions";
@@ -838,7 +838,7 @@ export function RoomMessage({
           m.summary ? (
             <CallSummaryBody room={room} m={m} s={m.summary} />
           ) : (
-            m.text && <ChatMarkdown text={m.text} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
+            m.text && <ChatMarkdown text={unsaid(m.text, linked.chips)} isMe={chat.isMe} landed={landed} machine={machineIcon} tag={tagged.tag} chip={chip} />
           )
         )}
         {m.edited !== null && !editing && <span class="thread-tag" title={new Date(m.edited).toLocaleString()}>(edited)</span>}
