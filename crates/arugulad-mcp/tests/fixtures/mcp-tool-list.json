@@ -6749,6 +6749,13 @@
               "lead": {
                 "type": "boolean"
               },
+              "lead_why": {
+                "description": "Why it doesn't lead, when it doesn't (Arugula #2426): control's\nrefusal, for the tab to say once nothing leads.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "missing_grants": {
                 "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
                 "items": {
@@ -7270,6 +7277,13 @@
               },
               "lead": {
                 "type": "boolean"
+              },
+              "lead_why": {
+                "description": "Why it doesn't lead, when it doesn't (Arugula #2426): control's\nrefusal, for the tab to say once nothing leads.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "missing_grants": {
                 "description": "The grants its template needs that this machine doesn't hold\n(Arugula #2168): only its person gives them, on the chief of\nstaff's tab. Empty when it has them all, or control couldn't say.",
