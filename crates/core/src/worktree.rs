@@ -184,7 +184,8 @@ mod tests {
     /// What Apple git 2.50.1 (Apple Git-155) says when another git holds
     /// the new branch's ref locked (Arugula #2438): the reason is on the
     /// `fatal:` line, and the last line is only advice.
-    const APPLE_GIT_LOCKED: &str = "fatal: cannot lock ref 'refs/heads/i3-x': Unable to create '/r/.git/refs/heads/i3-x.lock': File exists.
+    const APPLE_GIT_LOCKED: &str =
+        "fatal: cannot lock ref 'refs/heads/i3-x': Unable to create '/r/.git/refs/heads/i3-x.lock': File exists.
 
 Another git process seems to be running in this repository, e.g.
 an editor opened by 'git commit'. Please make sure all processes

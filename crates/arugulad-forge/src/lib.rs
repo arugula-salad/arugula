@@ -3253,7 +3253,9 @@ mod tests {
         let dir = repo_with_old_worktree("why", "other", true);
         let d = dir.display().to_string();
         std::fs::create_dir_all(dir.join("bin")).unwrap();
-        let git = String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout).unwrap();
+        let git =
+            String::from_utf8(std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap().stdout)
+                .unwrap();
         std::fs::write(
             dir.join("said"),
             "fatal: cannot lock ref 'HEAD': Unable to create '/r/.git/HEAD.lock': File exists.\n\n\
@@ -3279,7 +3281,9 @@ mod tests {
         let out = String::from_utf8_lossy(&out.stdout);
         assert_eq!(
             out.lines().last(),
-            Some("err git worktree add failed: fatal: cannot lock ref 'HEAD': Unable to create '/r/.git/HEAD.lock': File exists."),
+            Some(
+                "err git worktree add failed: fatal: cannot lock ref 'HEAD': Unable to create '/r/.git/HEAD.lock': File exists."
+            ),
             "{out}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
