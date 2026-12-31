@@ -102,16 +102,36 @@ export function changesOwners(r: Pick<Roster, "members">, prev: Pick<Roster, "me
   return owners(r) !== owners(prev);
 }
 
+/** The longest team name control takes, in bytes of UTF-8, as a roster
+ * is checked (`Roster::well_formed`): 80 characters, fewer in emoji or
+ * accents. */
+export const TEAM_NAME_MAX = 80;
+
+/** A team's name as control keeps it (Arugula #2435): with no control
+ * characters, trimmed, at most {@link TEAM_NAME_MAX} bytes, cut between
+ * characters. Control refuses a rename that isn't already so, since a
+ * passkey may sign it. */
+export function teamName(name: string): string {
+  const bytes = new TextEncoder();
+  let out = "";
+  for (const c of name.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trim()) {
+    if (bytes.encode(out + c).length > TEAM_NAME_MAX) break;
+    out += c;
+  }
+  return out.trimEnd();
+}
+
 /** The version after `prev`, its members as `change` makes them, not yet
- * signed. Used presigned invites stay listed until they'd have expired
- * anyway, so none works twice. */
+ * signed, renamed to `name` as {@link teamName} keeps it. Used presigned
+ * invites stay listed until they'd have expired anyway, so none works
+ * twice. */
 export function nextRoster(prev: Roster, change: (members: Member[]) => Member[], name?: string): Omit<Roster, "by" | "sig"> {
   const now = Date.now();
   const spent = (prev.spent ?? []).filter((x) => x.expires > now);
   return {
     v: spent.length ? 2 : 1,
     team: prev.team,
-    name: name ?? prev.name,
+    name: name === undefined ? prev.name : teamName(name),
     version: prev.version + 1,
     at: now,
     members: change(prev.members.map((m) => ({ ...m }))),

@@ -2,7 +2,8 @@
 // (Arugula #1104), a team's at `/settings/team/:team`, Personal's at
 // `/settings/team/personal` (they were `/t/:team/settings` and
 // `/settings/personal`). Its sections, as every scope's are, in a flat
-// list (and Teams on Personal's, for an account in none, #1825): Members, Machines (../settings/owner-machines), Chat (the team's
+// list (and Teams on Personal's, for an account in none, #1825): Team name
+// (its owners', Arugula #2435), Members, Machines (../settings/owner-machines), Chat (the team's
 // chat on or off, and its owners-only switches), Calls (its owners' alone,
 // ../settings/calls, Arugula #1924), Plan and billing, Project
 // defaults (what every project starts with, its default project first) and
@@ -32,7 +33,7 @@ import { LabsFlagList, PUSHED, type LabsFlags } from "../../shared/ui/labs-flags
 import { Chip } from "../../shared/ui/state-chip";
 import { ConfirmRemove } from "../../shared/ui/confirm";
 import { CopyText } from "../../shared/ui/copy";
-import { changesOwners, expiresIn, makeInvite, nextRoster, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
+import { changesOwners, expiresIn, makeInvite, nextRoster, teamName, word, type MadeInvite, type Member, type PresignedInvite, type TeamRole } from "../../shared/team-roster";
 import { Button } from "../../shared/kit/button";
 import { names as pageNames } from "../links";
 import { openNewTeam, TEAM_GIVES } from "../new-team";
@@ -117,6 +118,7 @@ export function OwnerSettings({ owner }: { owner: string }) {
     );
   return (
     <>
+      {team && role === "owner" && <TeamName owner={owner} name={name} />}
       {team && <Members owner={owner} name={name} role={role} members={team.members} />}
       {/* First where there's no roster (Just you), where a person looks for New team… (Arugula #2335). */}
       <YourTeams personal={owner === "personal"} />
@@ -127,6 +129,59 @@ export function OwnerSettings({ owner }: { owner: string }) {
       <ProjectDefaults owner={owner} name={name} projects={projects} role={role} />
       <Labs owner={owner} name={name} />
     </>
+  );
+}
+
+/** Team name (Arugula #2435), its owners': a new name in the team's next
+ * version, on control's word (aru-141), as Members' changes are. Its
+ * projects keep theirs, its default one too. A refusal says why under the
+ * field. */
+function TeamName({ owner, name }: { owner: string; name: string }) {
+  const hub = useTeams();
+  const t = hub && "teams" in hub ? hub.teams.find((x) => x.team === owner) : undefined;
+  const now = t?.roster.name ?? name;
+  const [to, setTo] = useState(now);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => setTo(now), [now]);
+  const n = teamName(to);
+  const rename = async () => {
+    if (!t || !n || n === now) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const next = nextRoster(t.roster, (ms) => ms, n);
+      await hubCall("POST", `/api/teams/${enc(t.team)}/roster`, { roster: { ...next, by: "", sig: "" } });
+      reloadTeams();
+      await session.load();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Section id="team-name" title="Team name" summary={now} lede="Renames the team for everyone in it. Its projects keep their names." hooks={{ "data-team-name-section": owner }}>
+      <form
+        class="settings-add"
+        aria-label="Team name"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void rename();
+        }}
+      >
+        <input class="field" aria-label="Team name" value={to} maxLength={80} disabled={!t} data-team-name onInput={(e) => setTo(e.currentTarget.value)} />
+        <button class="primary" type="submit" disabled={busy || !t || !n || n === now} data-team-rename>
+          Rename
+        </button>
+      </form>
+      {err && (
+        <p class="control-error" role="alert" data-team-name-error>
+          {err}
+        </p>
+      )}
+      {hub && "err" in hub && <p class="control-error">{hub.err}</p>}
+    </Section>
   );
 }
 

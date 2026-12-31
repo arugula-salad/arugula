@@ -85,8 +85,8 @@ test.use({ viewport: { width: 1280, height: 900 } });
 
 test("a team's owner: a flat list; the roster, saying so when the hub's teams fail, the team's machines, and its Labs flags", async ({ page }) => {
   await open(page, "/settings/team/tm_1");
-  // Its sections in their order, in one list: Teams under Members (Arugula #2335), Project defaults before Labs. None open until one's asked for.
-  await expect(titles(page)).toHaveText([/^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/]);
+  // Its sections in their order, in one list: Team name first, its owners' (Arugula #2435), Teams under Members (Arugula #2335), Project defaults before Labs. None open until one's asked for.
+  await expect(titles(page)).toHaveText([/^Team name/, /^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/, /^Labs/]);
   await expect(page.locator('[data-settings-row] > button[aria-expanded="true"]')).toHaveCount(0);
   await expect(section(page, "members")).toBeHidden();
   // Members: the roster, and why it can't be changed here: no ↗ to control's Teams.
@@ -140,7 +140,7 @@ test("Labs: yours to set on Just you, a team's to read for its viewers, and none
   await expect(theirs.locator('[data-labs-flag="studio"]')).toContainText("Not set");
   // Strangers never see Labs.
   await open(page, "/settings/team/tm_1", { flags: kept(false) });
-  await expect(titles(page)).toHaveText([/^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/]);
+  await expect(titles(page)).toHaveText([/^Team name/, /^Members/, /^Teams/, /^Machines/, /^Chat/, /^Project defaults/]);
 });
 
 test("Labs whose flags don't load says so, with no ↗ to control's page", async ({ page }) => {
