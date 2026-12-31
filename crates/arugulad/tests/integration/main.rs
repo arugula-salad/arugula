@@ -10,6 +10,8 @@ mod replay;
 mod testnet;
 
 mod access_view;
+#[cfg(unix)]
+mod adapter_install;
 mod agent_screens;
 mod agents;
 mod agents_real;

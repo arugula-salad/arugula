@@ -273,6 +273,10 @@ pub struct StartedChief {
     pub session: String,
     pub lead: bool,
     pub said: String,
+    /// Why it doesn't lead, when it doesn't (Arugula #2426): control's
+    /// refusal, for the tab to say once nothing leads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lead_why: Option<String>,
     /// The session that led the staff room before (Arugula #1340), and what
     /// became of it.
     #[serde(skip_serializing_if = "Option::is_none")]

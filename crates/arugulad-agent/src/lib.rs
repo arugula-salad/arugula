@@ -570,6 +570,10 @@ struct Inner {
     wearing: bool,
     /// #161: waiting for this host's shell environment before spawning.
     awaiting_shell: bool,
+    /// Arugula #2426: installing its missing adapter before it starts.
+    installing: bool,
+    /// Its start just installed the adapter: still missing, it says so.
+    adapter_installed: bool,
     /// #128: Arugula's own MCP token, when it goes by reference (a local
     /// Claude Code), to keep out of logs too.
     token: Option<String>,
@@ -903,6 +907,8 @@ impl Inner {
             worn: None,
             wearing: false,
             awaiting_shell: false,
+            installing: false,
+            adapter_installed: false,
             token: None,
             login: None,
             credential: None,
@@ -1211,6 +1217,23 @@ impl Inner {
                 }
             }
             "login" => self.login = e["login"].as_str().map(str::to_owned),
+            // Arugula #2426: its missing adapter installed by its start.
+            "installing" => {
+                self.status = Status::Starting;
+                self.error = None;
+                self.adapter = None;
+                self.t.note(format!("Installing {}'s adapter…", e["label"].as_str().unwrap_or("its agent")), at);
+            }
+            "installed" => self.t.note(
+                format!(
+                    "Installed {}'s adapter {}",
+                    e["label"].as_str().unwrap_or("its agent"),
+                    e["version"].as_str().unwrap_or_default()
+                )
+                .trim_end()
+                .to_owned(),
+                at,
+            ),
             // #1821: said once, and again only when it changes.
             "credential" => {
                 let c = e["credential"].as_str().map(str::to_owned);
@@ -2203,6 +2226,8 @@ impl Inner {
             "entries": entries,
         });
         state["queue"] = Value::Array(queue);
+        // Arugula #2426: installing its missing adapter before it starts.
+        state["installing"] = json!(self.installing);
         // M76: the recipe it wears, by name.
         state["recipe"] = json!(self.cfg.def.recipe);
         // #372: the issue it was started on, and the boards it is on.
@@ -2604,6 +2629,14 @@ impl Agent {
                     && let Some(a) = adapters::of(inner.cfg.def.agent)
                 {
                     let st = adapters::status(a, &self.ctx.home, &env);
+                    // Arugula #2426: a missing one is installed, as
+                    // `arugula setup` does, then it starts (once a start:
+                    // an install that left it missing says so).
+                    let installed = std::mem::take(&mut inner.adapter_installed);
+                    if st.state == adapters::State::Missing && !installed && inner.cfg.run_as.is_none() {
+                        let path = adapters::node_path(&self.ctx.home, &env);
+                        return self.install_adapter(inner, a, path);
+                    }
                     if !st.ok() {
                         // #520: Node installed since the shell was read is
                         // only in its rc files: read them again, so
@@ -2611,7 +2644,7 @@ impl Agent {
                         if matches!(st.state, adapters::State::NoNode { .. }) && self.ctx.sprite.is_none() {
                             self.ctx.shell_env.refresh();
                         }
-                        return self.failed_with(inner, st.why(), Some(st.json()));
+                        return self.failed_with(inner, cant_start(&st, None), Some(st.json()));
                     }
                 }
                 adapters::with_node_on_path(&mut env, &self.ctx.home);
@@ -2734,6 +2767,59 @@ impl Agent {
                 return;
             }
             agent.spawn(&mut g);
+            drop(g);
+            agent.changed();
+        });
+    }
+
+    /// Arugula #2426: install its missing adapter (`path`: the PATH, with
+    /// the Node it'd run on), the install `arugula setup` runs, then start
+    /// it; or say why it couldn't be.
+    fn install_adapter(&self, inner: &mut Inner, a: &'static adapters::Adapter, path: String) {
+        if inner.installing {
+            return;
+        }
+        inner.installing = true;
+        inner.note(json!({ "e": "installing", "label": a.label, "package": a.package }));
+        let agent = Agent { ctx: self.ctx.clone(), inner: self.inner.clone(), tx: self.tx.clone(), chat: self.chat };
+        crate::task::spawn_on(&self.ctx.rt, async move {
+            let home = agent.ctx.home.clone();
+            let env = vec![("PATH".to_owned(), path.clone())];
+            let _one = adapters::INSTALLING.lock().await;
+            // Another start, or `arugula setup`, may have installed it.
+            let (h, e) = (home.clone(), env.clone());
+            let there = crate::task::spawn_blocking(move || adapters::status(a, &h, &e).ok()).await.unwrap_or(false);
+            let done = if there { Ok(()) } else { adapters::install(a, &home, &path).await };
+            let st = crate::task::spawn_blocking(move || adapters::status(a, &home, &env)).await.ok();
+            let mut g = agent.inner.lock().unwrap();
+            g.installing = false;
+            if g.closing {
+                return;
+            }
+            match (done, st) {
+                (Ok(()), Some(st)) if st.ok() => {
+                    let version = match &st.state {
+                        adapters::State::Installed { version, .. } => version.clone(),
+                        _ => None,
+                    };
+                    if !there {
+                        g.note(json!({ "e": "installed", "label": a.label, "version": version }));
+                    }
+                    g.adapter_installed = true;
+                    agent.spawn(&mut g);
+                }
+                (done, st) => {
+                    let st = st.unwrap_or(adapters::Status {
+                        adapter: a,
+                        state: adapters::State::Missing,
+                        npm: a.npm(&adapters::shown_dir(&agent.ctx.home)),
+                        node_bin: None,
+                    });
+                    let failed = done.err().unwrap_or(adapters::InstallFailed::Npm("it isn't there after it".into()));
+                    let why = cant_start(&st, Some(&failed));
+                    agent.failed_with(&mut g, why, Some(st.json()));
+                }
+            }
             drop(g);
             agent.changed();
         });
@@ -2867,6 +2953,31 @@ fn auth_failed(e: &Value) -> bool {
     let m = e["message"].as_str().unwrap_or_default().to_lowercase();
     e["code"].as_i64() == Some(-32000)
         || ["authenticat", "/login", "oauth", "not logged in", "invalid api key"].iter().any(|w| m.contains(w))
+}
+
+/// Arugula #2426: why an agent whose adapter can't run doesn't start, in
+/// plain words with what to do: no Node it runs on, or (`failed`) the
+/// install its start ran didn't work.
+fn cant_start(st: &adapters::Status, failed: Option<&adapters::InstallFailed>) -> String {
+    let (label, kind) = (st.adapter.label, st.adapter.dir);
+    let node = "Install Node (nodejs.org, or `mise use -g node@22`), then start it again";
+    match (&st.state, failed) {
+        (adapters::State::NoNode { found: Some(v) }, _) => {
+            format!("{label} needs Node {}+ on this machine, which has {v}. {node}", adapters::NODE_MAJOR)
+        }
+        (adapters::State::NoNode { found: None }, _) => {
+            format!("{label} needs Node {}+ on this machine. {node}", adapters::NODE_MAJOR)
+        }
+        (_, Some(adapters::InstallFailed::NoNpm)) => {
+            format!("{label}'s adapter couldn't be installed: there's no npm next to this machine's Node. {node}")
+        }
+        (_, Some(f)) => format!(
+            "{label}'s adapter couldn't be installed ({}). Run `arugula setup {kind}` (or `{}`), then start it again",
+            f.said(),
+            st.npm
+        ),
+        _ => st.why(),
+    }
 }
 
 /// How to get a block whose adapter is missing going (#335), for its text

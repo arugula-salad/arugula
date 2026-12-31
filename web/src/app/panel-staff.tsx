@@ -50,10 +50,13 @@ import { Toggle } from "../shared/kit/field";
 interface ToolResult {
   isError?: boolean;
   content?: { type: string; text?: string }[];
+  /** start_agent's: whether its chief of staff leads, and why not (Arugula #2426). */
+  structuredContent?: { chief_of_staff?: { lead?: boolean; lead_why?: string } | null } | null;
 }
 
-/** Start the chief of staff on `host` in `project`, or say why it didn't. */
-async function startOn(fleet: Fleet, host: string, project: string): Promise<void> {
+/** Start the chief of staff on `host` in `project`, or say why it didn't:
+ * why it doesn't lead, when it started but doesn't (Arugula #2426). */
+async function startOn(fleet: Fleet, host: string, project: string): Promise<string | undefined> {
   const res = await fleet.request(host, "POST", "/api/mcp/call", {
     tool: "start_agent",
     arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "" },
@@ -62,6 +65,9 @@ async function startOn(fleet: Fleet, host: string, project: string): Promise<voi
   const v = await res.json<ToolResult & { error?: string }>().catch(() => null);
   if (!res.ok || !v) throw new Error(v?.error ?? `${shortHost(host)} didn't start it (${res.status})`);
   if (v.isError) throw new Error((v.content ?? []).map((c) => c.text ?? "").join(" ").trim() || "it didn't start");
+  const chief = v.structuredContent?.chief_of_staff;
+  if (chief?.lead === false) return `Your chief of staff started on ${shortHost(host)}, but couldn't lead this room${chief.lead_why ? ` (${chief.lead_why})` : ""}. It tries again on its first turn; if nothing leads by then, press Start again.`;
+  return undefined;
 }
 
 /** How long after a start from this page its room's lead may still be on
@@ -77,10 +83,15 @@ const startedAt = new Map<string, number>();
  * grant announced in the staff room lists the room before start_agent
  * answers, and the tab is the room's by the time it fails (#2419). */
 const failedWhy = new Map<string, string>();
+/** Why the chief of staff this page started doesn't lead (Arugula #2426),
+ * said once its grace is over and nothing leads. */
+const unledWhy = new Map<string, string>();
 const startsHeard = new Set<() => void>();
 
 /** A start begun (Infinity), done (now) or failed (null, with why). */
-function markStart(project: string, at: number | null, why?: string) {
+function markStart(project: string, at: number | null, why?: string, unled?: string) {
+  if (unled) unledWhy.set(project, unled);
+  else unledWhy.delete(project);
   if (at === null) startedAt.delete(project);
   else startedAt.set(project, at);
   if (why) failedWhy.set(project, why);
@@ -91,8 +102,8 @@ function markStart(project: string, at: number | null, why?: string) {
 /** Hear this page's starts begin, end and fail. */
 export const subscribeStarts = (fn: () => void): (() => void) => (startsHeard.add(fn), () => void startsHeard.delete(fn));
 
-/** Why this page's last start of `project`'s chief of staff failed, until the next begins. */
-export const startFailed = (project: string): string | undefined => failedWhy.get(project);
+/** Why this page's last start of `project`'s chief of staff failed, or why the one it started doesn't lead (Arugula #2426), until the next begins. */
+export const startFailed = (project: string): string | undefined => failedWhy.get(project) ?? unledWhy.get(project);
 
 /** Whether this page is starting `project`'s chief of staff, or started it within the grace. */
 export const justStarted = (project: string, now = Date.now()): boolean => now - (startedAt.get(project) ?? -Infinity) < LEAD_GRACE_MS;
@@ -167,13 +178,14 @@ function useStaffStart(project: string, fleet: Fleet, hostedIn: (id: string | un
         if (missing.length) return setStep({ at: "grant", spot, grants: missing });
       }
       markStart(project, Infinity);
+      let unled: string | undefined;
       try {
-        await startOn(fleet, spot.name, project);
+        unled = await startOn(fleet, spot.name, project);
       } catch (e) {
         markStart(project, null, (e as Error).message);
         throw e;
       }
-      markStart(project, Date.now());
+      markStart(project, Date.now(), undefined, unled);
       // The hub's staff room, with its lead: the tab becomes it, and its head
       // says "none" if the lead didn't take (its first turn tries again).
       await chat.staffRoom(project);

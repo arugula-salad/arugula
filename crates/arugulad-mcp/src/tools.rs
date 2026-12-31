@@ -185,6 +185,17 @@ fn character_of_start(a: &StartAgentArgs) -> Result<Option<&'static arugula_prot
 /// replaces is closed all the same (Arugula #1501).
 const CHIEF_START: Duration = Duration::from_secs(60);
 
+/// Arugula #2426: why a chief of staff's block didn't start, in plain words
+/// for the tab: its block's error, less "the agent couldn't start: ", and
+/// a `claude` its agent ran that isn't on this machine said as #2080 says it.
+fn chief_why(why: &str) -> String {
+    if why.contains("claude: command not found") || why.contains("claude: not found") {
+        return "Claude Code isn't installed on this machine. Install it with `curl -fsSL https://claude.ai/install.sh | bash`, then start it again".into();
+    }
+    let why = why.strip_prefix("the agent couldn't start: ").unwrap_or(why);
+    why.trim_end_matches('.').to_owned()
+}
+
 /// Who led the staff room before a chief of staff was started (Arugula
 /// #1340), and what becomes of it.
 enum Before {
@@ -4086,10 +4097,13 @@ impl ToolCall<'_, '_> {
                 true => String::new(),
                 false => {
                     let panes: Vec<String> = olds.iter().map(|p| format!("%{p}")).collect();
-                    format!("; {} still runs and leads", panes.join(", "))
+                    format!(" The one in {} still runs and leads.", panes.join(", "))
                 }
             };
-            return Err(format!("the chief of staff in %{block} couldn't start ({why}), so it's closed{kept}"));
+            return Err(format!(
+                "Your chief of staff couldn't start: {}. Its block (%{block}) is closed.{kept}",
+                chief_why(&why)
+            ));
         }
         let mut tail =
             owned.as_ref().map(|w| format!(", in worktree {} (branch {})", w.path, w.branch)).unwrap_or_default();
@@ -4183,11 +4197,14 @@ impl ToolCall<'_, '_> {
             None => crate::mcp::registry::lead_staff(self.app, &project.id, &session, conversation.as_deref()).await,
         };
         let place = chief_place(project);
-        let (lead, said) = match led {
-            Ok(_) => (true, format!("It leads your person's staff room in {place}: their posts there are its prompts")),
+        let (lead, said, lead_why) = match led {
+            Ok(_) => {
+                (true, format!("It leads your person's staff room in {place}: their posts there are its prompts"), None)
+            }
             Err(e) => (
                 false,
                 format!("It doesn't lead your person's staff room in {place} ({e}): it tries again on its first turn"),
+                Some(e.to_string()),
             ),
         };
         let mut said = match &moved_from {
@@ -4226,6 +4243,7 @@ impl ToolCall<'_, '_> {
             session,
             lead,
             said,
+            lead_why,
             moved_from,
             closed,
             missing_grants: vec![],
@@ -4372,6 +4390,11 @@ impl ToolCall<'_, '_> {
                     return Err(state["error"].as_str().unwrap_or("the agent stopped").to_owned());
                 }
                 Some("starting") if Instant::now() < deadline => {}
+                // Arugula #2426: installing its adapter, which may take
+                // npm's while: it's waited for, up to npm's timeout.
+                Some("starting")
+                    if state["installing"] == true
+                        && Instant::now() < deadline + arugulad_base::agent::adapters::NPM_TIMEOUT => {}
                 _ => return Ok(()),
             }
             tokio::time::sleep(Duration::from_millis(100)).await;

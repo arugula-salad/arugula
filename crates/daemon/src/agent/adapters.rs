@@ -279,6 +279,57 @@ fn npm_install_in(a: &Adapter, home: &Path, path: &str, x: &Exe) -> Option<Comma
     Some(cmd)
 }
 
+/// How long an install may take (npm fetching a few MB, or a slow network).
+pub const NPM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+/// One install at a time: `arugula setup`'s and an agent block's start
+/// (Arugula #2426).
+pub static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Why [`install`] didn't install it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InstallFailed {
+    /// No npm on the PATH it runs with.
+    NoNpm,
+    TimedOut,
+    /// npm didn't run.
+    Spawn(String),
+    /// npm failed: the last lines it said, if any.
+    Npm(String),
+}
+
+impl InstallFailed {
+    /// What happened, in a few words (no fix: the caller's).
+    pub fn said(&self) -> String {
+        match self {
+            Self::NoNpm => "there's no npm next to this machine's Node".into(),
+            Self::TimedOut => format!("npm didn't finish in {} s", NPM_TIMEOUT.as_secs()),
+            Self::Spawn(e) => format!("npm: {e}"),
+            Self::Npm(tail) if tail.is_empty() => "npm install failed: it didn't say why".into(),
+            Self::Npm(tail) => format!("npm install failed: {tail}"),
+        }
+    }
+}
+
+/// The install, waited for: `npm_install` with `path` (`node_path`), under
+/// the caller's hold of [`INSTALLING`]. The one `arugula setup` runs, and
+/// an agent block's start when its adapter is missing (Arugula #2426).
+pub async fn install(a: &'static Adapter, home: &Path, path: &str) -> Result<(), InstallFailed> {
+    let cmd = npm_install(a, home, path).ok_or(InstallFailed::NoNpm)?;
+    let mut cmd = tokio::process::Command::from(cmd);
+    cmd.kill_on_drop(true);
+    tracing::info!(adapter = a.package, "installing an agent's adapter (#335)");
+    match tokio::time::timeout(NPM_TIMEOUT, cmd.output()).await {
+        Err(_) => Err(InstallFailed::TimedOut),
+        Ok(Err(e)) => Err(InstallFailed::Spawn(e.to_string())),
+        Ok(Ok(o)) if !o.status.success() => {
+            let said = String::from_utf8_lossy(&o.stderr);
+            let tail: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+            Err(InstallFailed::Npm(tail[tail.len().saturating_sub(4)..].join("\n")))
+        }
+        Ok(Ok(_)) => Ok(()),
+    }
+}
+
 /// What an *Install* pane runs: the shown command, but into the real
 /// directory and with the Node we found first on PATH. `ARUGULA_NPM`
 /// replaces npm (the browser tests' stand-in). Windows: for PowerShell,
