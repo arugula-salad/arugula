@@ -3,7 +3,7 @@
   "commit": "82593a43d79b65b05b7fc1890c47161f972a2f54",
   "branch": "main",
   "state": "pending",
-  "at": "2026-12-31T11:59:30Z",
+  "at": "2026-12-31T12:00:28Z",
   "phases": {
     "lint": {
       "verdict": "pending",
@@ -18,46 +18,118 @@
         {
           "name": "changes",
           "id": 163971775545,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163971775545"
         },
         {
           "name": "suite-changed",
           "id": 163971775561,
-          "conclusion": null,
+          "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455413/job/163971775561"
         }
       ]
     },
     "build": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "build",
+          "id": 163972581632,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972581632"
+        },
+        {
+          "name": "static",
+          "id": 163972582603,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972582603"
+        },
+        {
+          "name": "clippy",
+          "id": 163972582132,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972582132"
+        }
+      ]
     },
     "test": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "test",
+          "id": 163972581621,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972581621"
+        },
+        {
+          "name": "test-2",
+          "id": 163972581735,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972581735"
+        }
+      ]
     },
     "e2e": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "e2e",
+          "id": 163972583388,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972583388"
+        },
+        {
+          "name": "e2e-image",
+          "id": 163972582565,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972582565"
+        }
+      ]
     },
     "claims": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "desktop-xvfb",
+          "id": 163972581521,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972581521"
+        }
+      ]
     },
     "macos": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "macos (test)",
+          "id": 163972581486,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455402/job/163972581486"
+        }
+      ]
     },
     "windows": {
-      "verdict": "pending",
+      "verdict": "pass",
       "build": "newest",
-      "runs": []
+      "runs": [
+        {
+          "name": "workspace",
+          "id": 163972483762,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455413/job/163972483762"
+        },
+        {
+          "name": "workspace-clippy",
+          "id": 163972484107,
+          "conclusion": "skipped",
+          "url": "https://github.com/arugula-salad/arugula/actions/runs/52960455413/job/163972484107"
+        }
+      ]
     },
     "windows-desktop": {
       "verdict": "pass",
