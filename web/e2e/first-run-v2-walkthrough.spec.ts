@@ -5,7 +5,8 @@
 // app) and the first conversation already moved into the panel (#2451's
 // `firstrun.v2.handed`), the full app opens with a card an area, pointing
 // at each; Skip or Done keeps `firstrun.v2.walked`, and a reload shows none.
-// With the switch off there's no card.
+// With the switch off there's no card. The move itself, then the walk, is
+// first-run-v2-chief.spec.ts's.
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { reset } from "./helpers";
@@ -81,19 +82,6 @@ test("switch on: Skip ends it at once, for good (Arugula #2453)", async ({ page 
 
   await page.reload();
   await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(2000);
-  await expect(card(page)).toHaveCount(0);
-});
-
-test("switch on, the first conversation not moved yet: no walkthrough (Arugula #2453)", async ({ page }) => {
-  await page.addInitScript(() => {
-    if (!sessionStorage.getItem("walk-unhanded")) {
-      sessionStorage.setItem("walk-unhanded", "1");
-      sessionStorage.setItem("walk-seeded", "1");
-      localStorage.setItem("arugula.seen", "{}");
-    }
-  });
-  await open(page, true);
   await page.waitForTimeout(2000);
   await expect(card(page)).toHaveCount(0);
 });

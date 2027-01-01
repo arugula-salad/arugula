@@ -15,6 +15,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Button } from "../shared/kit/button";
 import { Surface } from "../shared/kit/surface";
 import { firstRunV2 } from "../shared/first-run";
+import { handedOver } from "../shared/first-run-move";
 import { pref, seenReady, setPref, subscribeSeen } from "../shared/seen";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { useRoute } from "./router";
@@ -40,12 +41,6 @@ export const STEPS: Step[] = [
   { key: "phone", title: "On your phone", body: "Sign in at app.arugula.io on your phone to see your work and answer your agents when you're away from this computer." },
 ];
 
-/** #2451's pref: the first conversation has moved into the panel
- * (`HANDED` in shared/first-run-move.ts, PR #3728). The full app can draw
- * before the move (the personal project not listed yet), so the walk waits
- * for it. */
-const HANDED = "firstrun.v2.handed";
-
 /** How long the full app settles (the move's view transition, the Overview's
  * first load) before the walk begins. */
 const SETTLE_MS = 800;
@@ -64,14 +59,16 @@ function WalkthroughOn() {
   const phone = usePhone();
   const r = useRoute();
   const [tries, redraw] = useState(0);
-  const done = !seenReady() || pref(WALKED) != null || pref(HANDED) == null;
+  // After the move (#2451): the full app can draw before it, while the
+  // personal project isn't listed yet.
+  const done = !seenReady() || pref(WALKED) != null || !handedOver();
   // It begins on the Overview, once the full app is there around its panel.
   const begins = !walk && !done && !phone && r.page === "project";
   useEffect(() => {
     if (!begins) return;
     const t = setTimeout(() => {
       // Not there yet (still loading): look again.
-      if (walk || pref(WALKED) != null || pref(HANDED) == null || !document.querySelector("[data-overview]") || !document.querySelector("[data-rail]")) return redraw((n) => n + 1);
+      if (walk || pref(WALKED) != null || !handedOver() || !document.querySelector("[data-overview]") || !document.querySelector("[data-rail]")) return redraw((n) => n + 1);
       // The steps whose area is there now: Your work lists something only
       // on a machine with conversations.
       walk = { steps: STEPS.filter((s) => !s.at || document.querySelector(s.at)), at: 0 };
