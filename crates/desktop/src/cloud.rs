@@ -448,11 +448,14 @@ pub fn page_platform() -> &'static str {
 /// Script for every page in the app's windows: the name control's page
 /// gives this device, whether the app is signed in to the machine's control
 /// (`signed_in`: the daemon's page offers signing in when it isn't, #1580),
-/// no passkey button where passkeys can't work (`passkeys_on`), and window
-/// dragging (`DRAG_SCRIPT`).
+/// whether First run v2's switch is on (`firstRunV2`, Arugula #2448: said
+/// only when it is, so the script is as before while it's off), no passkey
+/// button where passkeys can't work (`passkeys_on`), and window dragging
+/// (`DRAG_SCRIPT`).
 pub fn init_script(signed_in: bool) -> String {
     let control = control().unwrap_or_default();
     let hide = !passkeys_on(&control);
+    let v2 = if crate::first_run_v2() { ", firstRunV2: true" } else { "" };
     // Debug builds only: a test's script for the page, to drive the window
     // where nothing else can.
     #[cfg(debug_assertions)]
@@ -461,7 +464,7 @@ pub fn init_script(signed_in: bool) -> String {
     #[cfg(not(debug_assertions))]
     let test = String::new();
     let s = format!(
-        "window.__arugulaApp = {{ name: {}, platform: {:?}, signedIn: {signed_in} }};\n\
+        "window.__arugulaApp = {{ name: {}, platform: {:?}, signedIn: {signed_in}{v2} }};\n\
          if ({hide} && {control:?} && location.origin === new URL({control:?}).origin) {{\n\
            addEventListener('DOMContentLoaded', () => {{\n\
              const s = document.createElement('style');\n\

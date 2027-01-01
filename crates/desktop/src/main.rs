@@ -113,8 +113,9 @@
 //!   `arugula:getting-started` events the app sends a page already open. The other way, the page reads
 //!   `window.__arugulaApp` and uses the app's window permissions
 //!   (capabilities/default.json).
-//! - **The local files**: the state directory's `listen` (the address) and
-//!   `local-token`, and `control.json`'s `cert.device` (this machine on
+//! - **The local files**: the state directory's `listen` (the address),
+//!   `local-token` and `first-run-v2` (First run v2's switch, which the app
+//!   reads itself and tells its pages, Arugula #2448), and `control.json`'s `cert.device` (this machine on
 //!   control, so a relayed copy of its own pane's notification isn't shown
 //!   twice, `notices.rs`).
 //! - **The service install**: `arugulad install`, which copies itself to
@@ -1242,6 +1243,17 @@ fn daemon_status() -> String {
 struct Setup {
     first: bool,
     os: &'static str,
+    /// First run v2 is on (Arugula #2448, `first_run_v2`): Next goes to the
+    /// new first run, which the daemon's page draws, not to Your work.
+    v2: bool,
+}
+
+/// Whether First run v2's switch is on here (`arugula_proto::first_run`),
+/// read from the state dir: the setup page asks before there's a daemon,
+/// and a rehearsal's state dir may hold only it. Every page in the app's
+/// windows hears it as `__arugulaApp.firstRunV2` (`cloud::init_script`).
+fn first_run_v2() -> bool {
+    state_dirs().iter().any(|d| arugula_proto::first_run::v2(d))
 }
 
 #[tauri::command]
@@ -1253,7 +1265,11 @@ fn setup() -> Setup {
     let agent = service::registered();
     #[cfg(not(target_os = "macos"))]
     let agent = false;
-    Setup { first: installed(&DAEMON).is_none() && bundled("arugulad").is_some() && !agent, os: std::env::consts::OS }
+    Setup {
+        first: installed(&DAEMON).is_none() && bundled("arugulad").is_some() && !agent,
+        os: std::env::consts::OS,
+        v2: first_run_v2(),
+    }
 }
 
 /// Start or install the daemon, then go to the window's home, unless
@@ -2056,6 +2072,13 @@ mod tests {
         std::fs::write(base.join("arugula/listen"), "127.0.0.1:2").unwrap();
         assert_eq!(super::state_file("listen"), Some(base.join("arugula/listen")));
         assert_eq!(super::state_file("local-token"), None);
+        // First run v2's switch (Arugula #2448): off, the pages' script is
+        // as it was; its file in either state dir turns it on for them.
+        assert!(!super::first_run_v2());
+        assert!(!super::cloud::init_script(false).contains("firstRunV2"));
+        std::fs::write(base.join("illogical").join(arugula_proto::first_run::FILE), "").unwrap();
+        assert!(super::first_run_v2());
+        assert!(super::cloud::init_script(false).contains("signedIn: false, firstRunV2: true };"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

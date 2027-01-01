@@ -20,8 +20,9 @@ import { dockBadge } from "./chat/unread.ts";
 /** `signedIn`: whether the app is signed in to the machine's control
  * (#1580); absent from apps before it. `platform`: "windows" since DK5
  * (#386), where WebView2 has passkeys; apps before it said "linux" there,
- * whose WebKitGTK window has none. */
-type AppInfo = { name?: string; platform?: "macos" | "linux" | "windows"; signedIn?: boolean };
+ * whose WebKitGTK window has none. `firstRunV2`: First run v2's switch is
+ * on (Arugula #2448, `shared/first-run.ts`); absent while it's off. */
+type AppInfo = { name?: string; platform?: "macos" | "linux" | "windows"; signedIn?: boolean; firstRunV2?: boolean };
 
 export function desktopApp(): AppInfo | null {
   return (globalThis as { __arugulaApp?: AppInfo }).__arugulaApp ?? null;
