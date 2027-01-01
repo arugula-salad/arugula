@@ -4,17 +4,18 @@
 // ready it moves into the Overview's panel, for good: the account's pref
 // `firstrun.v2.handed` (./seen.ts) keeps that it did.
 //
-// Ready (agreed with #2452's recipe, recipes/cos-first-run.md): a message
-// of the chief of staff's in its staff room that says `READY` (the web
-// doesn't get a message's `signal`, and chat draws no Markdown links), or
-// the person's own "Open the full app".
+// Ready (agreed with #2452's recipe, recipes/cos-first-run.md): the chief
+// of staff's post in its staff room with `post_thread`'s signal
+// `first_run_ready`, which control gives the page on the message
+// (`ChatMessage.signal`), or the person's own "Open the full app".
 
+import type { ChatMessage } from "./proto";
 import { pref, setPref } from "./seen";
 
 /** The account's pref that says the first conversation has moved to the panel. */
 export const HANDED = "firstrun.v2.handed";
-/** What the chief of staff says when the full app is ready. */
-export const READY = "the full app is ready";
+/** The signal the chief of staff's post carries when the full app is ready. */
+export const READY = "first_run_ready";
 
 /** Whether the first conversation has moved to the panel on this account. */
 export const handedOver = () => !!pref(HANDED);
@@ -22,8 +23,8 @@ export const handedOver = () => !!pref(HANDED);
 /** It has: the full app from now on. */
 export const handOver = () => setPref(HANDED, Date.now());
 
-/** Whether a message's text says the full app is ready. */
-export const saysReady = (text: string) => text.toLowerCase().includes(READY);
+/** Whether a message says the full app is ready: an agent's, with its signal. */
+export const saysReady = (m: ChatMessage) => !!m.agent && !m.deleted && m.signal === READY;
 
 /** The view transition's name for the conversation, in the window and then in the panel. */
 export const MOVES_AS = "chief-of-staff";

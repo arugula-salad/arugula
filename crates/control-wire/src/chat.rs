@@ -1482,6 +1482,12 @@ pub struct ChatMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub reached: Option<ChatReached>,
+    /// The slug its poster gave it for watchers ([`signal_check`]'s,
+    /// Arugula #1538), such as `first_run_ready`, which a page acts on too
+    /// (Arugula #2451). `None` for a message posted without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub signal: Option<String>,
 }
 
 /// One attached file, as the reader sees it. `url` is control's, for the

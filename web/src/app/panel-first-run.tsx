@@ -1,8 +1,8 @@
 // First run v2's first conversation (Arugula #2451): the chief of staff's
 // chat, as the agent panel's Chat draws it (./panel.tsx), filling the
 // window, with nowhere else to go: no rail, no bar, no settings. Its ready
-// line (a message of the chief of staff's that says shared/first-run-move.ts'
-// `READY`) or the person's "Open the full app" is `onReady`: the page moves it into the Overview's panel, around which
+// post (its signal, shared/first-run-move.ts' `READY`) or the person's
+// "Open the full app", small under the chat, is `onReady`: the page moves it into the Overview's panel, around which
 // the full app appears (platform/page.tsx).
 
 import type { ComponentChildren } from "preact";
@@ -10,7 +10,6 @@ import { useEffect, useState } from "preact/hooks";
 import { chat } from "../shared/chat-store";
 import { MOVES_AS, saysReady } from "../shared/first-run-move";
 import { Avatar } from "../shared/kit/avatar";
-import { Button } from "../shared/kit/button";
 import { StateMark } from "../shared/kit/state-mark";
 import { Surface } from "../shared/kit/surface";
 import { useSubscribe } from "../shared/ui/hooks";
@@ -19,7 +18,7 @@ import { boot } from "./machine-page";
 import { useChiefTab } from "./panel";
 import type { AppSession } from "./session";
 
-/** How long the ready line stays in the window before the conversation moves. */
+/** How long the ready post stays in the window before the conversation moves. */
 const READ_MS = 1200;
 
 interface Props {
@@ -41,10 +40,8 @@ export function FirstRunPlace(props: Props & { session: AppSession | null }) {
         <FirstRunChief {...props} fleet={b.machines.fleet} />
       ) : (
         <>
-          <header class="k-panel-head">
-            <Done onReady={props.onReady} />
-          </header>
           <p class="k-panel-body dim">Reaching your chief of staff…</p>
+          <Done onReady={props.onReady} />
         </>
       )}
     </FirstRunFrame>
@@ -69,11 +66,13 @@ function FirstRunFrame({ children }: { children: ComponentChildren }) {
   );
 }
 
-/** The person's own way on, whatever the chief of staff has said. */
+/** The person's own way on, whatever the chief of staff has said: small, under the chat. */
 const Done = ({ onReady }: { onReady: () => void }) => (
-  <Button style="margin-left: auto" data-first-run-ready onClick={onReady}>
-    Open the full app
-  </Button>
+  <div class="k-panel-foot" style="display: flex; justify-content: flex-end">
+    <button type="button" class="link m-meta" data-first-run-ready onClick={onReady}>
+      Open the full app
+    </button>
+  </div>
 );
 
 function FirstRunChief({ project, fleet, session, onReady }: Props & { fleet: Fleet; session: AppSession | null }) {
@@ -81,7 +80,7 @@ function FirstRunChief({ project, fleet, session, onReady }: Props & { fleet: Fl
   useSubscribe((fn) => chat.subscribe(fn));
   const r = chief.room;
   // The chief of staff says the full app is ready (#2452's recipe).
-  const ready = !!r && !!chat.messages(r.id)?.list.some((m) => m.agent && !m.deleted && saysReady(m.text));
+  const ready = !!r && !!chat.messages(r.id)?.list.some(saysReady);
   useEffect(() => {
     if (!ready) return;
     const t = setTimeout(onReady, READ_MS);
@@ -101,12 +100,12 @@ function FirstRunChief({ project, fleet, session, onReady }: Props & { fleet: Fl
             ))}
           </span>
         </div>
-        <Done onReady={onReady} />
       </header>
       {chief.lede && <div class="k-panel-lede">{chief.lede}</div>}
       <div class={r ? "k-panel-body is-flush" : "k-panel-body"} data-panel-body>
         {chief.body}
       </div>
+      <Done onReady={onReady} />
     </>
   );
 }

@@ -13,8 +13,10 @@ import { P, serve } from "./overview-fixture";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-// #2452's ready message (recipes/cos-first-run.md).
-const READY = "You're set up. The full app is ready, and I'm in the sidebar whenever you need me.\nAll set: your board is up and your repo is linked.";
+// #2452's ready post (recipes/cos-first-run.md), with its signal.
+const READY = { text: "You're set up. The full app is ready, and I'm in the sidebar whenever you need me.\nAll set: your board is up and your repo is linked.", signal: "first_run_ready" };
+// The same words with no signal: a chief of staff that paraphrases, or says it early, moves nothing.
+const WORDS = { text: READY.text };
 
 /** The app at the reader's personal project, the switch `on` or off. */
 async function open(page: Page, on: boolean) {
@@ -41,8 +43,8 @@ async function staffRoom(page: Page) {
   await page.waitForFunction(() => (window as unknown as { __chat?: { on: boolean | null } }).__chat?.on === false);
   await page.evaluate(() => {
     const room = { id: "dm_cos", kind: "dm", team: null, name: "Chief of staff", machine: null, machine_name: null, target: null, project: "personal", with: null, others: [], private: false, last: 1, read: 1, unread: 0, mentions: 0, wants: 0, muted: false, level: "all", level_own: false, archived: false, writable: true, topic: "", description: "", pins: 0, topic_writable: true, staff: true, lead: { machine: "m_geek", machine_name: "geek", session: "Chief of staff" } };
-    const msg = (seq: number, text: string) => ({ seq, at: Date.now(), author: "acct_a", name: "Sam's agent on geek", text, quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: { machine: "m_geek", machine_name: "geek" }, reactions: [], files: [], pinned: false });
-    const w = window as unknown as { __said: unknown[]; __say(text: string): void };
+    const msg = (seq: number, text: string, more = {}) => ({ seq, at: Date.now(), author: "acct_a", name: "Sam's agent on geek", text, quote: null, pane: null, mentions: [], edited: null, deleted: null, imported: null, agent: { machine: "m_geek", machine_name: "geek" }, reactions: [], files: [], pinned: false, ...more });
+    const w = window as unknown as { __said: unknown[]; __say(m: { text: string; signal?: string }): void };
     w.__said = [msg(1, "Hi, I'm your chief of staff. What are you working on?")];
     const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
     const before = window.fetch;
@@ -55,8 +57,8 @@ async function staffRoom(page: Page) {
       return before(input, init);
     };
     const c = (window as unknown as { __chat: { on: boolean | null; rooms: unknown[]; emit(): void; heard(ev: unknown): void } }).__chat;
-    w.__say = (text) => {
-      w.__said.push(msg(w.__said.length + 1, text));
+    w.__say = ({ text, signal }) => {
+      w.__said.push(msg(w.__said.length + 1, text, signal ? { signal } : {}));
       c.heard({ type: "message", room: "dm_cos", seq: w.__said.length });
     };
     c.on = true;
@@ -94,8 +96,13 @@ test("switch on: the first conversation fills the window, then moves into the pa
   await page.keyboard.press("ControlOrMeta+k");
   await expect(page.locator("[data-goto]")).toHaveCount(0);
 
-  await page.evaluate((t) => (window as unknown as { __say(text: string): void }).__say(t), READY);
-  await expect(whole(page).locator('[data-ov-staff="dm_cos"]')).toContainText("All set");
+  // Words alone aren't the signal.
+  await page.evaluate((t) => (window as unknown as { __say(m: unknown): void }).__say(t), WORDS);
+  await expect(whole(page).locator('[data-ov-staff="dm_cos"]')).toContainText("The full app is ready");
+  await page.waitForTimeout(2000);
+  await expect(whole(page)).toBeVisible();
+
+  await page.evaluate((t) => (window as unknown as { __say(m: unknown): void }).__say(t), READY);
   await inThePanel(page);
   await expect(panel(page)).toContainText("All set");
   await expect(page).toHaveURL(new RegExp(`/p/${P}`));
@@ -121,7 +128,7 @@ test("switch off: the app opens as today, on the Overview with its rail and pane
   await expect(page.locator("[data-platform-bar]").first()).toBeVisible();
   await expect(panel(page).locator('[data-ov-staff="dm_cos"]')).toContainText("What are you working on?");
   // The chief of staff's ready line changes nothing.
-  await page.evaluate((t) => (window as unknown as { __say(text: string): void }).__say(t), READY);
+  await page.evaluate((t) => (window as unknown as { __say(m: unknown): void }).__say(t), READY);
   await expect(panel(page)).toContainText("All set");
   await expect(whole(page)).toHaveCount(0);
 });
