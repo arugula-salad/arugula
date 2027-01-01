@@ -18,20 +18,21 @@ const READY = { text: "You're set up. The full app is ready, and I'm in the side
 // The same words with no signal: a chief of staff that paraphrases, or says it early, moves nothing.
 const WORDS = { text: READY.text };
 
-/** The app at the reader's personal project, the switch `on` or off. */
-async function open(page: Page, on: boolean) {
+/** The app at the reader's personal project, the switch `on` or off;
+ * `late`: a new account's, whose project isn't listed yet. */
+async function open(page: Page, on: boolean, late = false) {
   await reset(page);
   await serve(page);
   const body = await fixturePage("./app-frame-page.tsx", { appLast: true });
   await page.route(new RegExp(`/p/${P}`), (r) => r.fulfill({ contentType: "text/html", body }));
   await page.addInitScript(
-    ({ P, on }) => {
+    ({ P, on, late }) => {
       const w = window as unknown as { __projectList: unknown[]; __inbox: unknown[] };
-      w.__projectList = [{ id: P, name: "Default", owner: { kind: "personal" }, team: null }];
+      w.__projectList = late ? [] : [{ id: P, name: "Default", owner: { kind: "personal" }, team: null }];
       w.__inbox = [];
       if (on) Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", signedIn: true, firstRunV2: true } });
     },
-    { P, on },
+    { P, on, late },
   );
   await page.goto(`/p/${P}`);
   await staffRoom(page);
@@ -119,6 +120,18 @@ test("switch on: the person's own Open the full app moves it (Arugula #2451)", a
   await fillsTheWindow(page);
   await whole(page).locator("[data-first-run-ready]").click();
   await inThePanel(page);
+});
+
+test("switch on: a new account's project listed late holds the window, no full app, until it's there (Arugula #2451)", async ({ page }) => {
+  await open(page, true, true);
+  const hold = page.locator("[data-first-run-hold]");
+  await expect(hold).toContainText("Getting your chief of staff ready");
+  await expect(rail(page)).toHaveCount(0);
+  await expect(page.locator("[data-overview]")).toHaveCount(0);
+  await expect(page.locator("[data-platform-bar]")).toHaveCount(0);
+  await page.evaluate((P) => void ((window as unknown as { __projectList: unknown[] }).__projectList = [{ id: P, name: "Default", owner: { kind: "personal" }, team: null }]), P);
+  await fillsTheWindow(page);
+  await expect(hold).toHaveCount(0);
 });
 
 test("switch off: the app opens as today, on the Overview with its rail and panel (Arugula #2451)", async ({ page }) => {

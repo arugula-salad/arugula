@@ -73,10 +73,10 @@ export function PlatformPage() {
         <PageGuard at="design">
           <DesignPage />
         </PageGuard>
-      ) : first === WAIT ? (
+      ) : first === WAIT || first === HOLD ? (
         // No rail while it might be the first conversation's window.
-        <div class="platform" data-platform>
-          <p class="platform-section dim">Loading…</p>
+        <div class="platform" data-platform data-first-run-hold={first === HOLD ? "" : undefined}>
+          <p class="platform-section dim">{first === HOLD ? "Getting your chief of staff ready…" : "Loading…"}</p>
         </div>
       ) : first && FirstRun ? (
         <FirstRun project={first} onReady={() => toPanel(first)} />
@@ -99,13 +99,21 @@ export function PlatformPage() {
 
 /** `useFirstRun`'s answer until the account's prefs say whether the first conversation has moved. */
 const WAIT = "wait";
+/** Its answer while the account's personal project isn't listed yet: a new
+ * account's, in its first seconds. */
+const HOLD = "hold";
+/** How often the projects are asked again while it holds. */
+const HOLD_READ_MS = 2_000;
+/** How long it holds before the full app is ready anyway, for good. */
+const HOLD_MS = 60_000;
 
 /** First run v2 (Arugula #2451): the personal project whose chief of
  * staff's first conversation fills the window, while the switch is on
  * (#2448), the page draws one (`FirstRun`) and it hasn't moved to the
- * panel yet; `WAIT` until the prefs say; else null, today's page. The
- * switch is fixed for the window's life, so with it off this reads nothing
- * and the page is today's, and its hooks are called or not for good. */
+ * panel yet; `WAIT` until the prefs say; `HOLD` while the personal project
+ * isn't listed yet; else null, today's page. The switch is fixed for the
+ * window's life, so with it off this reads nothing and the page is today's,
+ * and its hooks are called or not for good. */
 function useFirstRun(): string | null {
   const { FirstRun } = usePlatformApi();
   return FirstRun && firstRunV2() ? useFirstRunOn() : null;
@@ -114,10 +122,29 @@ function useFirstRun(): string | null {
 function useFirstRunOn(): string | null {
   useSubscribe((fn) => session.subscribe(fn));
   useSubscribe(subscribeSeen);
-  const home = session.state === "ready" ? session.projects.find((p) => ownerKey(p) === PERSONAL)?.id : undefined;
-  if (!home) return null;
+  // Routed loads the session, and isn't drawn while this waits for it.
+  useEffect(() => void (session.state === null && session.load()), []);
+  const ready = session.state === "ready";
+  const home = ready ? session.projects.find((p) => ownerKey(p) === PERSONAL)?.id : undefined;
+  // A new account's project comes a moment after it (Arugula #2451): the
+  // window holds, with nowhere else to go, asking again, until it's listed,
+  // or gives the full app after a minute.
+  const holding = ready && seenReady() && !handedOver() && !home;
+  useEffect(() => {
+    if (!holding) return;
+    const read = setInterval(() => void session.load(), HOLD_READ_MS);
+    const enough = setTimeout(handOver, HOLD_MS);
+    return () => {
+      clearInterval(read);
+      clearTimeout(enough);
+    };
+  }, [holding]);
+  // Loading the session draws no rail either; signed out, or an error, is today's page.
+  if (session.state === null) return WAIT;
+  if (!ready) return null;
   if (!seenReady()) return WAIT;
-  return handedOver() ? null : home;
+  if (handedOver()) return null;
+  return home ?? HOLD;
 }
 
 /** The first conversation moves into `project`'s Overview's panel, and the
@@ -385,6 +412,8 @@ let reopening = loadedAt === "/";
  * the list stays. */
 function useWhereIWas(r: Route) {
   useSubscribe(subscribeSeen);
+  // Routed loads the session, and isn't drawn while this waits for it.
+  useEffect(() => void (session.state === null && session.load()), []);
   const ready = session.state === "ready";
   const path = location.pathname + location.search;
   useEffect(() => {
