@@ -172,7 +172,7 @@ fn cos_first_run_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("698155022b6b69252c22b69f9cb572aec7c8efdbf5bf5a0fdb12fa3384bc2a34 55614",)
+        ("698155022b6b69252c22b69f9cb572aec7c8efdbf5bf5a0fdb12fa3384bc2a34", 55614)
     );
 }
 
