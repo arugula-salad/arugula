@@ -109,6 +109,23 @@ type Place = { top: number; left: number } | null;
 
 const GAP = 12;
 
+// Its few styles are here, not in a stylesheet: the kit's overlay and
+// buttons do the rest, and the area it points at is ringed in the focus
+// colour, inline, while it does.
+const BOX = { position: "fixed", zIndex: 60, width: "min(320px, calc(100vw - 24px))" } as const;
+const CORNER = { right: "24px", bottom: "24px" };
+const TEXT = { margin: "0 0 8px" };
+
+/** Mark the area the card points at (`data-walk-here`) and ring it, or stop. */
+function ring(el: HTMLElement | null, on: boolean) {
+  if (!el) return;
+  el.toggleAttribute("data-walk-here", on);
+  for (const [k, v] of [["outline", "2px solid var(--focus)"], ["outline-offset", "2px"]]) {
+    if (on) el.style.setProperty(k!, v!);
+    else el.style.removeProperty(k!);
+  }
+}
+
 /** Beside `a`, on the side with room for the card: right, left, below,
  * above, else over its top corner; kept in the window. */
 export function place(a: DOMRect, card: { width: number; height: number }, win: { width: number; height: number }): { top: number; left: number } {
@@ -131,8 +148,8 @@ function WalkCard({ step, n, of, last, skip, next }: { step: Step; n: number; of
     const follow = () => {
       const el = step.at ? document.querySelector<HTMLElement>(step.at) : null;
       if (el !== target) {
-        target?.removeAttribute("data-walk-here");
-        el?.setAttribute("data-walk-here", "");
+        ring(target, false);
+        ring(el, true);
         target = el;
       }
       const card = ref.current?.getBoundingClientRect();
@@ -145,18 +162,22 @@ function WalkCard({ step, n, of, last, skip, next }: { step: Step; n: number; of
     return () => {
       clearInterval(t);
       removeEventListener("resize", follow);
-      target?.removeAttribute("data-walk-here");
+      ring(target, false);
     };
   }, [step.key]);
   return (
-    <aside ref={ref} class="walkthrough" role="region" aria-label={`Walkthrough: ${step.title}`} data-walkthrough={step.key} data-walk-pointed={at ? "" : undefined} style={at ? { top: `${at.top}px`, left: `${at.left}px` } : undefined}>
+    <aside ref={ref} class="walkthrough" role="region" aria-label={`Walkthrough: ${step.title}`} data-walkthrough={step.key} data-walk-pointed={at ? "" : undefined} style={{ ...BOX, ...(at ? { top: `${at.top}px`, left: `${at.left}px` } : CORNER) }}>
       <Surface kind="overlay">
-        <p class="m-meta" data-walk-count>
+        <p class="m-meta dim" style={TEXT} data-walk-count>
           {n} of {of}
         </p>
-        <h2>{step.title}</h2>
-        <p>{step.body}</p>
-        <div class="walkthrough-actions">
+        <p style={TEXT}>
+          <strong>{step.title}</strong>
+        </p>
+        <p class="dim" style={TEXT}>
+          {step.body}
+        </p>
+        <div class="k-row-actions">
           {!last && (
             <Button data-walk-skip onClick={skip}>
               Skip
