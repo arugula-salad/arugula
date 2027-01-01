@@ -172,7 +172,7 @@ fn cos_first_run_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("50a2f8f0338bdf283105cc39af75889c37fd88501de269bedcaceba2f2acc44d", 55674)
+        ("301c0b2efbf9aad6c9fe1dc053766bf73bdff8c3d056337d5929a06d73debd39", 55777)
     );
 }
 
@@ -213,7 +213,10 @@ fn the_chief_of_staffs_first_wake_says_hello_then_asks() {
     assert!(first[setup..answer].contains("say nothing more in `staff` on this turn"), "{first}");
     let handoff = &first[ready..];
     assert!(handoff.contains("with `signal` `first_run_ready`"), "{handoff}");
-    assert!(handoff.contains("[Open the full app](/?first-run=ready)"), "#2451's link: {handoff}");
+    assert!(
+        handoff.contains("\n\n> [Open the full app](/?first-run=ready)\n"),
+        "#2451's link, on its own line: {handoff}"
+    );
     arugula_control_wire::chat::signal_check("first_run_ready").expect("a signal slug");
     assert!(first.contains("Never start an agent"), "{first}");
 }

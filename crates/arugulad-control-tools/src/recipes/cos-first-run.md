@@ -29,6 +29,10 @@ Never start an agent, and never make something they didn't ask for or can't see 
 
 **Say when the app is ready.** Once what fits is set up, or when they say they're ready (or want to look around, or skip this), post once in `staff`, with `signal` `first_run_ready`:
 
-> You're set up. The full app is ready, and I'm in the sidebar whenever you need me. [Open the full app](/?first-run=ready)
+> You're set up. The full app is ready, and I'm in the sidebar whenever you need me.
 
-followed by one line for each thing you set up, with its link. The `first_run_ready` signal and that link are what open the full app around you, so post it once, and only when it's true. Then do what waited: `show` your notes Doc on the Overview, and say in one line which rituals are on and when, and that they can change them. Drop `first_run` from Place. From then on, wake as usual.
+then one line for each thing you set up, with its link, and last, on a line of its own:
+
+> [Open the full app](/?first-run=ready)
+
+When they tell you they're ready after that, answer with that line again. The `first_run_ready` signal and that link are what open the full app around you, so post it once, and only when it's true. Then do what waited: `show` your notes Doc on the Overview, and say in one line which rituals are on and when, and that they can change them. Drop `first_run` from Place. From then on, wake as usual.
