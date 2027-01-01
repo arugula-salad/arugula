@@ -50,6 +50,8 @@
     daemon: "the daemon: runs your terminals and agents, and keeps them running when you close this window or quit the app. {startup}",
     cli: "the command line: lets you, your scripts and your agents open panes and send them commands from any terminal. {where}",
     ready: "Both are in place. Next takes you to Your work.",
+    // First run v2 (Arugula #2448): Next goes to the new first run.
+    readyV2: "Both are in place.",
     next: "Next",
     os: {
       macos: {
@@ -78,6 +80,8 @@
   const next = $("next");
   // A first install says what it puts here, and waits for Next when done.
   let first = false;
+  // First run v2's switch (Arugula #2448): off, today's words.
+  let v2 = false;
   const words = (s, os) => s.replace(/\{(\w+)\}/g, (_, k) => os[k] ?? "");
   const firstInstall = (os) => {
     const w = WORDS.os[os] ?? WORDS.os.linux;
@@ -92,7 +96,7 @@
   };
   const ready = () => {
     $("title").textContent = WORDS.done;
-    $("ready").textContent = WORDS.ready;
+    $("ready").textContent = v2 ? WORDS.readyV2 : WORDS.ready;
     $("ready").hidden = false;
     why.hidden = true;
     next.disabled = false;
@@ -167,6 +171,7 @@
   // Without its answer, the page as it was: start or install, and go on.
   invoke("setup").catch(() => ({ first: false })).then((s) => {
     first = s.first;
+    v2 = !!s.v2;
     if (first) firstInstall(s.os);
     go();
   });

@@ -28,6 +28,7 @@ pub mod dirs;
 pub mod embed;
 pub mod exe;
 pub mod feedback;
+pub mod first_run;
 #[cfg(feature = "fixtures")]
 pub mod fixture;
 pub mod flags;

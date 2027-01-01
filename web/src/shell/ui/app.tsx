@@ -30,6 +30,7 @@ import { SharingLayer } from "./sharing";
 import { AccessLayer } from "./access";
 import { DocShareLayer } from "./doc-share";
 import { ConversationsLayer, firstStartHome, openYourWork, YourWork, yourWorkHome } from "./conversations";
+import { FirstRunV2, firstRunV2Home } from "./first-run";
 import { LiveElsewhereNote } from "./live-elsewhere";
 import { PickerLayer } from "./picker";
 import { InstallHint } from "./notify";
@@ -149,6 +150,9 @@ export function App({ client, cell, frame = "own" }: { client: Client; cell: Cel
     return () => void delete document.documentElement.dataset.workspace;
   }, [ws]);
 
+  // First run v2 (Arugula #2448), behind its switch: the first-start home
+  // is the new first run, full screen, with nowhere else to go.
+  if (firstRunV2Home(client, frame)) return <FirstRunV2 />;
   const state = client.state;
   // Your work stands in for the first start's idle shell (Arugula #2074).
   const firstHome = firstStartHome(client);
