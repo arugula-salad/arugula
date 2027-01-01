@@ -6,9 +6,9 @@
 // (#2448, shared/first-run); off, it reads nothing and draws nothing.
 //
 // It's the one tour in the app, and only behind the switch: hints come from
-// facts and never from a tour (aru-127), and the first run v2 call (Doc
-// pdc_76b0e970557689bf9ffb842b8a093bf5, "The ideal first run: our talk")
-// asked for this one exception. It points and never covers: no dimming, and
+// facts and never from a tour, and aru-127 names this as its one exception
+// (Aaron, 2027-01-01; Doc pdc_76b0e970557689bf9ffb842b8a093bf5, "The ideal
+// first run: our talk"). It points and never covers: no dimming, and
 // the app stays usable under the card, in the kit's overlay and buttons.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
