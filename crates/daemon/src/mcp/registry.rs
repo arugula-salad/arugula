@@ -57,6 +57,9 @@ pub trait ControlTools: Send + Sync + 'static {
     /// The chief of staff's first prompt as an agent block (Arugula #1337):
     /// its standing instructions, then `prompt`.
     fn chief_of_staff_prompt(&self, prompt: &str) -> String;
+    /// Its first prompt on a new account's first run, First run v2's
+    /// (Arugula #2452): the recipe, its first conversation, then `prompt`.
+    fn chief_of_staff_first_run_prompt(&self, prompt: &str) -> String;
     /// A board lead's first prompt (Arugula #1440): its standing
     /// instructions, then `prompt`.
     fn board_lead_prompt(&self, prompt: &str) -> String;
@@ -188,6 +191,14 @@ pub const CHIEF_OF_STAFF: &str = "chief-of-staff";
 pub fn chief_of_staff_prompt(prompt: &str) -> Result<String, String> {
     match CONTROL_TOOLS.get() {
         Some(c) => Ok(c.chief_of_staff_prompt(prompt)),
+        None => Err(format!("{NO_CONTROL_TOOLS}: it can't start a chief of staff")),
+    }
+}
+
+/// [`ControlTools::chief_of_staff_first_run_prompt`].
+pub fn chief_of_staff_first_run_prompt(prompt: &str) -> Result<String, String> {
+    match CONTROL_TOOLS.get() {
+        Some(c) => Ok(c.chief_of_staff_first_run_prompt(prompt)),
         None => Err(format!("{NO_CONTROL_TOOLS}: it can't start a chief of staff")),
     }
 }

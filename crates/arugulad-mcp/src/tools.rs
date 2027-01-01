@@ -210,6 +210,14 @@ enum Before {
     Here { session: String },
 }
 
+/// First run v2's switch (Arugula #2448), which the chief of staff's first
+/// conversation waits on (#2452): an empty file of this name in the state
+/// dir, there on no machine until someone makes it. It stands in for
+/// #2448's `arugula_proto::first_run::v2` until that lands.
+fn first_run_v2(state_dir: &std::path::Path) -> bool {
+    state_dir.join("first-run-v2").exists()
+}
+
 /// What a chief of staff is told after its standing instructions when it
 /// takes over from another session (Arugula #1340): what became of that one
 /// and where its place in the log is.
@@ -3944,7 +3952,13 @@ impl ToolCall<'_, '_> {
                 Some(h) => format!("{h}\n\n{}", a.prompt),
                 None => a.prompt.clone(),
             };
-            a.prompt = crate::mcp::registry::chief_of_staff_prompt(&prompt)?;
+            // First run v2 (Arugula #2452): a chief of staff with none
+            // before it opens with its first conversation, while the switch
+            // is on. Off, its prompt is today's, byte for byte.
+            a.prompt = match before.is_none() && first_run_v2(self.app.control.state_dir()) {
+                true => crate::mcp::registry::chief_of_staff_first_run_prompt(&prompt)?,
+                false => crate::mcp::registry::chief_of_staff_prompt(&prompt)?,
+            };
             a.title = Some(title);
             chief_name = Some(session);
             project = Some(p.id.clone());

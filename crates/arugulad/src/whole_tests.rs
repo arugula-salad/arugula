@@ -161,6 +161,63 @@ fn cos_prompt_is_unchanged() {
     assert_eq!(cos.map(|t| t.word.as_str()), Some(arugula_proto::characters::COS));
 }
 
+/// The chief of staff's first conversation on a new account (First run v2,
+/// Arugula #2452): its recipe, byte for byte, then the first-run script. A
+/// change to the script updates this hash on purpose, with the new text's
+/// sha256.
+#[test]
+fn cos_first_run_prompt_is_unchanged() {
+    use sha2::{Digest, Sha256};
+    let text = arugulad_control_tools::chief_of_staff_first_run_on_a_machine(Some("brief me"));
+    let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    assert_eq!(
+        (hash.as_str(), text.len()),
+        ("50a2f8f0338bdf283105cc39af75889c37fd88501de269bedcaceba2f2acc44d", 55674)
+    );
+}
+
+/// First run v2 (Arugula #2452): the first wake says hello, in a line or
+/// two, and asks what you're working on, as its very first tool call and
+/// before the notes Doc, the rituals and the doorbells; it sets up what fits
+/// with tools an agent block has, and says the app is ready with the
+/// `first_run_ready` signal (#2451's handoff). Today's prompt, the switch
+/// off, is where it starts, and has none of it.
+#[test]
+fn the_chief_of_staffs_first_wake_says_hello_then_asks() {
+    register();
+    let today = arugulad_control_tools::chief_of_staff_on_a_machine(None);
+    let text = arugulad_control_tools::chief_of_staff_first_run_on_a_machine(None);
+    assert!(text.starts_with(&today), "the recipe comes first, as it is");
+    assert!(!today.contains("## Your first conversation") && !today.contains("first_run_ready"), "{today}");
+    let first = &text[today.len()..];
+    assert!(first.starts_with("\n\n## Your first conversation\n"), "{first}");
+    let named = tools::a_recipe_names_only_a_blocks_tools(first);
+    for tool in ["post_thread", "read_thread", "list", "show", "link_repo", "doc"] {
+        assert!(named.iter().any(|n| n == tool), "it names {tool}: {named:?}");
+    }
+    let hello = first.find("**Say hello first.**").expect("the hello");
+    let setup = first.find("**Then set up, quietly.**").expect("the setup");
+    let answer = first.find("**When they answer,**").expect("the answer");
+    let ready = first.find("**Say when the app is ready.**").expect("the handoff");
+    assert!(hello < setup && setup < answer && answer < ready, "{first}");
+    let say = &first[hello..setup];
+    assert!(say.contains("Your very first tool call, before any read, Doc or watch, is `post_thread`"), "{say}");
+    let quoted: Vec<&str> = say.lines().filter_map(|l| l.strip_prefix("> ")).collect();
+    assert_eq!(
+        quoted,
+        [
+            "Hi, I'm your chief of staff. I keep track of your work, keep it moving, and tell you what needs you.",
+            "What are you working on?",
+        ]
+    );
+    assert!(first[setup..answer].contains("say nothing more in `staff` on this turn"), "{first}");
+    let handoff = &first[ready..];
+    assert!(handoff.contains("with `signal` `first_run_ready`"), "{handoff}");
+    assert!(handoff.contains("[Open the full app](/?first-run=ready)"), "#2451's link: {handoff}");
+    arugula_control_wire::chat::signal_check("first_run_ready").expect("a signal slug");
+    assert!(first.contains("Never start an agent"), "{first}");
+}
+
 /// A request from a call (Arugula #2006) is acted on only when it's its own
 /// talker's post (`via` talker, from its own machine), claimed first; what
 /// was said is information; someone else's is a card for its person, and a
