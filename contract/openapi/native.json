@@ -10321,6 +10321,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "signal": {
+            "description": "The slug its poster gave it for watchers ([`signal_check`]'s,\nArugula #1538), such as `first_run_ready`, which a page acts on too\n(Arugula #2451). `None` for a message posted without one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "summary": {
             "anyOf": [
               {

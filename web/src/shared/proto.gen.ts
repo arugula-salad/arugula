@@ -2129,7 +2129,13 @@ tags?: Array<ChatTag>,
 /**
  * Who it reached there, as the bus delivered it (Arugula #1536).
  */
-reached?: ChatReached, };
+reached?: ChatReached, 
+/**
+ * The slug its poster gave it for watchers ([`signal_check`]'s,
+ * Arugula #1538), such as `first_run_ready`, which a page acts on too
+ * (Arugula #2451). `None` for a message posted without one.
+ */
+signal?: string, };
 
 export type ChatMessages = { room: ChatRoom, 
 /**

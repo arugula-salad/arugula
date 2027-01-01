@@ -19,6 +19,7 @@ type Page = typeof import("./machine-page");
 type OverviewPage = typeof import("./overview");
 type PanelPage = typeof import("./panel");
 type RunningPage = typeof import("./running");
+type FirstRunPage = typeof import("./panel-first-run");
 
 /** The machine page's chunk, once asked for. */
 let loading: Promise<Page> | null = null;
@@ -31,6 +32,8 @@ let loadingPanel: Promise<PanelPage> | null = null;
 const loadPanel = () => (loadingPanel ??= import("./panel"));
 let loadingRunning: Promise<RunningPage> | null = null;
 const loadRunning = () => (loadingRunning ??= import("./running"));
+let loadingFirstRun: Promise<FirstRunPage> | null = null;
+const loadFirstRun = () => (loadingFirstRun ??= import("./panel-first-run"));
 
 /** `PlatformApi.Machines` over `session`: the hub's machines, reached with
  * machine tokens. `session` null is a daemon's own page (its machines
@@ -268,6 +271,27 @@ export function appAgentPanel(session: () => AppSession | null): ComponentType<A
     }, [reachable]);
     if (!reachable || !page) return <>{props.above}</>;
     return <page.AgentPanelPlace {...props} session={s} />;
+  };
+}
+
+/** `PlatformApi.FirstRun` over `session` (Arugula #2451): the first chief
+ * of staff conversation filling the window (./panel-first-run), in a chunk
+ * of its own. While the hub can't reach machines from this host, the full
+ * app is ready at once: the window has nothing to show. */
+export function appFirstRun(session: () => AppSession | null): ComponentType<{ project: string; onReady: () => void }> {
+  return function FirstRun(props) {
+    const s = session();
+    useSubscribe((fn) => s?.subscribe(fn) ?? (() => {}));
+    const [page, setPage] = useState<FirstRunPage | null>(null);
+    const reachable = !s || s.reachable !== false;
+    useEffect(() => {
+      if (!reachable) return props.onReady();
+      let live = true;
+      void loadFirstRun().then((p) => live && setPage(() => p));
+      return () => void (live = false);
+    }, [reachable]);
+    if (!reachable || !page) return null;
+    return <page.FirstRunPlace {...props} session={s} />;
   };
 }
 
