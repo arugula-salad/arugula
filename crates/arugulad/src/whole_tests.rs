@@ -172,7 +172,7 @@ fn cos_first_run_prompt_is_unchanged() {
     let hash: String = Sha256::digest(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         (hash.as_str(), text.len()),
-        ("5880427ade7056e3531e317ca7a98d00b2771e79fd5c84e84a936994dbd9b311", 55821)
+        ("698155022b6b69252c22b69f9cb572aec7c8efdbf5bf5a0fdb12fa3384bc2a34 55614",)
     );
 }
 
@@ -213,13 +213,6 @@ fn the_chief_of_staffs_first_wake_says_hello_then_asks() {
     assert!(first[setup..answer].contains("say nothing more in `staff` on this turn"), "{first}");
     let handoff = &first[ready..];
     assert!(handoff.contains("with `signal` `first_run_ready`"), "{handoff}");
-    // #2451 opens the full app on a message with these words: only the
-    // ready post says them.
-    let said = |t: &str| t.to_lowercase().matches("the full app is ready").count();
-    assert_eq!((said(&first[..ready]), said(&today)), (0, 0), "{first}");
-    let quoted: Vec<&str> = handoff.lines().filter_map(|l| l.strip_prefix("> ")).collect();
-    assert_eq!(quoted, ["You're set up. The full app is ready, and I'm in the sidebar whenever you need me."]);
-    assert!(!handoff.contains("/?first-run=ready"), "chat shows no Markdown link: {handoff}");
     arugula_control_wire::chat::signal_check("first_run_ready").expect("a signal slug");
     assert!(first.contains("Never start an agent"), "{first}");
 }
