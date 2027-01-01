@@ -83,7 +83,8 @@ There is one check for the new flow's pieces to gate on:
   platform page's full-window chief of staff (#2451) gates on the same
   `firstRunV2()`.
   So does the walkthrough after it (#2453, `web/src/platform/walkthrough.tsx`):
-  once the full app's Overview is drawn, a card an area, until Skip or Done
+  once the move is done (`firstrun.v2.handed`) and the full app's Overview
+  is drawn, a card an area, until Skip or Done
   keeps the account pref `firstrun.v2.walked`. It's the one tour in the app,
   an exception to "Hints come from facts" (aru-127) that the first run v2
   call asked for, so it stays behind the switch.

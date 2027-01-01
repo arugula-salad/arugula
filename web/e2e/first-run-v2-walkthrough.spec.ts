@@ -85,6 +85,19 @@ test("switch on: Skip ends it at once, for good (Arugula #2453)", async ({ page 
   await expect(card(page)).toHaveCount(0);
 });
 
+test("switch on, the first conversation not moved yet: no walkthrough (Arugula #2453)", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("walk-unhanded")) {
+      sessionStorage.setItem("walk-unhanded", "1");
+      sessionStorage.setItem("walk-seeded", "1");
+      localStorage.setItem("arugula.seen", "{}");
+    }
+  });
+  await open(page, true);
+  await page.waitForTimeout(2000);
+  await expect(card(page)).toHaveCount(0);
+});
+
 test("switch off: no walkthrough (Arugula #2453)", async ({ page }) => {
   await open(page, false);
   await page.waitForTimeout(2000);
