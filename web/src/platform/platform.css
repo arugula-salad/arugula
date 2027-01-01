@@ -1586,3 +1586,18 @@ html[data-scheme="dark"] .platform textarea::placeholder {
   color: var(--ink);
   font-size: var(--text-label);
 }
+
+/* First run v2's walkthrough (Arugula #2453, ./walkthrough.tsx): the kit's
+   overlay beside the area it points at (else the window's corner), the
+   area ringed. Nothing dims; the app stays usable. */
+.walkthrough {
+  position: fixed;
+  z-index: 60;
+  width: min(320px, calc(100vw - 24px));
+}
+.walkthrough:not([data-walk-pointed]) { right: 24px; bottom: 24px; }
+.walkthrough :is(p, h2) { margin: 0 0 6px; font-size: var(--text-body); }
+.walkthrough p { color: var(--ink-dim); }
+.walkthrough .m-meta { font-size: var(--text-label); }
+.walkthrough-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+[data-walk-here] { outline: 2px solid var(--focus); outline-offset: 2px; }

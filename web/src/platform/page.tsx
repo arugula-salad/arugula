@@ -53,6 +53,7 @@ import { addGoSource, GoToLayer } from "../shared/kit/frame/goto";
 import { platformGoTo } from "./goto-source";
 import { NewProjectLayer } from "./new-project";
 import { NewTeamLayer } from "./new-team";
+import { Walkthrough } from "./walkthrough";
 
 export function PlatformPage() {
   // Go to…: your projects, their places, boards and Docs.
@@ -230,6 +231,8 @@ function Shell({ page, children }: { page?: string; children: preact.ComponentCh
       </WithRail>
       <Toast />
       <PageCall />
+      {/* First run v2's walk over the full app (Arugula #2453), with its switch on. */}
+      <Walkthrough />
     </div>
   );
 }
@@ -255,6 +258,8 @@ function MachinesShell({ project, at, page }: { project: string; at: MachineAt; 
       </WithRail>
       <Toast />
       <PageCall />
+      {/* First run v2's walk over the full app (Arugula #2453), with its switch on. */}
+      <Walkthrough />
     </div>
   );
 }

@@ -82,6 +82,11 @@ There is one check for the new flow's pieces to gate on:
   placeholder for now, and the new flow's screens go in its place. The
   platform page's full-window chief of staff (#2451) gates on the same
   `firstRunV2()`.
+  So does the walkthrough after it (#2453, `web/src/platform/walkthrough.tsx`):
+  once the full app's Overview is drawn, a card an area, until Skip or Done
+  keeps the account pref `firstrun.v2.walked`. It's the one tour in the app,
+  an exception to "Hints come from facts" (aru-127) that the first run v2
+  call asked for, so it stays behind the switch.
 - **In a test:** fake the app as `control-dropped.spec.ts` does:
   `page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }))`.
 
