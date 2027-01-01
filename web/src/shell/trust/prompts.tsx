@@ -13,6 +13,7 @@ import { when } from "../../shared/time";
 import { describeAgent } from "../../shared/account";
 import { addingPasskey } from "./adding-passkey";
 import { AddedAt, clearHash, dropHash } from "./common";
+import { appSignInTicket } from "../../shared/desktop";
 
 /** M48: the desktop app asks to sign in as this account, or (#998) the
  * CLI's `arugula login` does. Allowing hands a grant to the app on this
@@ -36,6 +37,25 @@ export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
   const cli = a?.kind === "cli";
   const native = a?.kind === "native";
   const desktop = a?.kind === "app";
+  // First run v2's sign-in window (Arugula #2449): the app opened it for
+  // this ticket, and only the app's own windows say so, so the person's
+  // Continue with GitHub there was the yes. Anywhere else, it asks.
+  const own = a?.kind === "app" && !a.allowed && appSignInTicket() === id;
+  useEffect(() => {
+    if (!own) return;
+    s.allowAppLogin(id, "app").then(
+      (to) => void (location.href = to),
+      (e: Error) => setErr(e.message),
+    );
+  }, [own]);
+  if (own && !err)
+    return (
+      <Modal close={clearHash}>
+        <p class="dim" data-app-login-own>
+          Signing the app in…
+        </p>
+      </Modal>
+    );
   return (
     <Modal close={clearHash}>
       <h2 data-app-login-kind={a?.kind ?? ""}>{cli ? "Sign in the CLI?" : desktop ? "Sign in a program on this computer?" : "Sign in the app?"}</h2>

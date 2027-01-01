@@ -21,11 +21,28 @@ import { dockBadge } from "./chat/unread.ts";
  * (#1580); absent from apps before it. `platform`: "windows" since DK5
  * (#386), where WebView2 has passkeys; apps before it said "linux" there,
  * whose WebKitGTK window has none. `firstRunV2`: First run v2's switch is
- * on (Arugula #2448, `shared/first-run.ts`); absent while it's off. */
-type AppInfo = { name?: string; platform?: "macos" | "linux" | "windows"; signedIn?: boolean; firstRunV2?: boolean };
+ * on (Arugula #2448, `shared/first-run.ts`); absent while it's off.
+ * `signIn`: this is First run v2's sign-in window, for that ticket
+ * (Arugula #2449, crates/desktop/src/signin_window.rs); absent elsewhere. */
+type AppInfo = {
+  name?: string;
+  platform?: "macos" | "linux" | "windows";
+  signedIn?: boolean;
+  firstRunV2?: boolean;
+  signIn?: { ticket?: unknown };
+};
 
 export function desktopApp(): AppInfo | null {
   return (globalThis as { __arugulaApp?: AppInfo }).__arugulaApp ?? null;
+}
+
+/** First run v2's sign-in window (Arugula #2449): the app's sign-in ticket
+ * it was opened for, or null in every other window and outside the app.
+ * Control's page there signs in with GitHub at once, adds the machine it
+ * signed in for and allows this ticket without asking. */
+export function appSignInTicket(): string | null {
+  const t = desktopApp()?.signIn?.ticket;
+  return typeof t === "string" && /^[0-9a-f]{16,128}$/.test(t) ? t : null;
 }
 
 export function desktopPlatform(): "macos" | "linux" | "windows" | null {

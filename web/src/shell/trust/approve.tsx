@@ -14,6 +14,7 @@ import { WhosePicker } from "./whose";
 import { clearHash } from "./common";
 import { appAddress, type PagesFlag } from "../app-redirect";
 import { noteAdded } from "../ui/added-note";
+import { appSignInTicket } from "../../shared/desktop";
 
 /** A machine's join, by its code: from its approval link, or typed in.
  *
@@ -71,6 +72,9 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       () => {
         forgetSignInJoin();
         noteAdded(j.cert.name);
+        // First run v2's sign-in window (Arugula #2449): on to the app's
+        // own sign-in, which it was opened for.
+        if (toAppSignIn()) return;
         // Signed up or in from the machine's link: on to the app's Overview,
         // where the machine is now, not to that machine's page, which the
         // `?machine=` the page took would open (Arugula #2421).
@@ -234,7 +238,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
             setBusy(true);
             try {
               await s.addJoin(j.code, j.cert, team?.team ?? null, teamBox, sealed ? secret : null);
-              clearHash();
+              if (!toAppSignIn()) clearHash();
             } catch (e) {
               failed(e);
             }
@@ -245,6 +249,16 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       </div>
     </Modal>
   );
+}
+
+/** In First run v2's sign-in window (Arugula #2449), once the machine is
+ * added: the app's sign-in it was opened for is next (`#app=`, which
+ * allows itself there). False anywhere else. */
+function toAppSignIn(): boolean {
+  const ticket = appSignInTicket();
+  if (!ticket) return false;
+  location.hash = `#app=${ticket}`;
+  return true;
 }
 
 /** Arugula #2160: a join that needs no answer from the person. They

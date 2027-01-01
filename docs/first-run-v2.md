@@ -92,6 +92,49 @@ There is one check for the new flow's pieces to gate on:
 - **In a test:** fake the app as `control-dropped.spec.ts` does:
   `page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }))`.
 
+## The account, made in the app (#2449)
+
+The new first run's first screen (`FirstRunV2`) has one button,
+**Continue with GitHub**. Signing up and signing in are the same step there:
+control makes the account on a first GitHub sign-in. Nothing goes through
+the person's browser.
+
+1. The daemon's page starts the machine's join (`setup.control`, as Getting
+   started's Sign in does). It hands the join's link to the app's
+   `first_run_signin` command, or hands over the control if the machine is
+   in already.
+2. The app checks that the daemon names that control (`GET /api/setup`)
+   and asks it for a sign-in ticket, as its browser sign-in does
+   (`cloud::ticket`). It then opens a private window of its own on the
+   link (`crates/desktop/src/signin_window.rs`). The window keeps no
+   cookies and shares none with the app's windows, and it sits over the
+   window that asked. Its pages hear `__arugulaApp.signIn = { ticket }`
+   (`appSignInTicket()` in `web/src/shared/desktop.ts`).
+3. On control's page in that window:
+   - the gate goes straight to GitHub (`trust/gate.tsx`);
+   - the machine is added without a dialog (#2160's one-click path);
+   - the page goes on to `#app=<ticket>` (`trust/approve.tsx`), which
+     allows itself (`trust/prompts.tsx`).
+
+   Someone who can put the machine in a team still picks in the dialog.
+   A ticket on any other page still asks for Allow.
+4. Allowing sends the window to the app's loopback port with the grant. The
+   app catches that navigation (`caught`), so the window never loads it.
+   The window closes, and the window that asked redeems the grant on
+   control's page (`#app-redeem=`), as the browser's hand-over does. From
+   there it goes on to the platform page.
+
+While the window is open, and for a few seconds after, the join it made
+moves no window and starts no browser sign-in (`signin_window::busy` in
+`follow_join`).
+
+What doesn't work in the window:
+- GitHub's passkeys;
+- "Continue with Google" or "Continue with Apple" on GitHub's sign-in page.
+
+Google refuses sign-ins in an app's webview. GitHub has no such rule, and
+its password, two-factor codes and sign-up all work there.
+
 ## The test
 
 `web/e2e/first-run-v2.spec.ts` starts a daemon at its first start and opens

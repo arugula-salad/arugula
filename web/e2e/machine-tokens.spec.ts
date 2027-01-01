@@ -374,6 +374,84 @@ for (const [owner, via] of [
   });
 }
 
+// Arugula #2449: First run v2's sign-in window, the app's own, opened on
+// the machine's join link with the app's ticket (`__arugulaApp.signIn`):
+// signed out, it goes straight to GitHub; back from it, the machine is
+// added with no dialog, and then the app's ticket is allowed with no
+// prompt, to the app's loopback port (which the app catches). Control and
+// GitHub are faked: GitHub's round trip lands on `next`, signed in.
+test("First run v2's sign-in window: GitHub at once, the machine added, then the app's ticket allowed", async ({ page }) => {
+  const ticket = "0123456789abcdef0123456789abcdef";
+  const added: unknown[] = [];
+  const allowed: string[] = [];
+  const github: string[] = [];
+  const loopback: string[] = [];
+  let signedIn = false;
+  const { c: joining, code } = await waiting("daemon", "new-box");
+  await page.addInitScript((ticket) => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true, signIn: { ticket } } }), ticket);
+  await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
+  await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
+  await page.route(/\/auth\/github\?/, (r) => {
+    const url = new URL(r.request().url());
+    github.push(url.search);
+    signedIn = true;
+    return r.fulfill({ status: 302, headers: { location: url.searchParams.get("next") ?? "/" } });
+  });
+  await page.route(/^http:\/\/127\.0\.0\.1:59999\//, (r) => {
+    loopback.push(r.request().url());
+    return r.fulfill({ body: "caught" });
+  });
+  await page.route(/\/api\//, async (r) => {
+    const url = new URL(r.request().url());
+    const method = r.request().method();
+    if (url.pathname === "/api/me")
+      return signedIn ? r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: rootDevice, passkeys: 0 } }) : r.fulfill({ status: 401, json: { error: "signed out" } });
+    if (url.pathname === "/api/directory") return r.fulfill({ json: { daemons: [] } });
+    if (url.pathname === "/api/teams") return r.fulfill({ json: { teams: [] } });
+    if (url.pathname === `/api/joins/${code}` && method === "GET")
+      return r.fulfill({ json: { code, cert: joining, urls: [], created: Date.now(), team: null, features: "presigned-invites,owner-moves,join-secret,owner-passkeys" } });
+    if (url.pathname === `/api/joins/${code}/approve` && method === "POST") {
+      added.push(r.request().postDataJSON());
+      return r.fulfill({ json: { approved: true, daemon: joining.device } });
+    }
+    if (url.pathname === `/api/app-login/${ticket}` && method === "GET")
+      return r.fulfill({ json: { name: "Arugula app on test-mac", allowed: false, kind: "app", from: "127.0.0.1", same_network: true } });
+    if (url.pathname === `/api/app-login/${ticket}/allow` && method === "POST") {
+      allowed.push(ticket);
+      return r.fulfill({ json: { redirect: `http://127.0.0.1:59999/arugula-signin?ticket=${ticket}&grant=ab12` } });
+    }
+    return r.fulfill({ status: 404, json: { error: "not here" } });
+  });
+
+  await page.goto(`${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS`);
+  await expect.poll(() => loopback.length, { timeout: 15_000 }).toBe(1);
+  expect(github).toEqual([`?next=${encodeURIComponent(`/#join=${code}`)}`]);
+  expect(added).toEqual([{ team: null, mac: await oneClickMac("ABCD-EFGH-JKMN-PQRS", "a1", joining) }]);
+  expect(allowed).toEqual([ticket]);
+  expect(loopback).toEqual([`http://127.0.0.1:59999/arugula-signin?ticket=${ticket}&grant=ab12`]);
+});
+
+// Anywhere but the app's sign-in window, the same ticket still asks.
+test("the app's ticket asks for Allow outside its sign-in window", async ({ page }) => {
+  const ticket = "0123456789abcdef0123456789abcdef";
+  const allowed: string[] = [];
+  await page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }));
+  await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
+  await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
+  await page.route(/\/api\//, async (r) => {
+    const url = new URL(r.request().url());
+    if (url.pathname === "/api/me") return r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: rootDevice, passkeys: 0 } });
+    if (url.pathname === "/api/directory") return r.fulfill({ json: { daemons: [] } });
+    if (url.pathname === `/api/app-login/${ticket}`) return r.fulfill({ json: { name: "Arugula app on test-mac", allowed: false, kind: "app", from: "127.0.0.1", same_network: true } });
+    if (url.pathname === `/api/app-login/${ticket}/allow`) allowed.push(ticket);
+    return r.fulfill({ status: 404, json: { error: "not here" } });
+  });
+  await page.goto(`${origin}/#app=${ticket}`);
+  await expect(page.locator("[data-app-login-allow]")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(allowed).toEqual([]);
+});
+
 // #997: no browser becomes a device any more where control signs tokens:
 // not the account's first (which used to sign itself as its root), and not
 // the desktop app's window. Each lists its machines from the directory and
