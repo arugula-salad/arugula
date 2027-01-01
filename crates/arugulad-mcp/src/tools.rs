@@ -210,19 +210,12 @@ enum Before {
     Here { session: String },
 }
 
-/// First run v2's switch (Arugula #2448), which the chief of staff's first
-/// conversation waits on (#2452): an empty file of this name in the state
-/// dir, there on no machine until someone makes it. It stands in for
-/// #2448's `arugula_proto::first_run::v2` until that lands.
-fn first_run_v2(state_dir: &std::path::Path) -> bool {
-    state_dir.join("first-run-v2").exists()
-}
-
 /// Whether a chief of staff starts with its first conversation (Arugula
 /// #2452): one that takes over from none, on a machine whose First run v2
-/// switch is on. Otherwise its first prompt is today's.
+/// switch is on (`arugula_proto::first_run`, #2448). Otherwise its first
+/// prompt is today's.
 fn opens_first_run(state_dir: &std::path::Path, takes_over: bool) -> bool {
-    !takes_over && first_run_v2(state_dir)
+    !takes_over && arugula_proto::first_run::v2(state_dir)
 }
 
 /// What a chief of staff is told after its standing instructions when it
@@ -5371,7 +5364,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("arugula-first-run-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(!opens_first_run(&dir, false), "no file: today's prompt");
-        std::fs::write(dir.join("first-run-v2"), "").unwrap();
+        std::fs::write(dir.join(arugula_proto::first_run::FILE), "").unwrap();
         assert!(opens_first_run(&dir, false), "the file: the first conversation");
         assert!(!opens_first_run(&dir, true), "a takeover is no first run");
         std::fs::remove_dir_all(&dir).unwrap();
