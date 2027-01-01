@@ -103,6 +103,10 @@ pub struct SessionStartArgs {
 /// recipe, `characters/cos.md` (Arugula #1337, #1902).
 pub(crate) const RECIPES: &[(&str, &str)] = &[(CHIEF_OF_STAFF, include_str!("recipes/chief-of-staff-hosted.md"))];
 
+/// The chief of staff's first conversation on a new account (Arugula
+/// #2452), after its recipe while First run v2's switch is on.
+pub(crate) const COS_FIRST_RUN: &str = include_str!("recipes/cos-first-run.md");
+
 /// A board lead's standing instructions as an agent block (Arugula #1440):
 /// it starts an issue agent per ready row, talks to them in their issues'
 /// threads and merges their work.

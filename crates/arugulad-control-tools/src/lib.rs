@@ -75,6 +75,16 @@ pub fn chief_of_staff_on_a_machine(prompt: Option<&str>) -> String {
     agent_sessions::recipe_prompt(arugula_proto::characters::cos().body, prompt)
 }
 
+/// The chief of staff's first prompt on a new account's first run, behind
+/// First run v2's switch (Arugula #2452, #2448): its recipe, then its first
+/// conversation (`recipes/cos-first-run.md`: hello, "What are you working
+/// on?", the setup that fits, and `first_run_ready` when the app is), then
+/// `prompt`. With the switch off, [`chief_of_staff_on_a_machine`] is used.
+pub fn chief_of_staff_first_run_on_a_machine(prompt: Option<&str>) -> String {
+    let body = format!("{}\n\n{}", arugula_proto::characters::cos().body.trim_end(), agent_sessions::COS_FIRST_RUN);
+    agent_sessions::recipe_prompt(&body, prompt)
+}
+
 /// A board lead's first prompt as an agent block (Arugula #1440): its
 /// standing instructions, then `prompt`. Every tool it names is an agent
 /// block's (the binary's `whole_tests`).
@@ -190,6 +200,10 @@ impl ControlTools for Reach {
 
     fn chief_of_staff_prompt(&self, prompt: &str) -> String {
         chief_of_staff_on_a_machine(Some(prompt))
+    }
+
+    fn chief_of_staff_first_run_prompt(&self, prompt: &str) -> String {
+        chief_of_staff_first_run_on_a_machine(Some(prompt))
     }
 
     fn board_lead_prompt(&self, prompt: &str) -> String {

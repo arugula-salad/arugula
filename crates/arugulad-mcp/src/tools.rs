@@ -210,6 +210,14 @@ enum Before {
     Here { session: String },
 }
 
+/// Whether a chief of staff starts with its first conversation (Arugula
+/// #2452): one that takes over from none, on a machine whose First run v2
+/// switch is on (`arugula_proto::first_run`, #2448). Otherwise its first
+/// prompt is today's.
+fn opens_first_run(state_dir: &std::path::Path, takes_over: bool) -> bool {
+    !takes_over && arugula_proto::first_run::v2(state_dir)
+}
+
 /// What a chief of staff is told after its standing instructions when it
 /// takes over from another session (Arugula #1340): what became of that one
 /// and where its place in the log is.
@@ -3944,7 +3952,13 @@ impl ToolCall<'_, '_> {
                 Some(h) => format!("{h}\n\n{}", a.prompt),
                 None => a.prompt.clone(),
             };
-            a.prompt = crate::mcp::registry::chief_of_staff_prompt(&prompt)?;
+            // First run v2 (Arugula #2452): a chief of staff with none
+            // before it opens with its first conversation, while the switch
+            // is on. Off, its prompt is today's, byte for byte.
+            a.prompt = match opens_first_run(self.app.control.state_dir(), before.is_some()) {
+                true => crate::mcp::registry::chief_of_staff_first_run_prompt(&prompt)?,
+                false => crate::mcp::registry::chief_of_staff_prompt(&prompt)?,
+            };
             a.title = Some(title);
             chief_name = Some(session);
             project = Some(p.id.clone());
@@ -5340,6 +5354,21 @@ const NO_BROWSER: &str =
 #[cfg(test)]
 mod tests {
     use crate::mcp::tools::open_lands_on_machine;
+
+    /// First run v2 (Arugula #2452): with the switch's file in the state
+    /// dir, a chief of staff taking over from none opens with its first
+    /// conversation; with no file, or taking over, it gets today's prompt.
+    #[test]
+    fn the_first_run_prompt_follows_the_switch_file() {
+        use super::opens_first_run;
+        let dir = std::env::temp_dir().join(format!("arugula-first-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(!opens_first_run(&dir, false), "no file: today's prompt");
+        std::fs::write(dir.join(arugula_proto::first_run::FILE), "").unwrap();
+        assert!(opens_first_run(&dir, false), "the file: the first conversation");
+        assert!(!opens_first_run(&dir, true), "a takeover is no first run");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Arugula #2412: which calls answer within the limit all told, and
     /// whether a cut one says it may have gone through. What waits on
