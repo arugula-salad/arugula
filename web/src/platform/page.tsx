@@ -47,6 +47,9 @@ import { runTitle } from "./runs-text";
 import { titleOf } from "./titles";
 import { lastProject, notePlace } from "./places-kept";
 import { seenReady, subscribeSeen } from "../shared/seen";
+import { firstRunV2 } from "../shared/first-run";
+import { handOver, handedOver, moveToPanel } from "../shared/first-run-move";
+import { PERSONAL, ownerKey } from "./owners";
 import { barProject, where } from "./where";
 import { KeysSheetLayer } from "../shared/kit/frame/keys-sheet";
 import { addGoSource, GoToLayer } from "../shared/kit/frame/goto";
@@ -59,23 +62,73 @@ export function PlatformPage() {
   useEffect(() => addGoSource(platformGoTo), []);
   // One back stack across projects; Escape's last use and flip back.
   useEffect(() => installStack({ here: () => ({ path: location.pathname + location.search, project: barProject(current()) ?? null }), go: (path) => go(path), onRoute, pops: popCount }), []);
+  const first = useFirstRun();
+  const { FirstRun } = usePlatformApi();
   // The design reference needs no one signed in and no project, so nothing of
   // the session is loaded for it (#693).
+  const design = useRoute().page === "design";
   return (
     <>
-      {useRoute().page === "design" ? (
+      {design ? (
         <PageGuard at="design">
           <DesignPage />
         </PageGuard>
+      ) : first === WAIT ? (
+        // No rail while it might be the first conversation's window.
+        <div class="platform" data-platform>
+          <p class="platform-section dim">Loading…</p>
+        </div>
+      ) : first && FirstRun ? (
+        <FirstRun project={first} onReady={() => toPanel(first)} />
       ) : (
         <Routed />
       )}
-      {/* `?`: every key the page has; ⌘K: a place, anywhere, or a command. */}
-      <KeysSheetLayer />
-      <GoToLayer />
-      <NewProjectLayer />
-      <NewTeamLayer />
+      {/* `?`: every key the page has; ⌘K: a place, anywhere, or a command. None
+          while the first conversation fills the window: nowhere else to go. */}
+      {(design || !first) && (
+        <>
+          <KeysSheetLayer />
+          <GoToLayer />
+          <NewProjectLayer />
+          <NewTeamLayer />
+        </>
+      )}
     </>
+  );
+}
+
+/** `useFirstRun`'s answer until the account's prefs say whether the first conversation has moved. */
+const WAIT = "wait";
+
+/** First run v2 (Arugula #2451): the personal project whose chief of
+ * staff's first conversation fills the window, while the switch is on
+ * (#2448), the page draws one (`FirstRun`) and it hasn't moved to the
+ * panel yet; `WAIT` until the prefs say; else null, today's page. The
+ * switch is fixed for the window's life, so with it off this reads nothing
+ * and the page is today's, and its hooks are called or not for good. */
+function useFirstRun(): string | null {
+  const { FirstRun } = usePlatformApi();
+  return FirstRun && firstRunV2() ? useFirstRunOn() : null;
+}
+
+function useFirstRunOn(): string | null {
+  useSubscribe((fn) => session.subscribe(fn));
+  useSubscribe(subscribeSeen);
+  const home = session.state === "ready" ? session.projects.find((p) => ownerKey(p) === PERSONAL)?.id : undefined;
+  if (!home) return null;
+  if (!seenReady()) return WAIT;
+  return handedOver() ? null : home;
+}
+
+/** The first conversation moves into `project`'s Overview's panel, and the
+ * full app appears around it, from now on. */
+function toPanel(project: string) {
+  moveToPanel(
+    () => {
+      handOver();
+      go(pathOf({ page: "project", project }, names), true);
+    },
+    () => document.querySelector<HTMLElement>("[data-overview] [data-kit=panel]"),
   );
 }
 
