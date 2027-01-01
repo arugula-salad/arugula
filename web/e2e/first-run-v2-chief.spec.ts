@@ -5,7 +5,8 @@
 // fills the window, with no rail, bar or Go to; its ready line, or the
 // person's "Open the full app", moves it into the Overview's panel, with
 // the full app around it, for good. With the switch off, the page is
-// today's: the Overview, its rail and its panel.
+// today's: the Overview, its rail and its panel. After the move, First run
+// v2's walkthrough (#2453) starts over the full app, once.
 import { expect, test, type Page } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
 import { reset } from "./helpers";
@@ -144,4 +145,28 @@ test("switch off: the app opens as today, on the Overview with its rail and pane
   await page.evaluate((t) => (window as unknown as { __say(m: unknown): void }).__say(t), READY);
   await expect(panel(page)).toContainText("All set");
   await expect(whole(page)).toHaveCount(0);
+});
+
+test("switch on: after the move, First run v2's walkthrough, then never again (Arugula #2453)", async ({ page }) => {
+  const card = page.locator("[data-walkthrough]");
+  await open(page, true);
+  await fillsTheWindow(page);
+  // Not over the first conversation's window.
+  await page.waitForTimeout(1500);
+  await expect(card).toHaveCount(0);
+  await page.evaluate((t) => (window as unknown as { __say(m: unknown): void }).__say(t), READY);
+  await inThePanel(page);
+  await expect(card).toHaveAttribute("data-walkthrough", "overview", { timeout: 10_000 });
+  await card.locator("[data-walk-next]").click();
+  // The chief of staff's step points at the panel it moved into.
+  await expect(card).toHaveAttribute("data-walkthrough", "chief");
+  await expect(panel(page)).toHaveAttribute("data-walk-here", "");
+  await card.locator("[data-walk-skip]").click();
+  await expect(card).toHaveCount(0);
+
+  await page.reload();
+  await staffRoom(page);
+  await expect(page.locator("[data-overview]")).toBeVisible({ timeout: 20_000 });
+  await page.waitForTimeout(2000);
+  await expect(card).toHaveCount(0);
 });
