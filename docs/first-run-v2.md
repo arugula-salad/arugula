@@ -88,6 +88,13 @@ There is one check for the new flow's pieces to gate on:
   keeps the account pref `firstrun.v2.walked`. It's the one tour in the app,
   the one exception "Hints come from facts" (aru-127) names, and it stays
   behind the switch.
+- **Chief of staff:** when `start_agent` starts one that takes over from
+  none, `opens_first_run` (`crates/arugulad-mcp/src/tools.rs`) adds its first
+  conversation (`crates/arugulad-control-tools/src/recipes/cos-first-run.md`)
+  after its recipe. The conversation is the hello and "What are you working
+  on?", then the setup that fits. When it's done, one post in `staff` with
+  `signal: "first_run_ready"` opens the full app (#2451). With the switch
+  off, its first prompt is today's.
 - **In a test:** fake the app as `control-dropped.spec.ts` does:
   `page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }))`.
 

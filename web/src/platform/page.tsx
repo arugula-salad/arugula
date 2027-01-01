@@ -47,6 +47,9 @@ import { runTitle } from "./runs-text";
 import { titleOf } from "./titles";
 import { lastProject, notePlace } from "./places-kept";
 import { seenReady, subscribeSeen } from "../shared/seen";
+import { firstRunV2 } from "../shared/first-run";
+import { handOver, handedOver, moveToPanel } from "../shared/first-run-move";
+import { PERSONAL, ownerKey } from "./owners";
 import { barProject, where } from "./where";
 import { KeysSheetLayer } from "../shared/kit/frame/keys-sheet";
 import { addGoSource, GoToLayer } from "../shared/kit/frame/goto";
@@ -60,23 +63,100 @@ export function PlatformPage() {
   useEffect(() => addGoSource(platformGoTo), []);
   // One back stack across projects; Escape's last use and flip back.
   useEffect(() => installStack({ here: () => ({ path: location.pathname + location.search, project: barProject(current()) ?? null }), go: (path) => go(path), onRoute, pops: popCount }), []);
+  const first = useFirstRun();
+  const { FirstRun } = usePlatformApi();
   // The design reference needs no one signed in and no project, so nothing of
   // the session is loaded for it (#693).
+  const design = useRoute().page === "design";
   return (
     <>
-      {useRoute().page === "design" ? (
+      {design ? (
         <PageGuard at="design">
           <DesignPage />
         </PageGuard>
+      ) : first === WAIT || first === HOLD ? (
+        // No rail while it might be the first conversation's window.
+        <div class="platform" data-platform data-first-run-hold={first === HOLD ? "" : undefined}>
+          <p class="platform-section dim">{first === HOLD ? "Getting your chief of staff ready…" : "Loading…"}</p>
+        </div>
+      ) : first && FirstRun ? (
+        <FirstRun project={first} onReady={() => toPanel(first)} />
       ) : (
         <Routed />
       )}
-      {/* `?`: every key the page has; ⌘K: a place, anywhere, or a command. */}
-      <KeysSheetLayer />
-      <GoToLayer />
-      <NewProjectLayer />
-      <NewTeamLayer />
+      {/* `?`: every key the page has; ⌘K: a place, anywhere, or a command. None
+          while the first conversation fills the window: nowhere else to go. */}
+      {(design || !first) && (
+        <>
+          <KeysSheetLayer />
+          <GoToLayer />
+          <NewProjectLayer />
+          <NewTeamLayer />
+        </>
+      )}
     </>
+  );
+}
+
+/** `useFirstRun`'s answer until the account's prefs say whether the first conversation has moved. */
+const WAIT = "wait";
+/** Its answer while the account's personal project isn't listed yet: a new
+ * account's, in its first seconds. */
+const HOLD = "hold";
+/** How often the projects are asked again while it holds. */
+const HOLD_READ_MS = 2_000;
+/** How long it holds before the full app is ready anyway, for good. */
+const HOLD_MS = 60_000;
+
+/** First run v2 (Arugula #2451): the personal project whose chief of
+ * staff's first conversation fills the window, while the switch is on
+ * (#2448), the page draws one (`FirstRun`) and it hasn't moved to the
+ * panel yet; `WAIT` until the prefs say; `HOLD` while the personal project
+ * isn't listed yet; else null, today's page. The switch is fixed for the
+ * window's life, so with it off this reads nothing and the page is today's,
+ * and its hooks are called or not for good. */
+function useFirstRun(): string | null {
+  const { FirstRun } = usePlatformApi();
+  return FirstRun && firstRunV2() ? useFirstRunOn() : null;
+}
+
+function useFirstRunOn(): string | null {
+  useSubscribe((fn) => session.subscribe(fn));
+  useSubscribe(subscribeSeen);
+  // Routed loads the session, and isn't drawn while this waits for it.
+  useEffect(() => void (session.state === null && session.load()), []);
+  const ready = session.state === "ready";
+  const home = ready ? session.projects.find((p) => ownerKey(p) === PERSONAL)?.id : undefined;
+  // A new account's project comes a moment after it (Arugula #2451): the
+  // window holds, with nowhere else to go, asking again, until it's listed,
+  // or gives the full app after a minute.
+  const holding = ready && seenReady() && !handedOver() && !home;
+  useEffect(() => {
+    if (!holding) return;
+    const read = setInterval(() => void session.load(), HOLD_READ_MS);
+    const enough = setTimeout(handOver, HOLD_MS);
+    return () => {
+      clearInterval(read);
+      clearTimeout(enough);
+    };
+  }, [holding]);
+  // Loading the session draws no rail either; signed out, or an error, is today's page.
+  if (session.state === null) return WAIT;
+  if (!ready) return null;
+  if (!seenReady()) return WAIT;
+  if (handedOver()) return null;
+  return home ?? HOLD;
+}
+
+/** The first conversation moves into `project`'s Overview's panel, and the
+ * full app appears around it, from now on. */
+function toPanel(project: string) {
+  moveToPanel(
+    () => {
+      handOver();
+      go(pathOf({ page: "project", project }, names), true);
+    },
+    () => document.querySelector<HTMLElement>("[data-overview] [data-kit=panel]"),
   );
 }
 
@@ -337,6 +417,8 @@ let reopening = loadedAt === "/";
  * the list stays. */
 function useWhereIWas(r: Route) {
   useSubscribe(subscribeSeen);
+  // Routed loads the session, and isn't drawn while this waits for it.
+  useEffect(() => void (session.state === null && session.load()), []);
   const ready = session.state === "ready";
   const path = location.pathname + location.search;
   useEffect(() => {

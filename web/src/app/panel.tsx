@@ -294,6 +294,15 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   );
 }
 
+/** The chief of staff's tab alone, over `fleet`, as the panel's: what the
+ * first conversation draws filling the window (Arugula #2451). */
+export function useChiefTab(project: string, fleet: Fleet, session: AppSession | null) {
+  useSubscribe((fn) => fleet.subscribe(fn));
+  useSubscribe((fn) => chat.subscribe(fn));
+  const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
+  return useChief(true, { fleet, project, hostedIn: (id) => hosted(id)?.project, workspaceOf: hosted });
+}
+
 /** A board with no lead, in Agent: why, and the way to one. */
 function NoLead({ toChief }: { toChief: () => void }) {
   return (
