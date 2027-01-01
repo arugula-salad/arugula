@@ -101,39 +101,54 @@ the person's browser.
 
 1. The daemon's page starts the machine's join (`setup.control`, as Getting
    started's Sign in does). It hands the join's link to the app's
-   `first_run_signin` command, or hands over the control if the machine is
-   in already.
-2. The app checks that the daemon names that control (`GET /api/setup`)
-   and asks it for a sign-in ticket, as its browser sign-in does
-   (`cloud::ticket`). It then opens a private window of its own on the
-   link (`crates/desktop/src/signin_window.rs`). The window keeps no
-   cookies and shares none with the app's windows, and it sits over the
-   window that asked. Its pages hear `__arugulaApp.signIn = { ticket }`
-   (`appSignInTicket()` in `web/src/shared/desktop.ts`).
-3. On control's page in that window:
-   - the gate goes straight to GitHub (`trust/gate.tsx`);
-   - the machine is added without a dialog (#2160's one-click path);
-   - the page goes on to `#app=<ticket>` (`trust/approve.tsx`), which
-     allows itself (`trust/prompts.tsx`).
+   `first_run_signin`, or hands over the control if the machine is in
+   already.
+2. The app (`crates/desktop/src/signin_window.rs`) checks that the daemon
+   names that control (`GET /api/setup`). It makes a nonce it keeps, and
+   asks control for a sign-in ticket (`cloud::ticket`) with
+   `auto: {nonce: sha256(nonce), join: CODE}`. It opens control's page on
+   `…#join=CODE.SECRET&app=TICKET.NONCE`, or `#app=TICKET.NONCE`:
+   - on macOS in a sign-in sheet over the app's window
+     (`ASWebAuthenticationSession`). It's Safari's session, so GitHub's
+     passkeys work, and someone signed in to GitHub picks their account
+     once;
+   - elsewhere in a private window of the app's own, over the one that
+     asked.
+3. On control's page (`web/src/shell/trust/`):
+   - Signed out, the gate goes straight to `/auth/github` with the ticket
+     and nonce (`appSignInUrl`). The join's secret stays on the page.
+   - Control checks the nonce against the ticket and shows GitHub's account
+     picker. It then marks the session it makes as signed in for that
+     ticket.
+   - `GET /api/app-login/{id}` then answers `auto: true` and the join's
+     code, and only to that session. So the machine is added with no
+     dialog (when there's no team to pick), and the ticket is allowed with
+     no prompt.
+   - A browser signed in already goes through GitHub once for the ticket
+     (`bindAppSignIn`).
+   - Anything control doesn't vouch for asks as always: a control from
+     before, a wrong nonce, or the same link elsewhere.
+4. Allowing sends the page to the app's loopback port with the grant:
+   - The app's listener takes it (`cloud::await_grant`). Its page opens
+     `arugula://signed-in`, the sheet's callback, and that ends the sheet.
+     The window catches the navigation instead.
+   - The window that asked redeems the grant on control's page
+     (`#app-redeem=`), as the browser's hand-over does.
+   - From there it goes on to the platform page.
 
-   Someone who can put the machine in a team still picks in the dialog.
-   A ticket on any other page still asks for Allow.
-4. Allowing sends the window to the app's loopback port with the grant. The
-   app catches that navigation (`caught`), so the window never loads it.
-   The window closes, and the window that asked redeems the grant on
-   control's page (`#app-redeem=`), as the browser's hand-over does. From
-   there it goes on to the platform page.
-
-While the window is open, and for a few seconds after, the join it made
+While the sign-in runs, and for a few seconds after, the join it made
 moves no window and starts no browser sign-in (`signin_window::busy` in
 `follow_join`).
 
-What doesn't work in the window:
-- GitHub's passkeys;
-- "Continue with Google" or "Continue with Apple" on GitHub's sign-in page.
+What this doesn't stop is a program on the same computer. It can run this
+same flow: ask for a ticket, keep its own nonce and open a sheet. What
+stands in its way is a person's click: GitHub's account picker, and
+macOS's consent over the sheet, as the Allow prompt is for a browser
+(docs/control-e2e.md, "Page-only actions need a browser and a passkey").
 
-Google refuses sign-ins in an app's webview. GitHub has no such rule, and
-its password, two-factor codes and sign-up all work there.
+Outside macOS, the window can't use GitHub's passkeys or "Continue with
+Google" on GitHub's sign-in page. Google refuses sign-ins in an app's
+webview.
 
 ## The test
 

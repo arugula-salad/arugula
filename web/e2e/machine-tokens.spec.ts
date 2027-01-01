@@ -374,31 +374,36 @@ for (const [owner, via] of [
   });
 }
 
-// Arugula #2449: First run v2's sign-in window, the app's own, opened on
-// the machine's join link with the app's ticket (`__arugulaApp.signIn`):
-// signed out, it goes straight to GitHub; back from it, the machine is
-// added with no dialog, and then the app's ticket is allowed with no
-// prompt, to the app's loopback port (which the app catches). Control and
-// GitHub are faked: GitHub's round trip lands on `next`, signed in.
-test("First run v2's sign-in window: GitHub at once, the machine added, then the app's ticket allowed", async ({ page }) => {
-  const ticket = "0123456789abcdef0123456789abcdef";
-  const added: unknown[] = [];
-  const allowed: string[] = [];
-  const github: string[] = [];
-  const loopback: string[] = [];
-  let signedIn = false;
+// Arugula #2449: First run v2's sign-in, opened by the desktop app on the
+// machine's join link with its ticket and nonce (`&app=TICKET.NONCE`).
+// Signed out, the page goes straight to GitHub with the ticket and nonce
+// for control to check. Back from it, control says (`auto`) this session
+// signed in for that ticket and that join, so the machine is added with no
+// dialog and the ticket is allowed with no prompt, to the app's loopback
+// port. Control and GitHub are faked: GitHub's round trip lands on `next`.
+// Whatever control doesn't vouch for asks: a browser signed in already,
+// whose one sign-in for the ticket a control from before doesn't mark, and
+// the ticket's page with no nonce.
+const TICKET = "0123456789abcdef0123456789abcdef";
+const NONCE = "ab".repeat(32);
+
+async function appSignIn(page: import("@playwright/test").Page, o: { signedIn: boolean; marks: boolean }) {
+  const seen = { added: [] as unknown[], allowed: 0, github: [] as URLSearchParams[], loopback: [] as string[] };
+  let signedIn = o.signedIn;
+  let bound = false;
   const { c: joining, code } = await waiting("daemon", "new-box");
-  await page.addInitScript((ticket) => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true, signIn: { ticket } } }), ticket);
   await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
   await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
   await page.route(/\/auth\/github\?/, (r) => {
-    const url = new URL(r.request().url());
-    github.push(url.search);
+    const q = new URL(r.request().url()).searchParams;
+    seen.github.push(q);
     signedIn = true;
-    return r.fulfill({ status: 302, headers: { location: url.searchParams.get("next") ?? "/" } });
+    // Control checks the nonce against the ticket; one from before ignores it.
+    bound = o.marks && q.get("app") === TICKET && q.get("nonce") === NONCE;
+    return r.fulfill({ status: 302, headers: { location: q.get("next") ?? "/" } });
   });
   await page.route(/^http:\/\/127\.0\.0\.1:59999\//, (r) => {
-    loopback.push(r.request().url());
+    seen.loopback.push(r.request().url());
     return r.fulfill({ body: "caught" });
   });
   await page.route(/\/api\//, async (r) => {
@@ -411,45 +416,59 @@ test("First run v2's sign-in window: GitHub at once, the machine added, then the
     if (url.pathname === `/api/joins/${code}` && method === "GET")
       return r.fulfill({ json: { code, cert: joining, urls: [], created: Date.now(), team: null, features: "presigned-invites,owner-moves,join-secret,owner-passkeys" } });
     if (url.pathname === `/api/joins/${code}/approve` && method === "POST") {
-      added.push(r.request().postDataJSON());
+      seen.added.push(r.request().postDataJSON());
       return r.fulfill({ json: { approved: true, daemon: joining.device } });
     }
-    if (url.pathname === `/api/app-login/${ticket}` && method === "GET")
-      return r.fulfill({ json: { name: "Arugula app on test-mac", allowed: false, kind: "app", from: "127.0.0.1", same_network: true } });
-    if (url.pathname === `/api/app-login/${ticket}/allow` && method === "POST") {
-      allowed.push(ticket);
-      return r.fulfill({ json: { redirect: `http://127.0.0.1:59999/arugula-signin?ticket=${ticket}&grant=ab12` } });
+    if (url.pathname === `/api/app-login/${TICKET}` && method === "GET") {
+      const said = { name: "Arugula app on test-mac", allowed: false, kind: "app", from: "127.0.0.1", same_network: true };
+      return r.fulfill({ json: o.marks ? { ...said, auto: bound, join: code } : said });
+    }
+    if (url.pathname === `/api/app-login/${TICKET}/allow` && method === "POST") {
+      seen.allowed++;
+      return r.fulfill({ json: { redirect: `http://127.0.0.1:59999/arugula-signin?ticket=${TICKET}&grant=ab12` } });
     }
     return r.fulfill({ status: 404, json: { error: "not here" } });
   });
+  return { seen, code, joining };
+}
 
-  await page.goto(`${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS`);
-  await expect.poll(() => loopback.length, { timeout: 15_000 }).toBe(1);
-  expect(github).toEqual([`?next=${encodeURIComponent(`/#join=${code}`)}`]);
-  expect(added).toEqual([{ team: null, mac: await oneClickMac("ABCD-EFGH-JKMN-PQRS", "a1", joining) }]);
-  expect(allowed).toEqual([ticket]);
-  expect(loopback).toEqual([`http://127.0.0.1:59999/arugula-signin?ticket=${ticket}&grant=ab12`]);
+test("First run v2's sign-in: GitHub at once with the app's nonce, then the machine added and the ticket allowed on control's word", async ({ page }) => {
+  const { seen, code, joining } = await appSignIn(page, { signedIn: false, marks: true });
+  await page.goto(`${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS&app=${TICKET}.${NONCE}`);
+  await expect.poll(() => seen.loopback.length, { timeout: 15_000 }).toBe(1);
+  expect(seen.github.map((q) => [q.get("reauth"), q.get("app"), q.get("nonce"), q.get("next")])).toEqual([
+    ["true", TICKET, NONCE, `/#join=${code}&app=${TICKET}.${NONCE}`],
+  ]);
+  // The join's secret never went to control (#760).
+  expect(seen.github[0].toString()).not.toContain("ABCD-EFGH-JKMN-PQRS");
+  expect(seen.added).toEqual([{ team: null, mac: await oneClickMac("ABCD-EFGH-JKMN-PQRS", "a1", joining) }]);
+  expect(seen.allowed).toBe(1);
+  expect(seen.loopback).toEqual([`http://127.0.0.1:59999/arugula-signin?ticket=${TICKET}&grant=ab12`]);
 });
 
-// Anywhere but the app's sign-in window, the same ticket still asks.
-test("the app's ticket asks for Allow outside its sign-in window", async ({ page }) => {
-  const ticket = "0123456789abcdef0123456789abcdef";
-  const allowed: string[] = [];
-  await page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }));
-  await page.route(/\/control\.json$/, (r) => r.fulfill({ json: { control: true, url: origin, github: true, passkeys: false, vapid: "" } }));
-  await page.route(/\/\.well-known\/jwks\.json$/, (r) => r.fulfill({ json: jwks() }));
-  await page.route(/\/api\//, async (r) => {
-    const url = new URL(r.request().url());
-    if (url.pathname === "/api/me") return r.fulfill({ json: { account: "a1", login: "me", name: "Me", root: rootDevice, passkeys: 0 } });
-    if (url.pathname === "/api/directory") return r.fulfill({ json: { daemons: [] } });
-    if (url.pathname === `/api/app-login/${ticket}`) return r.fulfill({ json: { name: "Arugula app on test-mac", allowed: false, kind: "app", from: "127.0.0.1", same_network: true } });
-    if (url.pathname === `/api/app-login/${ticket}/allow`) allowed.push(ticket);
-    return r.fulfill({ status: 404, json: { error: "not here" } });
-  });
-  await page.goto(`${origin}/#app=${ticket}`);
+test("the same link in a browser signed in already, with no word from control, still asks Add and then Allow", async ({ page }) => {
+  const { seen, code } = await appSignIn(page, { signedIn: true, marks: false });
+  await page.goto(`${origin}/#join=${code}.ABCD-EFGH-JKMN-PQRS&app=${TICKET}.${NONCE}`);
+  // It signs in for the ticket once, which this control doesn't mark: so it asks.
+  const dialog = page.getByRole("dialog", { name: "Add a machine?" });
+  await expect(dialog.locator("[data-approve-join]")).toBeVisible({ timeout: 15_000 });
+  expect(seen.github).toHaveLength(1);
+  expect(seen.added).toEqual([]);
+  await dialog.locator("[data-approve-join]").click();
   await expect(page.locator("[data-app-login-allow]")).toBeVisible();
   await page.waitForTimeout(500);
-  expect(allowed).toEqual([]);
+  expect(seen.allowed).toBe(0);
+  expect(seen.loopback).toEqual([]);
+});
+
+test("the app's ticket with no nonce asks for Allow, in the app's window too", async ({ page }) => {
+  const { seen } = await appSignIn(page, { signedIn: true, marks: true });
+  await page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }));
+  await page.goto(`${origin}/#app=${TICKET}`);
+  await expect(page.locator("[data-app-login-allow]")).toBeVisible();
+  await page.waitForTimeout(500);
+  expect(seen.allowed).toBe(0);
+  expect(seen.github).toEqual([]);
 });
 
 // #997: no browser becomes a device any more where control signs tokens:

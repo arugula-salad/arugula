@@ -4,10 +4,19 @@
 // approve this browser.
 
 import { useEffect, useState } from "preact/hooks";
-import { inviteInHash, passkeyRegister, passkeySignIn, pickAccount, previewInvite, signInNext, type ControlSession } from "../control";
+import {
+  appSignInInHash,
+  appSignInUrl,
+  inviteInHash,
+  passkeyRegister,
+  passkeySignIn,
+  pickAccount,
+  previewInvite,
+  signInNext,
+  type ControlSession,
+} from "../control";
 import { Center, useControl } from "./common";
 import { Mark } from "../../shared/ui/icons";
-import { appSignInTicket } from "../../shared/desktop";
 
 /** The hosted control's terms (#172); a control you run yourself has its
  * own, or none. */
@@ -31,13 +40,15 @@ const signupAsked = () => new URLSearchParams(location.search).has("signup");
 /** Everything before the app: connecting, signing in, or what went wrong. */
 export function ControlGate({ s }: { s: ControlSession }) {
   useControl(s);
-  // First run v2's sign-in window (Arugula #2449): the person pressed
-  // Continue with GitHub in the app, so GitHub it is, at once.
-  const github = s.phase === "signed-out" && !!s.info.github && appSignInTicket() !== null;
+  // First run v2's sign-in (Arugula #2449): the person pressed Continue
+  // with GitHub in the app, so GitHub it is, at once, with the app's
+  // ticket and nonce for control to check. Skipping the button allows
+  // nothing: GitHub's account picker still asks.
+  const app = s.phase === "signed-out" && s.info.github ? appSignInInHash() : null;
   useEffect(() => {
-    if (github) location.replace(`/auth/github?next=${encodeURIComponent(signInNext())}`);
-  }, [github]);
-  if (github) return <Center>Opening GitHub…</Center>;
+    if (app) location.replace(appSignInUrl(app, signInNext()));
+  }, [app?.id]);
+  if (app) return <Center>Opening GitHub…</Center>;
   if (s.phase === "loading") return <Center>Connecting to Arugula cloud…</Center>;
   if (s.phase === "error")
     return (

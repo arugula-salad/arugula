@@ -6,14 +6,13 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { Modal } from "../../shared/ui/modal";
-import { type AppLogin, type ControlSession, type ShareOffer, type Team } from "../control";
+import { bindAppSignIn, type AppLogin, type ControlSession, type ShareOffer, type Team } from "../control";
 import type { TeamRole } from "../e2e/team.ts";
 import { roleAs, roleLabel } from "../ui/roles";
 import { when } from "../../shared/time";
 import { describeAgent } from "../../shared/account";
 import { addingPasskey } from "./adding-passkey";
 import { AddedAt, clearHash, dropHash } from "./common";
-import { appSignInTicket } from "../../shared/desktop";
 
 /** M48: the desktop app asks to sign in as this account, or (#998) the
  * CLI's `arugula login` does. Allowing hands a grant to the app on this
@@ -27,20 +26,29 @@ import { appSignInTicket } from "../../shared/desktop";
  * what it is (Arugula #2312): whatever listens on that computer's port
  * gets what this page has, so it's a program there that says it's the
  * app. */
-export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
+export function AppLoginPrompt({ s, id, app }: { s: ControlSession; id: string; app?: { id: string; nonce: string } | null }) {
   const [a, setA] = useState<AppLogin | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    s.showAppLogin(id).then(setA, (e: Error) => setErr(e.message));
+    s.showAppLogin(id).then(
+      (a) => {
+        // First run v2 (Arugula #2449): signed in already, not for this
+        // ticket: sign in for it, once; then it asks as always.
+        if (app && !a.auto && !a.allowed && a.kind === "app" && bindAppSignIn(app)) return;
+        setA(a);
+      },
+      (e: Error) => setErr(e.message),
+    );
   }, [id]);
   const cli = a?.kind === "cli";
   const native = a?.kind === "native";
   const desktop = a?.kind === "app";
-  // First run v2's sign-in window (Arugula #2449): the app opened it for
-  // this ticket, and only the app's own windows say so, so the person's
-  // Continue with GitHub there was the yes. Anywhere else, it asks.
-  const own = a?.kind === "app" && !a.allowed && appSignInTicket() === id;
+  // First run v2's sign-in (Arugula #2449): control says this session
+  // signed in with GitHub for this ticket, from the nonce only the app
+  // that asked holds, past GitHub's account picker. Then that was the yes.
+  // Anywhere else, or from a control before, it asks.
+  const own = a?.kind === "app" && !a.allowed && a.auto === true;
   useEffect(() => {
     if (!own) return;
     s.allowAppLogin(id, "app").then(

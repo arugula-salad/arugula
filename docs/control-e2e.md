@@ -2167,6 +2167,31 @@ and allowing a sign-in and approving a machine's join or a device as
 well: what the app's own login can't approve, its Settings can't either.
 It says to do those in a browser.
 
+The desktop app's first-run sign-in (First run v2, Arugula #2449) skips
+the Allow screen, and adds its machine's join without asking, only on
+control's word. The app keeps a nonce and asks `/auth/app` with
+`auto: {nonce: sha256(nonce), join: CODE}`. It opens this site's page in
+a sign-in sheet (`ASWebAuthenticationSession` on macOS, a private window
+of its own elsewhere) on the join's link with `&app=TICKET.NONCE`. The
+page hands the ticket and nonce to `/auth/github`, which:
+
+1. checks the nonce against the ticket's hash;
+2. always asks GitHub to show its account picker;
+3. marks the session its callback makes as signed in for that ticket,
+   once.
+
+Only that session hears `auto: true` and the join from
+`GET /api/app-login/{id}`. A browser signed in before, a wrong or missing
+nonce, a ticket that didn't ask for it, or a control from before all get
+the prompts as always. The join's secret never goes to control: the page
+sends `/auth/github` the code alone, as `signInNext` does (#760).
+
+What this doesn't stop is a program on the person's own computer. It can
+run the same flow: ask for a ticket, keep its own nonce and open a sheet.
+In its way is a person's click: GitHub's account picker, and macOS's "…
+wants to use … to sign in" over the sheet, as the Allow prompt is for a
+browser.
+
 **Adding a passkey** (`passkey.rs`) takes more than a session, since
 attestation is `none` and a passkey made in software can claim to verify
 anyone. Never from the desktop app's window (`sessions.via = app`), and:

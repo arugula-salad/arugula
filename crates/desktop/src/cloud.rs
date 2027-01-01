@@ -560,7 +560,7 @@ pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow) -> Resul
     let control = control().ok_or("this machine isn't joined to Arugula cloud")?;
     let c = control.clone();
     let Ticket { id, url, code, verifier, listener } =
-        tauri::async_runtime::spawn_blocking(move || ticket(&c)).await.map_err(|e| e.to_string())??;
+        tauri::async_runtime::spawn_blocking(move || ticket(&c, None)).await.map_err(|e| e.to_string())??;
     if let Ok(u) = url.parse::<tauri::Url>() {
         crate::open_outside(&u);
     }
@@ -595,8 +595,9 @@ pub struct Ticket {
 }
 
 /// Ask `control` for a ticket: a verifier and a loopback port, its
-/// challenge and port sent. Blocks on the network.
-pub fn ticket(control: &str) -> Result<Ticket, String> {
+/// challenge and port sent, and `auto` when First run v2's sign-in asks
+/// (`signin_window.rs`). Blocks on the network.
+pub fn ticket(control: &str, auto: Option<Value>) -> Result<Ticket, String> {
     use sha2::{Digest, Sha256};
     let mut secret = [0u8; 32];
     getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
@@ -605,7 +606,10 @@ pub fn ticket(control: &str) -> Result<Ticket, String> {
     let listener =
         std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen for the sign-in: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
+    let mut ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
+    if let Some(a) = auto {
+        ask["auto"] = a;
+    }
     let mut r = agent()
         .post(&format!("{control}/auth/app"))
         .config()
@@ -627,7 +631,7 @@ pub fn redeem_url(control: &str, id: &str, grant: &str, verifier: &str) -> tauri
     format!("{control}/#app-redeem={id}.{grant}.{verifier}").parse().unwrap()
 }
 
-fn hex(b: &[u8]) -> String {
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -635,7 +639,7 @@ fn hex(b: &[u8]) -> String {
 /// loopback port (`GET /arugula-signin?ticket=…&grant=…`; a certificate an
 /// older page adds is ignored); none if ten minutes pass. The browser gets
 /// `DONE_PAGE`, which brings the app forward (#2161).
-fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<String> {
+pub fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
     let deadline = std::time::Instant::now() + Duration::from_secs(600);
     listener.set_nonblocking(true).ok()?;

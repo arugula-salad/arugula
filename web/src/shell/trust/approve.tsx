@@ -7,14 +7,22 @@
 import { useEffect, useState } from "preact/hooks";
 import { CopyText } from "../../shared/ui/copy";
 import { Modal } from "../../shared/ui/modal";
-import { forgetSignInJoin, RefusedError, signedInForJoin, takesSecret, type ControlSession, type JoinRequest } from "../control";
+import {
+  bindAppSignIn,
+  forgetSignInJoin,
+  RefusedError,
+  signedInForJoin,
+  takesSecret,
+  type AppLogin,
+  type ControlSession,
+  type JoinRequest,
+} from "../control";
 import { normalizeCode, normalizeSecret, splitJoinCode } from "../e2e/cert.ts";
 import { addsInOneClick, cantAdd } from "../../shared/team-adds.ts";
 import { WhosePicker } from "./whose";
 import { clearHash } from "./common";
 import { appAddress, type PagesFlag } from "../app-redirect";
 import { noteAdded } from "../ui/added-note";
-import { appSignInTicket } from "../../shared/desktop";
 
 /** A machine's join, by its code: from its approval link, or typed in.
  *
@@ -24,7 +32,7 @@ import { appSignInTicket } from "../../shared/desktop";
  * added from the whole link (or the whole code typed in), not the code
  * alone; one that reached this page without it asks for the rest of the
  * code. */
-export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string }) {
+export function JoinPrompt({ s, code: whole, app }: { s: ControlSession; code: string; app?: { id: string; nonce: string } | null }) {
   const parts = splitJoinCode(whole);
   const code = parts?.code ?? whole;
   // #760: the rest of the code, typed when the page has only the first half.
@@ -60,11 +68,26 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       },
     );
   }, [code]);
+  // First run v2's sign-in (Arugula #2449): control's word on the app's
+  // ticket, whether this session signed in for it and for this join.
+  const [said, setSaid] = useState<AppLogin | null | undefined>(app ? undefined : null);
+  useEffect(() => {
+    if (!app) return setSaid(null);
+    s.showAppLogin(app.id).then(
+      (a) => {
+        // Signed in already, not for this ticket: sign in for it, once.
+        if (!a.auto && !a.allowed && a.kind === "app" && bindAppSignIn(app)) return;
+        setSaid(a);
+      },
+      () => setSaid(null),
+    );
+  }, [app?.id]);
+  const forTicket = !!said?.auto && said.kind === "app" && said.join === code;
   // Arugula #2160: signed in from this link, with nothing to pick, the
   // machine is added as the page comes back, and a line says so. If that
   // fails, the dialog shows, with why.
   const [quiet, setQuiet] = useState<"no" | "adding" | "failed">("no");
-  const askless = quiet !== "failed" && asksNothing(s, j, parts?.secret ?? null);
+  const askless = quiet !== "failed" && said !== undefined && asksNothing(s, j, parts?.secret ?? null, forTicket);
   useEffect(() => {
     if (!askless || quiet !== "no" || !j || !parts?.secret) return;
     setQuiet("adding");
@@ -72,9 +95,8 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       () => {
         forgetSignInJoin();
         noteAdded(j.cert.name);
-        // First run v2's sign-in window (Arugula #2449): on to the app's
-        // own sign-in, which it was opened for.
-        if (toAppSignIn()) return;
+        // First run v2's sign-in (Arugula #2449): on to the app's ticket.
+        if (toAppSignIn(app)) return;
         // Signed up or in from the machine's link: on to the app's Overview,
         // where the machine is now, not to that machine's page, which the
         // `?machine=` the page took would open (Arugula #2421).
@@ -90,9 +112,10 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
       },
     );
   }, [askless]);
-  // Nothing to show while it's added, or while a join this tab signed in
-  // for is still being looked up.
-  if (askless || quiet === "adding" || (!j && !err && signedInForJoin(code))) return null;
+  // Nothing to show while it's added, while a join this tab signed in
+  // for is still being looked up, or while control is asked about the
+  // app's ticket.
+  if (askless || quiet === "adding" || (!j && !err && signedInForJoin(code)) || said === undefined) return null;
   // A code control doesn't know says so, in words, with nothing to approve
   // (UI audit #179: it showed "no such code (expired?)" over Add).
   if (unknown && !j)
@@ -238,7 +261,7 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
             setBusy(true);
             try {
               await s.addJoin(j.code, j.cert, team?.team ?? null, teamBox, sealed ? secret : null);
-              if (!toAppSignIn()) clearHash();
+              if (!toAppSignIn(app)) clearHash();
             } catch (e) {
               failed(e);
             }
@@ -251,13 +274,12 @@ export function JoinPrompt({ s, code: whole }: { s: ControlSession; code: string
   );
 }
 
-/** In First run v2's sign-in window (Arugula #2449), once the machine is
- * added: the app's sign-in it was opened for is next (`#app=`, which
- * allows itself there). False anywhere else. */
-function toAppSignIn(): boolean {
-  const ticket = appSignInTicket();
-  if (!ticket) return false;
-  location.hash = `#app=${ticket}`;
+/** First run v2's sign-in (Arugula #2449), once the machine is added: the
+ * app's ticket is next (`#app=TICKET.NONCE`), which allows itself only if
+ * control says so. False without one. */
+function toAppSignIn(app: { id: string; nonce: string } | null | undefined): boolean {
+  if (!app) return false;
+  location.hash = `#app=${app.id}.${app.nonce}`;
   return true;
 }
 
@@ -268,10 +290,12 @@ function toAppSignIn(): boolean {
  * team to offer. Anything else asks, as before: a link opened by a browser
  * already signed in, someone who can put it in a team, a team it asked
  * for. */
-function asksNothing(s: ControlSession, j: JoinRequest | null, secret: string | null): boolean {
+function asksNothing(s: ControlSession, j: JoinRequest | null, secret: string | null, forTicket = false): boolean {
   if (!j || !secret || j.cert.kind !== "daemon" || j.team) return false;
   if (!s.teamsLoaded || s.teams.some(addsInOneClick)) return false;
-  return signedInForJoin(j.code);
+  // Or control said this session signed in for First run v2's ticket,
+  // which names this join (Arugula #2449).
+  return signedInForJoin(j.code) || forTicket;
 }
 
 /** Letters people read for digits in a join code: its alphabet has no

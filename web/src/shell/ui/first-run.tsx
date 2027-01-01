@@ -8,11 +8,12 @@
 //
 // Its first step is the account, made in the app (Arugula #2449): Continue
 // with GitHub starts this machine's join, as Getting started's Sign in does,
-// and hands its link to the app, which signs in in a window of its own
-// (crates/desktop/src/signin_window.rs). There, GitHub's sign-in makes the
-// account if it's new, the machine is added, and the app is signed in; the
-// window closes and this one goes on to the platform page, whose
-// full-window chief of staff (#2451) gates on the same `firstRunV2()`.
+// and hands its link to the app, which signs in in a sheet over this window
+// (macOS) or a window of its own (crates/desktop/src/signin_window.rs).
+// There, GitHub's sign-in makes the account if it's new, the machine is
+// added, and the app is signed in; the sheet closes and this window goes
+// on to the platform page, whose full-window chief of staff (#2451) gates
+// on the same `firstRunV2()`.
 
 import { useState } from "preact/hooks";
 import { EmptyState } from "../../shared/ui/block-states";
@@ -81,7 +82,7 @@ export function FirstRunV2() {
         title="Welcome to Arugula"
         why={
           at.opened
-            ? "Sign in with GitHub in the window that opened. It closes by itself when you're in."
+            ? "Sign in with GitHub where it opened. It closes by itself when you're in."
             : "Continue with GitHub to make your account, or to sign in if you have one."
         }
         action={

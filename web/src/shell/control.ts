@@ -509,7 +509,8 @@ export function signInNext(): string {
   } catch {
     // Without storage the link has to be opened again after signing in.
   }
-  return location.pathname + (join ? `#join=${joinInHash()}` : "");
+  const app = join?.[3] && join[4] ? `&app=${join[3]}.${join[4]}` : "";
+  return location.pathname + (join ? `#join=${joinInHash()}${app}` : "");
 }
 
 /** Back from signing in: the invite link with its seed (presigned or, since
@@ -619,6 +620,12 @@ export interface AppLogin {
    * app, or (#1247) a native app on a phone, in its sign-in sheet. None
    * from a control before then. */
   kind?: "app" | "cli" | "native";
+  /** First run v2 (Arugula #2449): control's word that this session signed
+   * in with GitHub for this ticket, from the nonce only the app that asked
+   * holds. Only then does the page allow it, and add `join` (the machine's
+   * code the ticket named), without asking. None from a control before. */
+  auto?: boolean;
+  join?: string | null;
 }
 
 /** Where a native app hears its grant (#1247): its own scheme, which the
@@ -631,8 +638,51 @@ export { agentName } from "../shared/account";
 /** The whole join code in `#join=CODE` or `#join=CODE.SECRET` (#760), as
  * it is there. A link a waiting browser handed on before #1004 may carry
  * its code too (`&device=LOOKUP.SECRET`, #761): nothing waits for it now,
- * so it's ignored. */
-export const JOIN_HASH = /^#join=([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)?)(?:&device=([A-Za-z0-9-]+\.[A-Za-z0-9-]+))?$/;
+ * so it's ignored. First run v2's sign-in (Arugula #2449) adds the
+ * desktop app's ticket and nonce (`&app=TICKET.NONCE`, `appSignInInHash`). */
+export const JOIN_HASH =
+  /^#join=([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)?)(?:&device=([A-Za-z0-9-]+\.[A-Za-z0-9-]+))?(?:&app=([0-9a-f]{16,128})\.([0-9a-f]{64}))?$/;
+
+/** A desktop app asking to sign in (`#app=TICKET`, M48), with First run
+ * v2's nonce (`#app=TICKET.NONCE`, Arugula #2449). */
+export const APP_HASH = /^#app=([0-9a-f]{16,128})(?:\.([0-9a-f]{64}))?$/;
+
+/** First run v2's sign-in (Arugula #2449): the desktop app's ticket and the
+ * nonce it keeps, on its join's link (`&app=`) or its ticket's
+ * (`#app=TICKET.NONCE`). The page never takes them as a yes: it hands them
+ * to `/auth/github`, and control says whether this session signed in for
+ * that ticket (`AppLogin.auto`). */
+export function appSignInInHash(hash: string = location.hash): { id: string; nonce: string } | null {
+  const j = JOIN_HASH.exec(hash);
+  if (j?.[3] && j[4]) return { id: j[3], nonce: j[4] };
+  const a = APP_HASH.exec(hash);
+  return a?.[2] ? { id: a[1], nonce: a[2] } : null;
+}
+
+/** GitHub's sign-in for First run v2's ticket (Arugula #2449): control
+ * checks the nonce against the ticket, always shows GitHub's account picker
+ * (a person's click) and marks the session it makes as signed in for the
+ * ticket. `next` is where to come back to, as `signInNext` says. */
+export function appSignInUrl(app: { id: string; nonce: string }, next: string): string {
+  const q = new URLSearchParams({ reauth: "true", app: app.id, nonce: app.nonce, next });
+  return `/auth/github?${q}`;
+}
+
+/** Sign in again for First run v2's ticket, once per ticket in this tab:
+ * a browser signed in already has a session that isn't the ticket's, so
+ * control asks for one that is. False when it's been tried, and then the
+ * page asks, as it always has. */
+export function bindAppSignIn(app: { id: string; nonce: string }): boolean {
+  const key = `arugula:app-signin:${app.id}`;
+  try {
+    if (sessionStorage.getItem(key)) return false;
+    sessionStorage.setItem(key, "1");
+  } catch {
+    return false;
+  }
+  location.assign(appSignInUrl(app, signInNext()));
+  return true;
+}
 
 /** The machine's join code this page was opened to approve
  * (`#join=CODE`), if any: the code only, which is all control is told. */
