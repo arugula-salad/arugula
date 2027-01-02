@@ -84,27 +84,15 @@ test("the chief of staff opens a Doc beside Boards without taking the focus; Boa
   await page.screenshot({ path: info.outputPath("overview-layout-doc.png") });
 });
 
-test("collapsing the side hands its width to the work, with or without panes beside Boards; opening it takes the width back (#1722)", async ({ page }, info) => {
+test("the side has no collapse, with or without panes beside Boards (Arugula #2465)", async ({ page }) => {
   const l = await open(page);
-  const main = async () => (await page.locator("[data-ov-main]").boundingBox())!.width;
   for (const beside of [false, true]) {
     if (beside) {
       await l.lead(doc(1));
       await expect(page.locator(".ov.is-beside")).toBeVisible();
     }
-    const [wide, s] = [await main(), await side(page)];
-    await page.locator("[data-panel-collapse]").click();
-    await expect(page.locator("[data-panel-shut]")).toBeVisible();
-    expect(await side(page)).toBeLessThan(60);
-    // The work grows by the side's width, less the strip's.
-    expect(Math.abs(await main() - wide - (s - (await side(page))))).toBeLessThan(2);
-    // The rail is at the page's right edge, not just after the work with space beyond it.
-    const [ov, rail] = [(await page.locator(".ov").boundingBox())!, (await page.locator("[data-panel-open]").boundingBox())!];
-    expect(Math.abs(ov.x + ov.width - (rail.x + rail.width))).toBeLessThan(2);
-    await page.screenshot({ path: info.outputPath(`overview-collapsed${beside ? "-beside" : ""}.png`) });
-    await page.locator("[data-panel-open]").click();
     await expect(page.locator("[data-kit=panel]")).toBeVisible();
-    expect(Math.abs(await main() - wide)).toBeLessThan(2);
+    await expect(page.locator("[data-panel-collapse], [data-panel-open], [data-panel-edge]")).toHaveCount(0);
   }
 });
 

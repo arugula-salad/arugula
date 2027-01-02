@@ -1,7 +1,7 @@
 // A Doc's page on a phone (Arugula #1548), 390×844 portrait: one column,
 // its head (the title, then its actions) above its body, its contents
 // folded into the ⋯ (On this page, then Linked) rather than a rail, and
-// the agent panel a bar at its foot with no key chip. On a fixture page
+// the agent column under it, never folded (Arugula #2465), with no key chip. On a fixture page
 // (doc-phone-page.tsx) with the app's agent panel; the platform's answers
 // are this spec's. DOC_PHONE_SHOTS=DIR keeps its pictures.
 import { expect, test, type Page, type Route } from "@playwright/test";
@@ -57,13 +57,14 @@ test("a Doc on a phone is one column: its head, then its body, its contents in t
   // Its actions under it.
   expect((await page.locator(".doc-head [data-doc-more]").boundingBox())!.y).toBeGreaterThanOrEqual(t.y + t.height);
   expect(f.width).toBeGreaterThan(300);
-  // No rail of contents, and the agent panel is a bar at the foot, under the Doc.
+  // No rail of contents, and the agent column under the Doc, never folded to a bar (Arugula #2465).
   await expect(page.locator("[data-doc-toc]")).toBeHidden();
-  const strip = page.locator("[data-panel-open]");
-  await expect(strip).toBeVisible();
-  const s = (await strip.boundingBox())!;
+  await expect(page.locator("[data-panel-open]")).toHaveCount(0);
+  const col = page.locator("[data-agent-column]");
+  await expect(col).toHaveCount(1);
+  const s = (await col.boundingBox())!;
   expect(s.width).toBeGreaterThan(300);
-  expect(s.height).toBeLessThan(60);
+  expect(s.y).toBeGreaterThanOrEqual(f.y + f.height);
   // No key chips on touch.
   await expect(page.locator(".k-kbd:visible")).toHaveCount(0);
   // Nothing scrolls sideways.

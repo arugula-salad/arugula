@@ -1,10 +1,10 @@
-// A board's own page (Lift 5a, Arugula #1481): the desk. On the left two
-// thirds its tabs (the board's own, then what's opened beside it: Lift 5b,
+// A board's own page (Lift 5a, Arugula #1481): the desk. On the left its
+// tabs (the board's own, then what's opened beside it: Lift 5b,
 // place-layout.spec.ts),
 // the red alert strip (a mark and an edge, no fill), the open PRs one row
-// each, and the title block (meta, lead, machine, progress); on the right
-// third the board's Needs you as rows, a teammate's asks folded, above the
-// lead's panel. The sidebar is gone: Filter and Add row are in the title
+// each, the board's Needs you as rows, a teammate's asks folded, and the
+// title block (meta, lead, machine, progress); on the right the work
+// sections' agent column with its lead (Arugula #2465). The sidebar is gone: Filter and Add row are in the title
 // block, the rest in its ⋯. On the app's frame fixture (app-frame-page.tsx),
 // with the cloud's answers made up here.
 import AxeBuilder from "@axe-core/playwright";
@@ -59,7 +59,7 @@ async function openDesk(page: Page, answers: unknown[] = [], path = `/p/${P}/boa
   if (path.startsWith("/p/")) await expect(page.locator(`[data-board-desk="${B}"]`)).toBeVisible();
 }
 
-test("the board on the left two thirds, its Needs you and lead on the right third; no sidebar", async ({ page }, info) => {
+test("the board on the left, its Needs you over its panes, and its lead in the agent column on the right; no sidebar", async ({ page }, info) => {
   await openDesk(page);
   const main = (await page.locator(".board-desk-main").boundingBox())!;
   const side = (await page.locator(".board-desk-side").boundingBox())!;
@@ -104,24 +104,24 @@ test("the board fills its tab body to the right panel, as a Doc tab does, at 144
   }
 });
 
-test("collapsing the side hands its width to the board; opening it takes the width back (#1722)", async ({ page }, info) => {
+test("the agent column is the work sections' one (Arugula #2465): 420 from a 1440 window, 360 below it; no drag, no fold, no width keys", async ({ page }, info) => {
   await openDesk(page);
-  const width = async (sel: string) => (await page.locator(sel).boundingBox())!.width;
-  const [wide, s] = [await width(".board-desk-main"), await width(".board-desk-side")];
-  await page.screenshot({ path: info.outputPath("board-desk-open.png") });
-  await page.locator("[data-panel-collapse]").click();
-  await expect(page.locator("[data-panel-shut]")).toBeVisible();
-  const strip = await width(".board-desk-side");
-  expect(strip).toBeLessThan(60);
-  // The board grows by the side's width, less the strip's.
-  expect(Math.abs(await width(".board-desk-main") - wide - (s - strip))).toBeLessThan(2);
-  // The rail is at the desk's right edge, not just after the board with space beyond it.
-  const [desk, rail] = [(await page.locator(".board-desk").boundingBox())!, (await page.locator("[data-panel-open]").boundingBox())!];
-  expect(Math.abs(desk.x + desk.width - (rail.x + rail.width))).toBeLessThan(2);
-  await page.screenshot({ path: info.outputPath("board-desk-collapsed.png") });
-  await page.locator("[data-panel-open]").click();
-  await expect(page.locator("[data-kit=panel]")).toBeVisible();
-  expect(Math.abs(await width(".board-desk-main") - wide)).toBeLessThan(2);
+  const side = page.locator(".board-desk-side");
+  const col = side.locator("[data-agent-column]");
+  const width = async () => Math.round((await col.boundingBox())!.width);
+  await expect(col).toHaveAttribute("data-agent-charge", `thread:${B}`);
+  expect(await width()).toBe(420);
+  await expect(side.locator("[data-panel-edge], [data-panel-collapse], [data-panel-open]")).toHaveCount(0);
+  // [, ] and \ are nobody's now: the column stays as it is.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const k of ["[", "]", "\\"]) await page.keyboard.press(k);
+  expect(await width()).toBe(420);
+  await expect(side.locator("[data-kit=panel]")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(width).toBe(360);
+  await page.setViewportSize({ width: 1439, height: 900 });
+  await expect.poll(width).toBe(360);
+  await page.screenshot({ path: info.outputPath("board-column-1439.png") });
 });
 
 test("the right third is the agent panel (#1520): one tab style, ✦ Chief of staff always named, and the board's one tab, Chat its channel and Agent its lead, with what else it leads (Arugula #2387)", async ({ page }, info) => {
@@ -138,7 +138,9 @@ test("the right third is the agent panel (#1520): one tab style, ✦ Chief of st
   // The board's tab, in front: its channel, its thread.
   await expect(tabs.nth(1)).toHaveText("# Product improvements");
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
-  await expect(side.locator("[data-needs-list]")).toBeVisible();
+  // Needs you is the board's, in the thing, not over the column (Arugula #2465).
+  await expect(side.locator("[data-needs-list]")).toHaveCount(0);
+  await expect(page.locator(".board-desk-main [data-needs-list]")).toBeVisible();
   await expect(side.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
   // No switch in the tab row; Agent is its lead, with what else it leads, and the tab stays.
   await expect(side.locator("[data-panel-toggle]")).toHaveCount(0);

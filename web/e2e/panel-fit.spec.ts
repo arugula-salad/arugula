@@ -180,7 +180,8 @@ test("a board's lead: narrow, then wide, then narrow, the window in front sizes 
   await front(page, false);
   await front(other, true);
   const wideCols = await slotCols(wide, cell);
-  expect(wideCols).toBeGreaterThan(cols + 10);
+  // The agent column is 360 px below a 1440 window and 420 from it (Arugula #2465): 60 px more.
+  expect(wideCols).toBeGreaterThan(cols + 4);
   await expect.poll(() => stty(other, pane), { timeout: 15_000 }).toBe(wideCols);
   // The narrow window, behind, draws it smaller.
   await expect.poll(() => narrow.evaluate((p) => p.querySelector<HTMLElement>(".work-slot .term-host")!.style.transform)).toMatch(/^scale\(/);

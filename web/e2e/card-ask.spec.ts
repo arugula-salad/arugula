@@ -131,14 +131,20 @@ test("an issue on no board is the issue, with no card parts", async ({ page }) =
   await expect(page.locator("[data-issue-labels]")).toBeVisible();
 });
 
-test("a card's page has the agent panel beside it, its worker in front; an issue on no board has none (#1520)", async ({ page }) => {
+test("a card's page has the agent column beside it, its worker in front (#1520); an issue on no board has it too, with the chief of staff (Arugula #2465)", async ({ page }) => {
   await openCard(page, ISSUE);
-  const side = page.locator(`[data-card-place="${ISSUE}"] [data-kit=panel]`);
-  const tabs = side.locator("[role=tab]");
+  const col = page.locator(`[data-card-place="${ISSUE}"] > [data-agent-column]`);
+  const tabs = col.locator("[data-kit=panel] [role=tab]");
   await expect(tabs).toHaveCount(2);
   await expect(tabs.nth(1)).toHaveText("#1443");
   await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  expect(Math.round((await col.boundingBox())!.width)).toBe(420);
   await openCard(page, LOOSE);
   await expect(page.locator("[data-card-place]")).toHaveCount(0);
-  await expect(page.locator("[data-kit=panel]")).toHaveCount(0);
+  const loose = page.locator("[data-work-frame] > [data-agent-column]");
+  await expect(loose).toHaveAttribute("data-agent-charge", "chief");
+  await expect(loose.locator("[data-kit=panel] [role=tab]")).toHaveCount(1);
+  await expect(loose.locator("[data-kit=panel] [role=tab]").first()).toHaveAttribute("aria-selected", "true");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect.poll(async () => Math.round((await loose.boundingBox())!.width)).toBe(360);
 });

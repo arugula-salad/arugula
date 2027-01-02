@@ -1179,13 +1179,19 @@ a.k-ref:hover {
     width: auto;
     height: max(70vh, min(360px, 100vh - 56px));
   }
+  /* Stacked, the page scrolls: the thing as tall as it is, the column under it. */
   .k-work,
   .k-work:has(> .k-agent-col),
   .k-work.has-list,
   .k-work.has-list:has(> .k-agent-col) {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     height: auto;
+  }
+  .k-work-list,
+  .k-work-thing {
+    overflow: visible;
   }
   .k-agent-col > .k-panel-col {
     flex: none;
