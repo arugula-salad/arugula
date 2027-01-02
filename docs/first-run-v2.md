@@ -98,6 +98,63 @@ There is one check for the new flow's pieces to gate on:
 - **In a test:** fake the app as `control-dropped.spec.ts` does:
   `page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }))`.
 
+## The chief of staff starts by itself (#2450)
+
+With the switch on, nobody presses Start. The full-window chief of staff
+(`FirstRunPlace`, #2451) draws `StaffAuto` (`web/src/app/panel-staff.tsx`)
+in place of Start while no chief of staff leads the staff room. An asleep
+one keeps "Run it on another machine".
+
+1. Once the fleet has a machine that can run it (the one Start would pick),
+   two things are asked at once: the machine's `GET /api/agents/adapters`
+   and the reader's grants.
+2. If Claude Code's readout says it isn't signed in, one plain step shows
+   instead. Install it with `curl -fsSL https://claude.ai/install.sh | bash`,
+   unless it's found, then run `claude` and sign in. The step has no button:
+   the readout is asked again every 3 s, and it starts as soon as the
+   readout says it's ready.
+3. If the adapter's entry says `no_node` (no Node 20+ for the adapter its
+   start installs, #2426), a step the same way says to install Node
+   (`mise use -g node@22`, or nodejs.org), and starts once it's there.
+4. Otherwise the grants Start's card would ask for are given as the reader,
+   with no card. Then start_agent runs as Start's does, with `keep: true`.
+5. A start that fails with the daemon's words for Claude Code missing or
+   signed out, or for no Node (#2426, #2080), shows the same step. Only another start can
+   tell then, so it tries again every 20 s. Any other failure says why,
+   with Try again.
+
+The readout is the claude entry's `claude: {found, signed_in}` (Rust:
+`claude_code` in `crates/daemon/src/agent/adapters.rs`). It only reads
+files and the PATH, so it's cheap to ask often.
+- `found`: `claude` is found the way #2426 finds Node, because launchd's
+  PATH is bare. It looks on the PATH an agent gets (the login shell's,
+  #161), beside the Node mise installed (`npm -g`), in mise's shims, in
+  `~/.local/bin` and `~/.claude/local` (its installer's), and in Homebrew's
+  dirs.
+- `signed_in`: Claude Code's config has a login (`ClaudeLogin`), or the
+  environment has an API key or token.
+
+Only `signed_in` decides, because the adapter's SDK brings its own Claude
+Code. `found` only picks the words.
+
+In the app, it starts only once the app names this machine as its own
+(`ownMachine`, #2444), waiting at most 15 s. A join turns remote input off
+(#2320), so a channel through control's relay holds even the owner to
+watching; only the app's own channel to its daemon doesn't. A start refused
+with "only the owner can do that" is tried again for 10 s as a backstop,
+then says why.
+
+One start between windows. The daemon is the backstop: start_agent's
+`keep` answers with the chief of staff already running on that machine for
+that project, whether its start has finished or not. It starts nothing and
+closes nothing. Without `keep`, a start replaces the running one, as Start
+and Restart do. On the page, while a start is on its way, this page's own
+guard (`justStarted`) holds. So does a stamp in localStorage, under a Web
+Lock where the webview has Web Locks, for the lead's grace (30 s). A reload
+or a second app window then reads the room until its lead is named,
+instead of starting another. If this page started one and nothing leads
+after the grace, it says why, and only Try again starts it again.
+
 ## The account, made in the app (#2449)
 
 The new first run's first screen (`FirstRunV2`) has one button,
@@ -138,7 +195,14 @@ the person's browser.
    - The app's listener takes it (`cloud::await_grant`). Its page opens
      `arugula://signed-in`, the sheet's callback, and that ends the sheet.
      The window catches the navigation instead.
-   - The window that asked redeems the grant on control's page
+   - The sign-in closes, and the window that asked says "Finishing
+     sign-in…". It waits, at most 10 s, until the daemon says it has joined
+     this control with its id (`joined_to` in `signin_window::finish`,
+     #2450). That fills what `own_daemon` answers, so the platform page's
+     first connect to its machine is the app's own channel, not control's
+     relay, where the join's remote input off (#2320) holds even the owner
+     to watching. After 10 s it goes on anyway.
+   - The window then redeems the grant on control's page
      (`#app-redeem=`), as the browser's hand-over does.
    - From there it goes on to the platform page.
 
@@ -157,6 +221,12 @@ Google" on GitHub's sign-in page. Google refuses sign-ins in an app's
 webview.
 
 ## The test
+
+`web/e2e/first-run-v2-start.spec.ts` covers the start (#2450). With the
+switch on, it starts with no press and says hello. A reload and a second
+window mid-start don't start another. With Claude Code missing, then
+signed out, the step shows, then it starts once it's ready. The daemon's
+own words show the same step. With the switch off, Start is today's.
 
 `web/e2e/first-run-v2.spec.ts` starts a daemon at its first start and opens
 its page three ways. In the app with the switch on, the new first run shows

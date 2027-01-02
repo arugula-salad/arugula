@@ -191,19 +191,71 @@ fn finish(a: &Asked, grant: &str) {
     cloud::set_signed_in(&a.app, &a.control, true);
     cloud::set_local_only(&a.app, None);
     let (h, opener) = (a.app.clone(), a.opener.clone());
+    // The sign-in closes at once, and the window that asked says it's
+    // finishing (Arugula #2450).
+    let (h1, opener1) = (h.clone(), opener.clone());
     let _ = a.app.run_on_main_thread(move || {
         #[cfg(target_os = "macos")]
         sheet::cancel();
         #[cfg(not(target_os = "macos"))]
-        if let Some(w) = h.get_webview_window(window::LABEL) {
+        if let Some(w) = h1.get_webview_window(window::LABEL) {
             let _ = w.close();
         }
-        if let Some(w) = h.get_webview_window(&opener) {
-            let _ = w.navigate(redeem);
-            let _ = w.set_focus();
+        if let Some(w) = h1.get_webview_window(&opener1) {
+            let _ = w.eval(FINISHING);
         }
-        closed();
     });
+    // Arugula #2450: it redeems only once the app knows its daemon joined
+    // this control, with its id, which is what `own_daemon` answers with.
+    // The platform page then reaches its machine through the app, as one of
+    // its windows, from its first connect, never through control's relay,
+    // where the join's remote input off (#2320) holds even its owner to
+    // watching. Waited for on a thread of its own: this may be called in a
+    // webview's navigation. After `JOINED_WAIT` it goes on regardless.
+    let control = a.control.clone();
+    let go = move || {
+        if !joined_to(&control, cloud::local, JOINED_WAIT, JOINED_EVERY) {
+            eprintln!("arugula: the daemon didn't say it joined {control} within {JOINED_WAIT:?}; going on");
+        }
+        let h2 = h.clone();
+        let _ = h.run_on_main_thread(move || {
+            if let Some(w) = h2.get_webview_window(&opener) {
+                let _ = w.navigate(redeem);
+                let _ = w.set_focus();
+            }
+            closed();
+        });
+    };
+    if let Err(e) = std::thread::Builder::new().name("signin-joined".into()).spawn(go) {
+        eprintln!("arugula: couldn't wait for the join: {e}");
+    }
+}
+
+/// How long the sign-in waits for the daemon to say it joined before the
+/// window goes on regardless (Arugula #2450): the page's start waits for
+/// the app's own machine too (`StaffAuto`).
+const JOINED_WAIT: Duration = Duration::from_secs(10);
+const JOINED_EVERY: Duration = Duration::from_millis(250);
+
+/// What the window that asked shows while the join lands (Arugula #2450):
+/// its page hears it and says "Finishing sign-in…" (shell/ui/first-run.tsx).
+const FINISHING: &str = "window.dispatchEvent(new Event('arugula:signin-finishing'))";
+
+/// Whether the daemon, as `read` reads it (`cloud::local`), says it's
+/// joined to `control` with its id, within `bound`, asking every `every`.
+fn joined_to(control: &str, mut read: impl FnMut() -> cloud::Local, bound: Duration, every: Duration) -> bool {
+    let want = control.trim_end_matches('/');
+    let until = Instant::now() + bound;
+    loop {
+        let l = read();
+        if l.id.is_some() && l.control.as_deref().map(|c| c.trim_end_matches('/')) == Some(want) {
+            return true;
+        }
+        if Instant::now() + every > until {
+            return false;
+        }
+        std::thread::sleep(every);
+    }
 }
 
 /// Continue with GitHub (First run v2, Arugula #2449): the sign-in, for
@@ -485,6 +537,36 @@ mod tests {
         });
         assert_eq!(named(&c), ["https://control.test", "http://127.0.0.1:9000", "https://join.test"]);
         assert!(named(&serde_json::json!({})).is_empty());
+    }
+
+    /// Arugula #2450: the window redeems once the daemon says it's joined
+    /// to this control with its id; with none by the bound, it goes on.
+    #[test]
+    fn it_waits_for_the_join_then_goes_on_regardless() {
+        let local = |control: Option<&str>, id: Option<&str>| cloud::Local {
+            control: control.map(str::to_owned),
+            id: id.map(str::to_owned),
+            ..Default::default()
+        };
+        let every = Duration::from_millis(5);
+        // Joined on the third reading, this control (a trailing slash aside).
+        let mut reads = 0;
+        let read = || {
+            reads += 1;
+            match reads {
+                1 => local(None, None),
+                2 => local(Some("https://control.test"), None),
+                _ => local(Some("https://control.test/"), Some("m1")),
+            }
+        };
+        assert!(joined_to("https://control.test", read, Duration::from_secs(5), every));
+        assert_eq!(reads, 3);
+        // Another control's id, or none ever: it gives up at the bound.
+        let bound = Duration::from_millis(60);
+        let at = Instant::now();
+        assert!(!joined_to("https://control.test", || local(Some("https://other.test"), Some("m1")), bound, every));
+        let took = at.elapsed();
+        assert!(took >= bound - every && took < bound + Duration::from_millis(200), "{took:?}");
     }
 
     #[test]

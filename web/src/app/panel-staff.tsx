@@ -45,6 +45,8 @@ import { follow, pathOf } from "../platform/router";
 import { PERSONAL, ownerKey } from "../platform/owners";
 import { cosMissing, cosNeeds, liveNeed, needLabel, needList, TEAM_PROJECT_GRANTS, type Grant, type NeedGrant, type Role } from "../platform/settings/grants";
 import { Toggle } from "../shared/kit/field";
+import { CopyText } from "../shared/ui/copy";
+import { ownMachine, tauriInvoke } from "../shared/desktop";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
 interface ToolResult {
@@ -56,10 +58,11 @@ interface ToolResult {
 
 /** Start the chief of staff on `host` in `project`, or say why it didn't:
  * why it doesn't lead, when it started but doesn't (Arugula #2426). */
-async function startOn(fleet: Fleet, host: string, project: string): Promise<string | undefined> {
+async function startOn(fleet: Fleet, host: string, project: string, keep = false): Promise<string | undefined> {
+  // `keep` (Arugula #2450): one already running there is the answer, not replaced.
   const res = await fleet.request(host, "POST", "/api/mcp/call", {
     tool: "start_agent",
-    arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "" },
+    arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "", ...(keep ? { keep } : {}) },
     client: "Overview",
   });
   const v = await res.json<ToolResult & { error?: string }>().catch(() => null);
@@ -396,6 +399,246 @@ export function StaffStart({ project, fleet, hostedIn, workspaceOf }: { project:
       {s.can.length > 0 && <StaffGo s={s} go="Start" />}
       <StaffCannot s={s} workspaceOf={workspaceOf} />
       <StaffAfter s={s} />
+    </div>
+  );
+}
+
+/** Claude Code on a machine, as its `GET /api/agents/adapters` says
+ * (Arugula #2450): found, and signed in. Undefined from a daemon from before. */
+type ClaudeCode = { found: boolean; signed_in: boolean };
+
+/** Its adapter's entry there: `state` no_node when there's no Node 20+ it
+ * runs on (`node`: the one there is, too old), and Claude Code's own. */
+type ClaudeAdapter = { state?: string; node?: string | null; claude?: ClaudeCode };
+
+async function claudeCodeOn(fleet: Fleet, host: string): Promise<ClaudeAdapter | undefined> {
+  const res = await fleet.request(host, "GET", "/api/agents/adapters");
+  const v = await res.json<{ adapters?: ({ kind?: string } & ClaudeAdapter)[] }>().catch(() => null);
+  return v?.adapters?.find((a) => a.kind === "claude");
+}
+
+/** A start's failure that's Claude Code not there or not signed in, as the
+ * daemon says it (#2426's and #2080's words, and #379's login). */
+/** A start the machine refused as not its owner's (authz.rs' words). In
+ * the app that's a channel that came through control's relay, which a
+ * join's remote input off holds to watching (#2320), not the app's own
+ * (#2444): a backstop tries again, quietly, for `OWNER_SETTLES_MS`. */
+const notOwnerYet = (why: string) => why.includes("only the owner can do that");
+const OWNER_SETTLES_MS = 10_000;
+/** How long, in the app, a start waits for the app to name this machine its
+ * own (`ownMachine`), so the page reaches it as one of its windows. */
+const OWN_WAIT_MS = 15_000;
+/** Since when this page has waited so, by project. */
+const ownSince = new Map<string, number>();
+/** Since when this page's starts of a project were refused so. */
+const refusedSince = new Map<string, number>();
+
+/** A start's failure that's no Node 20+ for the adapter (#2426's words). */
+const nodeNotReady = (why: string) => /needs Node \d+\+/.test(why);
+
+const claudeNotReady = (why: string) => /Claude Code isn't installed|claude: (command )?not found|not logged in|\/login|authenticat/i.test(why);
+
+/** How often First run v2 asks again whether Claude Code is ready: a file
+ * read on the daemon, so often enough that it starts soon after. */
+const RECHECK_MS = 3_000;
+/** How often it starts again when only the start can say (a daemon from
+ * before #2450's readout). */
+const RETRY_MS = 20_000;
+
+/** The windows' shared word that one of them is starting `project`'s chief
+ * of staff (Arugula #2450): two app windows, or a reload mid-start, start
+ * one between them. A stamp kept for the lead's grace. */
+const stampKey = (project: string) => `arugula.firstrun.v2.start.${project}`;
+const stampedAt = (project: string): number => Number(globalThis.localStorage?.getItem(stampKey(project)) ?? 0) || 0;
+function stamp(project: string, at: number | null) {
+  try {
+    if (at === null) localStorage.removeItem(stampKey(project));
+    else localStorage.setItem(stampKey(project), String(at));
+  } catch {
+    // No storage: this page's own guard is still there.
+  }
+}
+
+/** `run` in one window at a time, where the webview has Web Locks; else
+ * now. False when another window holds it. */
+async function alone(project: string, run: () => Promise<void>): Promise<boolean> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks) return (await run(), true);
+  return locks.request(stampKey(project), { ifAvailable: true }, async (lock) => !!lock && (await run(), true));
+}
+
+type Auto = { at: "starting" } | { at: "claude"; found: boolean } | { at: "node"; has?: string } | { at: "failed"; why: string };
+
+/** First run v2's start (Arugula #2450): with no chief of staff leading the
+ * staff room, it starts by itself, once, on the machine Start would pick:
+ * the grants Start's card would ask for given as the reader with no card,
+ * then start_agent. While Claude Code isn't installed or signed in there,
+ * one plain step says what to do, and it asks again every few seconds,
+ * starting the moment it's ready. `waiting`: a start's lead on its way. */
+export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { project: string; fleet: Fleet; hostedIn: (id: string | undefined) => string | undefined; workspaceOf?: WorkspaceOf; waiting?: boolean }) {
+  const s = useStaffStart(project, fleet, hostedIn);
+  const [auto, setAuto] = useState<Auto>({ at: "starting" });
+  const [tick, setTick] = useState(0);
+  const spot = s.on;
+  const held = () => waiting || justStarted(project);
+  useEffect(() => {
+    if (!spot) return;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const again = (ms: number) => void (live && (timer = setTimeout(() => live && setTick((n) => n + 1), ms)));
+    // This page's start, its lead on its way: looked at again shortly.
+    if (held()) return (again(2_000), () => void ((live = false), clearTimeout(timer)));
+    // This page started one and nothing leads after its grace: why, and
+    // the person's Try again, never a second start by itself.
+    if (startedAt.has(project)) {
+      setAuto({ at: "failed", why: startFailed(project) ?? "Your chief of staff started, but nothing leads this room yet." });
+      return;
+    }
+    const go = async () => {
+      // Another window's start, or this one's before a reload: its room is
+      // read again until its lead is named or its grace is over.
+      const other = Date.now() - stampedAt(project);
+      if (other < LEAD_GRACE_MS) {
+        void chat.staffRoom(project).catch(() => {});
+        return again(Math.min(2_000, LEAD_GRACE_MS - other));
+      }
+      // In the app, its own machine once the app names it (#2444): a
+      // channel through the relay is held to watching by the join (#2320).
+      if (tauriInvoke() && spot.id && !spot.cloud && !(await ownMachine(spot.id))) {
+        const since = ownSince.get(project) ?? (ownSince.set(project, Date.now()), Date.now());
+        if (Date.now() - since < OWN_WAIT_MS) return again(500);
+      }
+      if (!live) return;
+      // Whether Claude Code and its Node are ready, and which grants are missing, at once.
+      const [adapter, have] = await Promise.all([claudeCodeOn(fleet, spot.name).catch(() => undefined), spot.id ? grants() : Promise.resolve([])]);
+      if (!live) return;
+      const claude = adapter?.claude;
+      if (claude && !claude.signed_in) {
+        setAuto({ at: "claude", found: claude.found });
+        return again(RECHECK_MS);
+      }
+      // No Node 20+ for the adapter its start installs (#2426).
+      if (adapter?.state === "no_node") {
+        setAuto({ at: "node", has: adapter.node ?? undefined });
+        return again(RECHECK_MS);
+      }
+      stamp(project, Date.now());
+      setAuto({ at: "starting" });
+      markStart(project, Infinity);
+      try {
+        const missing = spot.id ? cosMissing(have, spot.id, asksProject(project) ? project : "", roleIn(project)) : [];
+        if (missing.length) await giveAll(spot.id ?? "", missing);
+        const unled = await startOn(fleet, spot.name, project, true);
+        refusedSince.delete(project);
+        markStart(project, Date.now(), undefined, unled);
+        await chat.staffRoom(project);
+      } catch (e) {
+        const why = (e as Error).message;
+        stamp(project, null);
+        markStart(project, null, why);
+        if (!live) return;
+        // Only another start can say when it's ready now: seldom.
+        if (notOwnerYet(why) && Date.now() - (refusedSince.get(project) ?? (refusedSince.set(project, Date.now()), Date.now())) < OWNER_SETTLES_MS) {
+          setAuto({ at: "starting" });
+          again(RECHECK_MS);
+        } else if (nodeNotReady(why)) {
+          setAuto({ at: "node", has: /which has (v[\d.]+)/.exec(why)?.[1] });
+          again(adapter ? RECHECK_MS : RETRY_MS);
+        } else if (claudeNotReady(why)) {
+          setAuto({ at: "claude", found: !/isn't installed|not found/i.test(why) });
+          again(RETRY_MS);
+        } else setAuto({ at: "failed", why });
+      }
+    };
+    void alone(project, go).then(
+      (ran) => ran || again(2_000),
+      () => again(RECHECK_MS),
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [spot?.name, tick]);
+  if (!spot) {
+    // No machine of the reader's can run it yet (the fleet still dialling
+    // this one), or none can.
+    return s.can.length === 0 && (s.cannot.length > 0 || s.asleep.length > 0) ? (
+      <div data-ov-staff-auto="none">
+        <StaffCannot s={s} workspaceOf={workspaceOf} />
+      </div>
+    ) : (
+      <p class="dim" data-ov-staff-auto="waiting">
+        Getting your chief of staff ready…
+      </p>
+    );
+  }
+  if (auto.at === "claude") return <NeedsClaude found={auto.found} on={spot} />;
+  if (auto.at === "node") return <NeedsNode has={auto.has} on={spot} />;
+  if (auto.at === "failed")
+    return (
+      <div data-ov-staff-auto="failed">
+        <p role="alert" data-ov-staff-failed>
+          {auto.why}
+        </p>
+        <p>
+          <Button data-ov-staff-retry onClick={() => (markStart(project, null), setAuto({ at: "starting" }), setTick((n) => n + 1))}>
+            Try again
+          </Button>
+        </p>
+      </div>
+    );
+  return (
+    <p class="dim" data-ov-staff-auto="starting">
+      Starting your chief of staff on {label(spot)}…
+    </p>
+  );
+}
+
+/** Claude Code's one install command (#2080's words). */
+export const CLAUDE_INSTALL = "curl -fsSL https://claude.ai/install.sh | bash";
+
+/** First run v2's one step while Claude Code isn't ready (Arugula #2450):
+ * what to run, in a terminal on the machine it starts on, and no button:
+ * it starts by itself once Claude Code is signed in. Onboarding doesn't
+ * install Claude Code. */
+function NeedsClaude({ found, on }: { found: boolean; on: StaffSpot }) {
+  const where = on.here ? "this computer" : shortHost(on.name);
+  return (
+    <div data-ov-staff-auto="claude" data-ov-staff-claude={found ? "sign-in" : "install"}>
+      <h3>{found ? "You need to sign in to Claude Code, then come back here" : "You need Claude Code: install it, sign in, then come back here"}</h3>
+      <p class="dim">Your chief of staff runs on Claude Code, on {where}. In a terminal there:</p>
+      <ol>
+        {!found && (
+          <li>
+            Install it: <CopyText text={CLAUDE_INSTALL} data-ov-staff-claude-install />
+          </li>
+        )}
+        <li>
+          Sign in: run <CopyText inline text="claude" data-ov-staff-claude-login /> and sign in when it asks (or type <code>/login</code>).
+        </li>
+      </ol>
+      <p class="dim">Your chief of staff starts by itself once Claude Code is ready.</p>
+    </div>
+  );
+}
+
+/** The same step while there's no Node 20+ for Claude Code's adapter
+ * (Arugula #2450, #2426's words): install it, and it starts by itself. */
+function NeedsNode({ has, on }: { has?: string; on: StaffSpot }) {
+  const where = on.here ? "this computer" : shortHost(on.name);
+  return (
+    <div data-ov-staff-auto="node">
+      <h3>You need Node: install it, then come back here</h3>
+      <p class="dim">
+        Your chief of staff runs Claude Code through an adapter that needs Node 20 or newer on {where}
+        {has ? `, which has ${has}` : ""}. In a terminal there:
+      </p>
+      <ol>
+        <li>
+          Install it: <CopyText text="mise use -g node@22" data-ov-staff-node-install />, or from nodejs.org.
+        </li>
+      </ol>
+      <p class="dim">Your chief of staff starts by itself once Node is there.</p>
     </div>
   );
 }

@@ -15,7 +15,7 @@
 // on to the platform page, whose full-window chief of staff (#2451) gates
 // on the same `firstRunV2()`.
 
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { EmptyState } from "../../shared/ui/block-states";
 import { firstRunV2 } from "../../shared/first-run";
 import { tauriInvoke } from "../../shared/desktop";
@@ -66,7 +66,14 @@ async function continueWithGitHub() {
 
 /** The new first run's screen: make the account, in the app. */
 export function FirstRunV2() {
-  const [at, setAt] = useState<{ busy?: boolean; opened?: boolean; error?: string }>({});
+  const [at, setAt] = useState<{ busy?: boolean; opened?: boolean; finishing?: boolean; error?: string }>({});
+  // The app's sign-in is in, and it waits for this machine's join to land
+  // before the window goes on (crates/desktop/src/signin_window.rs, Arugula #2450).
+  useEffect(() => {
+    const finishing = () => setAt({ busy: true, finishing: true });
+    window.addEventListener("arugula:signin-finishing", finishing);
+    return () => window.removeEventListener("arugula:signin-finishing", finishing);
+  }, []);
   const go = () => {
     setAt({ busy: true });
     continueWithGitHub().then(
@@ -81,12 +88,14 @@ export function FirstRunV2() {
         where="page"
         title="Welcome to Arugula"
         why={
-          at.opened
+          at.finishing
+            ? "Finishing sign-in…"
+            : at.opened
             ? "Sign in with GitHub where it opened. It closes by itself when you're in."
             : "Continue with GitHub to make your account, or to sign in if you have one."
         }
         action={
-          <button class="primary" data-first-run-github disabled={at.busy} onClick={go}>
+          <button class="primary" data-first-run-github data-first-run-finishing={at.finishing ? "" : undefined} disabled={at.busy} onClick={go}>
             {at.opened ? "Open it again" : "Continue with GitHub"}
           </button>
         }

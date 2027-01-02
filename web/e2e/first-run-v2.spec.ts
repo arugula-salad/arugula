@@ -97,3 +97,22 @@ for (const joined of [false, true]) {
     await expect(page.locator("[data-first-run-error]")).toHaveCount(0);
   });
 }
+
+// Arugula #2450: once the sign-in is in, the app waits for the machine's
+// join to land before the window goes on, and tells the page so
+// (signin_window.rs' FINISHING): it says "Finishing sign-in…", with nothing
+// to press meanwhile.
+test("switch on: while the app finishes the sign-in, the page says so", async ({ page }) => {
+  await at(page, { name: "Arugula app on test-mac", signedIn: false, firstRunV2: true });
+  const go = page.locator("[data-first-run-github]");
+  await expect(go).toBeEnabled();
+  // Said again until it's heard: the page may still be settling its first render.
+  await expect
+    .poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("arugula:signin-finishing")));
+      return page.locator("[data-first-run-v2]").textContent();
+    })
+    .toContain("Finishing sign-in…");
+  await expect(go).toBeDisabled();
+  await expect(go).toHaveAttribute("data-first-run-finishing", "");
+});
