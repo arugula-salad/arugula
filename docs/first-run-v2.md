@@ -195,7 +195,14 @@ the person's browser.
    - The app's listener takes it (`cloud::await_grant`). Its page opens
      `arugula://signed-in`, the sheet's callback, and that ends the sheet.
      The window catches the navigation instead.
-   - The window that asked redeems the grant on control's page
+   - The sign-in closes, and the window that asked says "Finishing
+     sign-in…". It waits, at most 10 s, until the daemon says it has joined
+     this control with its id (`joined_to` in `signin_window::finish`,
+     #2450). That fills what `own_daemon` answers, so the platform page's
+     first connect to its machine is the app's own channel, not control's
+     relay, where the join's remote input off (#2320) holds even the owner
+     to watching. After 10 s it goes on anyway.
+   - The window then redeems the grant on control's page
      (`#app-redeem=`), as the browser's hand-over does.
    - From there it goes on to the platform page.
 
