@@ -20,16 +20,18 @@
 // #2480): its collapse button leaves a bar at the foot that opens it again,
 // the strip staying at the top. A Doc's starts folded.
 
-import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { createContext, type ComponentChildren } from "preact";
+import { useContext, useEffect, useLayoutEffect, useState } from "preact/hooks";
 import { control } from "../controls";
-import { useBindings } from "../keys";
+import { keysChanged, typingIn, useBindings } from "../keys";
 import { usePlatformApi } from "../platform-api";
 import { ChevronIcon } from "../ui/icons";
 import { usePhone } from "../ui/hooks";
 import { escapeTaken } from "../ui/menu";
 import { dialogUp } from "../ui/modal";
-import { openList } from "./list-fold";
+import { Keybar } from "./frame/footer";
+import { focusAgent, focusList, focusNext, focusThing, focusedRow, hasList, hasNeed, listFrame, moveInList, nextNeed, openRow, rungOf, step, takeFocus, type Rung } from "./ladder";
+import { foldList, openList } from "./list-fold";
 import { CHIEF_KEY, frontOf, panelKey, usePanel, type PanelTarget } from "./panel";
 import { useListFolded } from "./work-list";
 
@@ -112,23 +114,112 @@ export function AgentColumn({ project, charge, visitor, current, onPick, onClose
   );
 }
 
+const rung = (): Rung | null => rungOf(document.activeElement);
+/** Focus is on the thing itself, nothing in it picked: its `↵` is the ladder's. */
+const onThing = () => {
+  const at = document.activeElement;
+  return !at || at === document.body || at.matches("[data-work-frame] > .k-work-thing");
+};
+/** A menu, a popover or a dialog has Escape. */
+const MENUS = ".menu, [role=menu], [data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick, .mention-pop, .prompt, [aria-haspopup][aria-expanded='true']";
+
+/** Escape's step out of the ladder (P7), once nothing else took it (a
+ * dialog's, a menu's, a field's, the panel's floor and thread, a board's
+ * drawer): the agent to the thing, the thing to its list (a folded list
+ * opens). From the list, the back stack's (./frame/stack) goes back a
+ * place. Whether it took the key. */
+export function stepOut(e: KeyboardEvent): boolean {
+  if (e.key !== "Escape" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing || e.defaultPrevented || escapeTaken(e)) return false;
+  const at = document.activeElement;
+  if (typingIn(at) || dialogUp() || document.querySelector(MENUS)) return false;
+  const on = rung();
+  const list = listFrame();
+  if (on === "agent") focusThing();
+  // Folded as the frame draws it: a list kept open (`keepOpen`) shows through the width's fold.
+  else if (on === "thing" && list?.getAttribute("data-list") === "folded") (focusNext("list"), openList());
+  else if (on === "thing" && list && at && at !== document.body) focusList();
+  else return false;
+  e.preventDefault();
+  return true;
+}
+
+let frames = 0;
+const escape = (e: KeyboardEvent) => void stepOut(e);
+// The keybar follows focus up and down the ladder.
+const moved = () => keysChanged();
+
+/** A frame inside a frame (a Doc in a board's pane): the outer one has the ladder and the keybar. */
+const InFrame = createContext(false);
+
+/** The ladder's keys, once for the page however many frames it has; an
+ * inner frame's only its `↵` to its agent. */
+function useLadder(nested: boolean, enter?: "agent") {
+  useEffect(() => {
+    if (frames++ === 0) {
+      // As the key bubbles out: after the page's own Escapes, as the back stack's.
+      addEventListener("keydown", escape);
+      addEventListener("focusin", moved);
+      addEventListener("focusout", moved);
+    }
+    return () => {
+      if (--frames === 0) {
+        removeEventListener("keydown", escape);
+        removeEventListener("focusin", moved);
+        removeEventListener("focusout", moved);
+      }
+    };
+  }, []);
+  const agent = enter === "agent" ? [{ ...control("work.agent"), when: () => rung() === "thing" && onThing(), bar: () => rung() === "thing" && onThing(), run: () => void focusAgent() }] : [];
+  useBindings(
+    nested ? agent : [
+      ...agent,
+      {
+        ...control("list.open"),
+        when: () => rung() === "list" && !!focusedRow(),
+        bar: () => rung() === "list",
+        run: () => {
+          const key = focusedRow()!;
+          foldList("zoom");
+          // The open one: only the fold and the focus.
+          if (document.activeElement?.hasAttribute("aria-current")) return void requestAnimationFrame(focusThing);
+          focusNext("thing");
+          openRow(key);
+        },
+      },
+      { ...control("list.next"), when: () => rung() === "list", bar: () => rung() === "list", run: () => moveInList(1) },
+      { ...control("list.prev"), when: () => rung() === "list", run: () => moveInList(-1) },
+      { ...control("work.prev"), when: () => rung() !== null && hasList(), run: () => void step(-1) },
+      { ...control("work.next"), when: () => rung() !== null && hasList(), bar: () => rung() === "thing" && hasList(), run: () => void step(1) },
+      { ...control("work.need"), when: () => rung() !== null && hasNeed(), bar: () => rung() === "thing" && hasNeed(), run: () => void nextNeed() },
+      // Listed and on the keybar: stepOut runs it.
+      { ...control("work.out"), when: () => false, bar: () => rung() !== null, run: () => {} },
+    ],
+    [nested, enter],
+  );
+}
+
 /** A work section: its list (a `WorkList`), the thing, then its agent
- * column. Esc opens a folded list, after anything open on the page had it
- * (a menu, a dialog, a field, the page's own) and before the back stack.
- * `ownFocus`: the thing keeps its own (a board's desk, whose panes say
- * which has the keys), so the frame's thing takes none of a click's.
+ * column, and the ladder's keys (P7): `↵` a step in, Esc a step out (a
+ * folded list opens), `[` `]` and `n` along the list. `enter`: `↵` on the
+ * thing goes to its agent (a card's, an issue's, a Doc's: nothing inside to
+ * open). `ownFocus`: the thing keeps its own (a board's desk, whose panes
+ * say which has the keys), so the frame's thing takes none of a click's.
  * `keepOpen`: the window's width doesn't fold its list (Settings, the Inbox). */
-export function WorkFrame({ list, agent, ownFocus, keepOpen, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; ownFocus?: boolean; keepOpen?: boolean; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
+export function WorkFrame({ list, agent, ownFocus, keepOpen, enter, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; ownFocus?: boolean; keepOpen?: boolean; enter?: "agent"; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
   const folded = useListFolded(keepOpen);
-  const on = !!list && !!folded;
-  useBindings([{ ...control("work.list-open"), when: (e) => on && !escapeTaken(e) && !dialogUp(), run: () => openList() }], [on]);
+  const nested = useContext(InFrame);
+  const phone = usePhone();
+  useLadder(nested, enter);
+  // A row `↵` opened: the thing takes the focus as it draws.
+  useLayoutEffect(() => void (!nested && takeFocus("thing") && focusThing()));
   return (
     <div class={["k-work", list ? "has-list" : "", cls].filter(Boolean).join(" ")} data-work-frame data-list={list ? (folded ? "folded" : "open") : undefined} {...data}>
       {list}
       <div class="k-work-thing" data-work={ownFocus ? undefined : true} tabIndex={ownFocus ? undefined : -1}>
-        {children}
+        <InFrame.Provider value={true}>{children}</InFrame.Provider>
       </div>
       {agent}
+      {!nested && !phone && <Keybar />}
     </div>
   );
 }

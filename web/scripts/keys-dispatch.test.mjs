@@ -131,3 +131,62 @@ test("`s` flips to the chief of staff only outside a field: in a composer or an 
   assert.deepEqual(ran, ["panel-staff"]);
   off();
 });
+
+test("in a work section's list its keys beat the screen's, and the screen's beat the frame's (the ladder, Arugula #2468)", () => {
+  const { ran, off } = table([
+    { id: "board.next", key: "key:j" },
+    { id: "list.next", key: "key:j", context: "list" },
+    { id: "needs-open", key: "Enter" },
+    { id: "list.open", key: "Enter", context: "list" },
+    { id: "work.agent", key: "Enter", context: "everywhere" },
+    { id: "work.next", key: "key:]", context: "everywhere" },
+  ]);
+  press(key("j"), false);
+  press(key("Enter"), false);
+  press(key("]", { code: "BracketRight" }), false);
+  assert.deepEqual(ran, ["list.next", "list.open", "work.next"]);
+  off();
+});
+
+test("the list's keys let the key go when focus isn't in it (their `when`): the screen's runs", () => {
+  let inList = false;
+  const { ran, off } = table([
+    { id: "board.next", key: "key:j" },
+    { id: "list.next", key: "key:j", context: "list", when: () => inList },
+  ]);
+  press(key("j"), false);
+  inList = true;
+  press(key("j"), false);
+  assert.deepEqual(ran, ["board.next", "list.next"]);
+  off();
+});
+
+test("`[` `]` and `n` are plain keys: typed in a field, never the ladder's", () => {
+  const { ran, off } = table([
+    { id: "work.next", key: "key:]", context: "everywhere" },
+    { id: "work.need", key: "key:n", context: "everywhere" },
+  ]);
+  assert.equal(press(key("]", { code: "BracketRight" }), true), false);
+  assert.equal(press(key("n"), true), false);
+  assert.deepEqual(ran, []);
+  off();
+});
+
+test("↵ in a field is typed, never the ladder's (a Doc's editable or a comment): the list's and the thing's let it go", () => {
+  const { ran, off } = table([
+    { id: "list.open", key: "Enter", context: "list" },
+    { id: "work.agent", key: "Enter", context: "everywhere" },
+  ]);
+  assert.equal(press(key("Enter"), true), false);
+  assert.deepEqual(ran, []);
+  off();
+});
+
+test("`+` is a key too (a board's Add row, Arugula #2468), typed with or without Shift", () => {
+  const { ran, off } = table([{ id: "board.add", key: "key:+" }]);
+  assert.equal(press(key("+", { code: "Equal", shiftKey: true }), false), true);
+  assert.equal(press(key("+", { code: "NumpadAdd" }), false), true);
+  assert.equal(press(key("=", { code: "Equal" }), false), false);
+  assert.deepEqual(ran, ["board.add", "board.add"]);
+  off();
+});

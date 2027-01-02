@@ -546,7 +546,7 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
       </div>
     );
   return (
-    <WorkFrame class="doc-place" {...data} list={phone || !listed ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
+    <WorkFrame class="doc-place" enter="agent" {...data} list={phone || !listed ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
       {work}
     </WorkFrame>
   );

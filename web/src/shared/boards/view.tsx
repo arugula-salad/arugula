@@ -241,7 +241,7 @@ export function BoardPanel({
   const [filterOpen, setFilterOpen] = useState(false);
   /** Link a Doc's picker is open (the desk's ⋯). */
   const [picking, setPicking] = useState(false);
-  /** Add row's Sheet is open (the desk's Add row, `a`). */
+  /** Add row's Sheet is open (the desk's Add row, `+`). */
   const [adding, setAdding] = useState(false);
   /** + Pane's sheet is open (#1589). */
   const [paneSheet, setPaneSheet] = useState(false);
@@ -731,7 +731,7 @@ export function BoardPanel({
                 <button type="button" class="secondary small" aria-pressed={filterOpen || narrows} aria-keyshortcuts="f" data-board-filter onClick={() => (filterOpen && !narrows ? setFilterOpen(false) : openFind())}>
                   Filter
                 </button>
-                <button type="button" class="secondary small" aria-keyshortcuts="a" data-board-add-row onClick={() => setAdding(true)}>
+                <button type="button" class="secondary small" aria-keyshortcuts="+" data-board-add-row onClick={() => setAdding(true)}>
                   <PlusIcon size="xs" />
                   Add row
                 </button>

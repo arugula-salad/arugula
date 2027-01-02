@@ -280,14 +280,15 @@ test("before the platform keeps layouts (404), a PR from the fold still opens be
   await expect(pr).toHaveCount(0);
 });
 
-test("Filter (/) shows the find bar; Add row (n) its sheet; the sidebar's adds are in ⋯", async ({ page }) => {
+test("Filter (/) shows the find bar; Add row (+) its sheet; the sidebar's adds are in ⋯", async ({ page }) => {
   await openDesk(page);
   await expect(page.locator("[data-board-find]")).toHaveCount(0);
   await page.keyboard.press("/");
   await expect(page.locator("[data-board-find-input] input, input[data-board-find-input]").first()).toBeFocused();
   await page.keyboard.press("Escape");
   await page.locator("body").click({ position: { x: 5, y: 5 } });
-  await page.keyboard.press("n");
+  // `+`: `n` is the next need's (the ladder, Arugula #2468).
+  await page.keyboard.press("+");
   await expect(page.getByRole("dialog", { name: "Add row" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Add row" })).toHaveCount(0);

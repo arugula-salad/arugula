@@ -905,15 +905,11 @@ a.k-ref:hover {
 .k-work.has-list:has(> .k-agent-col) {
   grid-template-columns: auto minmax(0, 1fr) var(--panel-w);
 }
-.k-work-list,
-.k-work-thing {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-}
-.k-work-thing:focus {
-  outline: none;
-}
+.k-work-list, .k-work-thing { min-width: 0; min-height: 0; overflow-y: auto; }
+.k-work-thing:focus { outline: none; }
+/* Its keybar (the ladder's keys, Arugula #2468): the foot, under all three. */
+.k-work:has(> .k-foot) { grid-template-rows: minmax(0, 1fr) auto; }
+.k-work > .k-foot { grid-column: 1 / -1; margin-top: calc(-1 * var(--gap) / 2); }
 /* Its list (./work-list.tsx, Arugula #2467): the thing's siblings; folded, the panel's strip. */
 .k-work-list { display: flex; flex-direction: column; box-sizing: border-box; width: 248px; overflow: hidden; }
 .k-work-list.is-folded { width: 36px; }

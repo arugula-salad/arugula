@@ -6,7 +6,7 @@
 // big (what to do, what you should see, what's a snag, its time against
 // its budget), Passed, Snag and Skip with a free-form note, the newest of
 // the log, and End session. With a character on the call, Hold to note
-// (or hold `n`): what you say while holding is a note on the step, logged
+// (or hold `t`): what you say while holding is a note on the step, logged
 // by its talker with nothing said (Arugula #2257). Everyone on the call sees the same step: a
 // move by anyone, a tap here or a talker's step word, reaches every page
 // (./guided). Starting one is "Guided session…" in the bar: one of the project's
@@ -139,7 +139,7 @@ export function CallGuided({ room, docked, on, note = null }: { room: string; do
   return <GuidedRunning room={room} s={session} docked={docked} on={on} noting={on ? note : null} error={error} />;
 }
 
-/** The note key's own key, as `key:n` names it: let go of, it's up. */
+/** The note key's own key, as `key:t` names it: let go of, it's up. */
 const NOTE_KEY = control("chat.guided-note").keys[os][0]?.replace(/^key:/, "");
 
 /** Hold to note (Arugula #2257): down while `note` is offered, by the key

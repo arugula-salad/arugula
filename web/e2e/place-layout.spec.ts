@@ -558,9 +558,11 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await page.keyboard.press("Escape");
   // ⤢: the whole page, its contents and its agent panel back. Beside the
   // board's desk its column is under the rail's room (Arugula #2467), so its
-  // contents are in its ⋯, with the page's title size; the boards' list
-  // folds to its strip as a zoom folds it (#2468).
-  await page.evaluate(() => (window as unknown as { __arugulaListFold: { fold: () => void } }).__arugulaListFold.fold());
+  // contents are in its ⋯, with the page's title size; `↵` on the board's
+  // row of the boards' list folds it to its strip (the zoom, #2468).
+  await page.locator('[data-work-list-of="boards"] [data-work-row] > .k-row-line[aria-current]').focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-work-frame].boards-work")).toHaveAttribute("data-list", "folded");
   await d.hover();
   await d.locator("[data-pane-max]").click();
   await expect(place).not.toHaveAttribute("data-doc-pane", "");

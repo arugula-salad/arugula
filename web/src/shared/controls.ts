@@ -11,9 +11,10 @@ import { both, type Binding, type Context, type Group, type Os } from "./keys.ts
 
 /** Where a control applies: one page, the agent panel (on any page that
  * has one), the machine's workspace, the desktop app, a field (any, on any
- * page), or everywhere. A
- * page's key beats an everywhere one; two in one place may not share one. */
-export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app" | "work";
+ * page), a work section (./kit/work-frame's) and its list while focus is
+ * in it, or everywhere. A page's key beats an everywhere one, and the
+ * list's beats the page's; two in one place may not share one. */
+export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app" | "work" | "list";
 
 export interface Control {
   label: string;
@@ -89,13 +90,24 @@ export const CONTROLS = {
 
   // A board
   "board.tab": { label: "A tab of the board or the Overview", where: "board", chip: "tabs", keys: both("Digit1", "Digit2", "Digit3", "Digit4"), hint: range("1–4") },
-  "work.list-open": { label: "Open the folded list", where: "work", verb: "back", keys: both("key:escape"), hint: range("esc") },
   "board.pane.back": { label: "Back from a maximised pane", where: "board", verb: "back", group: "panes", keys: both("key:escape"), hint: range("esc") },
   "board.next": { label: "The next row", where: "board", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
   "board.prev": { label: "The row before", where: "board", verb: "prev", keys: both("key:k") },
   "board.find": { label: "Filter the rows", where: "board", verb: "find", keys: both("key:/") },
-  "board.add": { label: "Add a row", where: "board", verb: "new", keys: both("key:n") },
+  "board.add": { label: "Add a row", where: "board", verb: "new", keys: both("key:+") },
   "board.lead": { label: "Write to the lead", where: "board", verb: "answer", chip: "lead", keys: both("key:a") },
+
+  // A work section's zoom ladder (One layout, P7, Arugula #2468): list →
+  // thing → agent → pane, `↵` a step in and Esc a step out, `[` `]` and `n`
+  // along the list without unfolding it. `f` is the panel's floor.
+  "list.next": { label: "The next row of the list", where: "list", verb: "next", chip: "move", keys: both("key:j", "ArrowDown"), hint: jk },
+  "list.prev": { label: "The row before in the list", where: "list", verb: "prev", keys: both("key:k", "ArrowUp") },
+  "list.open": { label: "Open it, folding the list", where: "list", verb: "open", chip: "open", keys: both("Enter"), hint: range("↵") },
+  "work.agent": { label: "To its agent, from a card or a Doc", where: "work", verb: "open", chip: "agent", keys: both("Enter"), hint: range("↵") },
+  "work.prev": { label: "The one before in the list", where: "work", verb: "sibling-prev", keys: both("key:[") },
+  "work.next": { label: "The next one in the list", where: "work", verb: "sibling-next", chip: "siblings", keys: both("key:]"), hint: range("[ ]") },
+  "work.need": { label: "The next one in the list that needs you", where: "work", verb: "need", chip: "next need", keys: both("key:n") },
+  "work.out": { label: "A step out: the agent to the thing, the thing to its list", where: "work", verb: "back", chip: "back", keys: both("key:escape"), hint: range("esc") },
 
   // Chat: ⌘K is the room switcher there (Aaron's choice), over Go to….
   "chat.rooms": { label: "Jump to a room", where: "chat", group: "go", keys: both("Meta+key:k", "Ctrl+key:k") },
@@ -112,7 +124,7 @@ export const CONTROLS = {
   "chat.guided-next": { label: "The guided session's next step", where: "chat", verb: "step-next", keys: both("key:.") },
   "chat.guided-back": { label: "The guided session's step before", where: "chat", verb: "step-back", keys: both("key:,") },
   // Held, what you say is a note on its step (Arugula #2257): a new one.
-  "chat.guided-note": { label: "Hold to note on the guided session's step", where: "chat", verb: "new", keys: both("key:n") },
+  "chat.guided-note": { label: "Hold to note on the guided session's step", where: "chat", verb: "note", keys: both("key:t") },
 
   // A pull request or issue block in the machine's workspace (Arugula #1629),
   // while focus is in it: answer a review asked of you, comment, merge.
@@ -152,8 +164,9 @@ export const CONTROLS = {
 
 export type ControlId = keyof typeof CONTROLS;
 
-// The work frame's keys (its folded list's Esc) come after any page's own.
-const contextOf = (w: Where): Context => (w === "everywhere" || w === "field" || w === "work" ? "everywhere" : w === "panel" ? "panel" : "screen");
+// The work frame's keys come after any page's own; its list's, while focus
+// is in it, before them.
+const contextOf = (w: Where): Context => (w === "everywhere" || w === "field" || w === "work" ? "everywhere" : w === "panel" ? "panel" : w === "list" ? "list" : "screen");
 
 /** A binding's id, words, place and keys, as the list has them: the
  * binding adds what it does (`run`, `when`). */

@@ -18,8 +18,9 @@
 // `j` never eats the j someone types.
 //
 // One key runs one binding (#1535): the most specific that takes it, by its
-// `context` (a dialog's, then a screen's, then the agent panel's, then one
-// that's everywhere), and of two in one context, the newer. So the board's
+// `context` (a dialog's, then a work section's list's while focus is in it,
+// then a screen's, then the agent panel's, then one that's everywhere), and
+// of two in one context, the newer. So the board's
 // `l` writes to the lead without the panel's `l` running too.
 
 import { useLayoutEffect } from "preact/hooks";
@@ -40,7 +41,7 @@ export const GROUPS: { id: Group; label: string }[] = [
 
 /** How specific a binding is, least first: where two take a key, the
  * later in this list wins. */
-export const CONTEXTS = ["everywhere", "panel", "screen", "dialog"] as const;
+export const CONTEXTS = ["everywhere", "panel", "screen", "list", "dialog"] as const;
 export type Context = (typeof CONTEXTS)[number];
 
 export interface Binding {
@@ -56,6 +57,9 @@ export interface Binding {
   core?: boolean;
   /** Its words as a footer chip ("move", "go to"); without, no chip. */
   chip?: string;
+  /** Its chip only while this holds (a work section's ladder, by where
+   * focus is); such chips come first on the footer. */
+  bar?: () => boolean;
   /** Its chords on each OS; the first is the one hints show. */
   keys: Record<Os, string[]>;
   /** The hint, when the first chord doesn't say it (a range of keys). */
@@ -88,8 +92,15 @@ export function typingIn(el: Element | null): boolean {
 
 const plain = (chord: string) => !/\b(Ctrl|Meta|Alt)\+|^\*\+/.test(chord);
 
+/** A chord's modifiers and its key: `+` joins them, and is a key too (`key:+`, `Shift+key:+`). */
+function split(chord: string): string[] {
+  const at = chord.indexOf("key:+");
+  if (at >= 0 && at === chord.length - 5) return [...(at ? chord.slice(0, at - 1).split("+") : []), "key:+"];
+  return chord.split("+");
+}
+
 function matches(chord: string, e: KeyboardEvent): boolean {
-  const parts = chord.split("+");
+  const parts = split(chord);
   const key = parts.pop()!;
   const any = parts[0] === "*";
   // A symbol typed with Shift (`?`) is written without it.
@@ -230,7 +241,7 @@ const NAMES: Record<string, string> = { escape: "esc", enter: "â†µ", arrowup: "â
 
 export function formatChord(chord: string): string {
   if (chord.includes(" ")) return chord.split(" ").map(formatChord).join(" ");
-  const parts = chord.split("+");
+  const parts = split(chord);
   const raw = parts.pop()!;
   const mods = parts.filter((m) => m !== "*");
   // A plain key as it's typed: `j`, `?`, `esc`.

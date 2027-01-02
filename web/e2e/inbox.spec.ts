@@ -210,3 +210,33 @@ test("the asks are the list beside it (Arugula #2467): grouped by project, a cli
   await expect(row(page, "prp_1")).toBeVisible();
   await expect(row(page, "iss_7:mentioned")).toBeVisible();
 });
+
+test("the zoom keys walk the asks (Arugula #2468): ↵ on a row opens it alone and folds the list, ] the next, n the next that wants you, Esc back to the list", async ({ page }) => {
+  await openInbox(page);
+  const frame = page.locator("[data-work-frame].inbox-page");
+  const list = page.locator('[data-work-list-of="inbox"]');
+  const keys = await list.locator("[data-work-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.workRow!));
+  const needs = await list.locator("[data-work-row][data-work-need]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.workRow!));
+  expect(keys.length).toBeGreaterThan(2);
+  await list.locator(`[data-work-row="${keys[0]}"] > .k-row-line`).focus();
+  await page.keyboard.press("j");
+  await expect(list.locator(`[data-work-row="${keys[1]}"] > .k-row-line`)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(frame).toHaveAttribute("data-list", "folded");
+  await expect(row(page, keys[1]!)).toHaveAttribute("data-open", "true");
+  await expect(row(page, keys[0]!)).toBeHidden();
+  await page.keyboard.press("]");
+  await expect(row(page, keys[2]!)).toHaveAttribute("data-open", "true");
+  await expect(frame).toHaveAttribute("data-list", "folded");
+  await page.keyboard.press("[");
+  await expect(row(page, keys[1]!)).toHaveAttribute("data-open", "true");
+  // n: the next that wants you after the open one, round to the first.
+  const next = needs.find((k) => keys.indexOf(k) > 1) ?? needs.find((k) => k !== keys[1]);
+  if (next) {
+    await page.keyboard.press("n");
+    await expect(row(page, next)).toHaveAttribute("data-open", "true");
+  }
+  await page.locator("body").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Escape");
+  await expect(frame).toHaveAttribute("data-list", "open");
+});
