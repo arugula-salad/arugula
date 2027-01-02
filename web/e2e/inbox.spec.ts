@@ -129,14 +129,21 @@ test("moving through the rows peeks each asker in the panel beside it: an agent'
   await page.locator("[data-rail] [data-open-inbox]").click();
   await expect(row(page, `${host}.${agent}:1`)).toBeVisible();
   const panel = page.locator("[data-inbox-side] [data-kit=panel]");
-  await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
+  const strip = page.locator("[data-inbox-side] > [data-chief-strip]");
+  // Nobody asked yet: the chief of staff fills the column, its strip on top, and has no tab (Arugula #2466).
+  await expect(strip).toHaveAttribute("data-chief-strip", "fill");
+  await expect(panel).toHaveAttribute("data-panel", "chief");
+  await expect(panel.locator('[data-tab="chief"]')).toHaveCount(0);
   await away(page);
   await page.keyboard.press("j");
   await expect(panel.locator('[data-tab^="agent:"]')).toHaveAttribute("aria-selected", "true");
   await expect(panel.locator("[data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
   await page.keyboard.press("j");
   await expect(row(page, "prp_cos")).toHaveAttribute("data-selected", "true");
-  await expect(panel.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
+  // Its own ask: its conversation opens in place, over the agent's tab, which stays.
+  await expect(strip).toHaveAttribute("data-chief-strip", "open");
+  await expect(panel).toHaveAttribute("data-panel", "chief");
+  await expect(panel.locator('[data-tab^="agent:"]')).toHaveAttribute("aria-selected", "false");
   // Answered in the row, it's gone from the list once the server says so, and the panel stays.
   await row(page, "prp_cos").getByRole("button", { name: /^Start/ }).click();
   await expect(row(page, "prp_cos")).toContainText("Start by you");

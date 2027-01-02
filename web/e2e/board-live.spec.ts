@@ -255,9 +255,10 @@ test.describe("its lead", () => {
     await expect(side.locator("[data-panel-head]")).toHaveAttribute("data-panel-head", "No lead yet");
     await side.locator('[data-panel-view="agent"]').click();
     await expect(side.locator("[data-panel-no-lead]")).toBeVisible();
-    // Ask your chief of staff: its tab.
+    // Ask your chief of staff: its conversation, opened in place from its strip (Arugula #2466).
     await side.locator("[data-panel-no-lead-ask]").click();
-    await expect(side.locator('[data-tab="chief"]')).toHaveAttribute("aria-selected", "true");
+    await expect(side).toHaveAttribute("data-panel", "chief");
+    await expect(page.locator(".board-desk-side [data-chief-strip]")).toHaveAttribute("data-chief-strip", "open");
   });
 });
 

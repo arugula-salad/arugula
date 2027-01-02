@@ -169,7 +169,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
 }
 
 /** The panel over `fleet`: the chief of staff, then `targets`. */
-export function AgentPanel({ project, above, targets, current, onPick, onClose, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
+export function AgentPanel({ project, above, strip, targets, current, onPick, onClose, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
   // The project's characters (Arugula #1908): its tabs and its sessions' names.
@@ -227,7 +227,8 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
   const tabs: TabItem[] = [
     // The characters' strip (Arugula #1908), the chief of staff's first: its ✦ always (#1617).
     // Only the chief of staff's has a view yet, so the strip is its tab alone.
-    ...characterTabs(project, (t) => t === COS).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span> })),
+    // In a work section's agent column, ✦ is the strip over the panel instead (Arugula #2466).
+    ...(strip ? [] : characterTabs(project, (t) => t === COS)).map((t): TabItem => ({ id: CHIEF, title: characterTitle(t), icon: <span class="k-panel-chief k-chief" aria-hidden="true">✦</span> })),
     ...tabbed.map((t) => {
       // The place's own tab (named, or a room with its agent) stays; a visitor is in italics, with its ×.
       const peek = !(t.kind === "agent" ? t.label : t.agent !== undefined);
@@ -278,6 +279,7 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
         </>
       }
       floors={surfacesFor().floor}
+      chief={strip}
       lede={note || lede || callBar ? (
         <>
           {note}

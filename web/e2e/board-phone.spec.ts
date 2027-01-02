@@ -162,12 +162,13 @@ test("the board's panel has a height under the lanes, portrait and landscape, an
     const needs = (await page.locator(".board-desk-main [data-needs-list]").boundingBox())!;
     expect(needs.y + needs.height).toBeLessThanOrEqual(box.y + 1);
     // The board's tab is in front on its channel (#1617); a tap on Agent shows its lead, and Chat its channel again (Arugula #2387).
+    // Its only tab: the chief of staff is the strip at the top of the screen (Arugula #2466).
     const tabs = panel.locator("[role=tab]");
-    await expect(tabs.nth(1)).toHaveText("# Product improvements");
+    await expect(tabs.first()).toHaveText("# Product improvements");
     await page.screenshot({ path: info.outputPath(`board-side-${size.name}.png`) });
     await panel.locator('[data-panel-view="agent"]').tap();
     await expect(panel.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
-    await expect(tabs.nth(1)).toHaveText("# Product improvements");
+    await expect(tabs.first()).toHaveText("# Product improvements");
     expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
     await panel.locator('[data-panel-view="chat"]').tap();
     await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");

@@ -5,6 +5,7 @@
 
 import { noMachines, type PlatformApi, type PlatformTeam } from "../shared/platform-api";
 import { PlatformBar } from "./bar";
+import { ChiefStrip } from "./chief-strip";
 import { arrive, chatGo, leaveChatTo, openedInApp, openingChat, swipeDown, swipeGo, swipeUp } from "./chat-nav";
 import { chatProject, currentProject, lastTeamProject } from "./current-project";
 import { names, roomPath } from "./links";
@@ -64,6 +65,8 @@ export const platformApi: PlatformApi = {
   goToPane: () => toast(`Panes open on your machines (${new URL(controlOrigin()).host})`),
   goToSession: () => toast(`Sessions open on your machines (${new URL(controlOrigin()).host})`),
   Bar: PlatformBar,
+  // The chief of staff's strip over a work section's agent column (Arugula #2466).
+  ChiefStrip,
   controlHref: (hash) => `${controlOrigin()}/#${hash}`,
   sessionHref: (project, ses) => pathOf({ page: "session", project, session: ses }, names),
   // A board's Needs you and its card take the agents' items on its issues from here (Arugula #1469).

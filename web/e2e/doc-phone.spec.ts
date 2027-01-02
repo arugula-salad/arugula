@@ -60,11 +60,13 @@ test("a Doc on a phone is one column: its head, then its body, its contents in t
   // No rail of contents, and the agent column under the Doc, never folded to a bar (Arugula #2465).
   await expect(page.locator("[data-doc-toc]")).toBeHidden();
   await expect(page.locator("[data-panel-open]")).toHaveCount(0);
+  // On a phone the column is its parts on the page (Arugula #2466): the chief of staff's strip on top, the panel under the Doc.
   const col = page.locator("[data-agent-column]");
   await expect(col).toHaveCount(1);
-  const s = (await col.boundingBox())!;
+  const s = (await col.locator("> [data-panel-col]").boundingBox())!;
   expect(s.width).toBeGreaterThan(300);
   expect(s.y).toBeGreaterThanOrEqual(f.y + f.height);
+  expect((await col.locator("> [data-chief-strip]").boundingBox())!.y).toBeLessThan(t.y);
   // No key chips on touch.
   await expect(page.locator(".k-kbd:visible")).toHaveCount(0);
   // Nothing scrolls sideways.

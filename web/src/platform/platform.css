@@ -1586,3 +1586,14 @@ html[data-scheme="dark"] .platform textarea::placeholder {
   color: var(--ink);
   font-size: var(--text-label);
 }
+
+/* The chief of staff's strip (./chief-strip.tsx, Arugula #2466): a kit row
+   at the top of a work section's agent column; on a phone, the screen's
+   first row, kept at its top as the page scrolls. */
+.chief-strip.k-surface.is-section { flex: none; padding: 2px; }
+.chief-strip-line { margin-left: 4px; color: var(--ink-dim); }
+.chief-strip-line.is-new { color: var(--ink); }
+@media (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .k-work > .k-agent-col, .board-desk > .board-desk-side, .board-desk-side > .k-agent-col { display: contents; }
+  .k-agent-col > .chief-strip.k-surface { position: sticky; z-index: 6; top: 0; order: -1; background: var(--section); }
+}
