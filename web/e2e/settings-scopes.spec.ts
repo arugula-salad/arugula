@@ -65,6 +65,8 @@ async function open(page: Page, path: string, more?: () => Promise<unknown>) {
 const row = (page: Page, id: string) => page.locator(`[data-settings-row="${id}"]`);
 /** A row's line: a click opens it, or closes it where it's open. */
 const line = (page: Page, id: string) => row(page, id).locator(":scope > button[aria-expanded]");
+/** Another section, with one open: from the list of its sections beside it (Arugula #2467), where the rest of the rows are hidden. */
+const pick = (page: Page, id: string) => page.locator(`[data-work-list-of="settings"] [data-work-row="${id}"] > .k-row-line`).click();
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
 const tab = (page: Page, id: string) => page.locator(`[data-settings-scopes] [data-tab="${id}"]`);
 const rowIds = (page: Page) => page.locator("[data-settings-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.settingsRow));
@@ -103,8 +105,8 @@ test.describe("on a computer", () => {
     // Notifications: this device, what's pushed, how loud chat is, quiet hours (words that notify you, once chat is on).
     await expect(section(page, "notifications").locator("[data-settings-part]")).toHaveCount(4);
     expect(await section(page, "notifications").locator("[data-settings-part]").evaluateAll((els) => els.map((e) => e.id))).toEqual(["this-device", "push", "chat-notify", "quiet-hours"]);
-    // Another's line opens that one, and the first closes.
-    await line(page, "connected").click();
+    // Another, from the list beside it, opens that one, and the first closes.
+    await pick(page, "connected");
     await expect(page).toHaveURL(/\/settings\/you\/connected$/);
     await expect(section(page, "connected")).toBeVisible();
     await expect(section(page, "notifications")).toBeHidden();
@@ -158,7 +160,7 @@ test.describe("on a computer", () => {
     await expect(out).toHaveAttribute("href", `${origin}/#account`);
     // Notifications, when the hub fails push's prefs: it says so, and this
     // device's ↗ row to control's page is the only one.
-    await line(page, "notifications").click();
+    await pick(page, "notifications");
     const push = section(page, "notifications").locator('[data-settings-control="push"]');
     await expect(push).toHaveCount(1);
     await expect(push).toHaveAttribute("href", `${origin}/#settings=push`);
@@ -560,8 +562,8 @@ test.describe("a project's settings", () => {
     await expect(chevron(page, "general")).toHaveAttribute("data-row-fold", "open");
     await expect.poll(() => turned(page, "general")).toBe(90);
     await expect(chevron(page, "access")).toHaveAttribute("data-row-fold", "shut");
-    // A click anywhere on the line opens another, and the first closes, its chevron back.
-    await row(page, "access").locator("[data-row-title]").click();
+    // Another, from the list beside it, opens, and the first closes, its chevron back.
+    await pick(page, "access");
     await expect(section(page, "access")).toBeVisible();
     await expect(chevron(page, "access")).toHaveAttribute("data-row-fold", "open");
     await expect(chevron(page, "general")).toHaveAttribute("data-row-fold", "shut");
@@ -644,7 +646,7 @@ test.describe("a project's settings", () => {
     );
     // The Overrides section went: its address lands on the first such setting's section.
     await expect(page).toHaveURL(new RegExp(`/settings/project/${SITE}[^/]*/issues$`));
-    await line(page, "agents").click();
+    await pick(page, "agents");
     const said = page.locator('[data-team-default="agents_model"]');
     await expect(said).toHaveText("Set here · team default is Opus · Reset");
     await said.locator('[data-team-default-reset="agents_model"]').click();
@@ -702,4 +704,34 @@ test.describe("on a phone", () => {
     await expect(chevron(page, "notifications")).toHaveAttribute("data-row-fold", "open");
     await expect.poll(() => turned(page, "notifications")).toBe(90);
   });
+});
+
+test("its sections are the list beside it (Arugula #2467): a click there opens one alone, with what's set; none open, every row", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "/settings");
+  const list = page.locator('[data-work-list="open"][data-work-list-of="settings"]');
+  await expect(list).toHaveAttribute("aria-label", "You");
+  const ids = await list.locator("[data-work-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.workRow));
+  expect(ids).toEqual(await rowIds(page));
+  await list.locator('[data-work-row="preferences"] .k-row-line').click();
+  await expect(page).toHaveURL(/\/settings\/you\/preferences$/);
+  await expect(section(page, "preferences")).toBeVisible();
+  await expect(row(page, "notifications")).toBeHidden();
+  await expect(list.locator('[data-work-row="preferences"]')).toHaveClass(/is-selected/);
+  await page.screenshot({ path: info.outputPath("settings-list-open.png") });
+  // The list's head is the scope's own address: every row again.
+  await list.locator("[data-work-list-all]").click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(row(page, "notifications")).toBeVisible();
+});
+
+test("at a mid width (1000 px) the list of its sections stays open: the chief of staff folds there, not the list (P11, Arugula #2467)", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 640 });
+  await open(page, "/settings/you/preferences");
+  const list = page.locator('[data-work-list-of="settings"]');
+  await expect(list).toHaveAttribute("data-work-list", "open");
+  await expect(page.locator("[data-work-strip]")).toHaveCount(0);
+  await expect(list.locator('[data-work-row="notifications"] > .k-row-line')).toBeVisible();
+  await list.locator('[data-work-row="notifications"] > .k-row-line').click();
+  await expect(page).toHaveURL(/\/settings\/you\/notifications$/);
 });

@@ -921,6 +921,7 @@ a.k-ref:hover {
 .k-work-list-head a { color: inherit; }
 .k-work-list-rows { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 0 4px 8px; }
 .k-work-list-rows > p { margin: 0; padding: 6px 10px; }
+.k-work-list-rows > .k-work-list-group { margin: 10px 0 2px; padding: 0 10px; }
 .k-work-glyph { width: 1em; color: var(--ink-dim); text-align: center; }
 .k-work-list .k-row-kind { width: auto; }
 .k-work-strip { display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; padding: 12px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--section); color: var(--ink-dim); cursor: pointer; }

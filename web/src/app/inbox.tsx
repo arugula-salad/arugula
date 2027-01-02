@@ -14,6 +14,12 @@
 // `by_project`, the same as its mark on the rail. Drafts waiting for you to
 // send (M170), which the server doesn't list, follow as they were.
 //
+// On a computer it's a work section (One layout, Arugula #2467): the asks
+// are the list beside it, grouped by project, and a click there opens one
+// in the thing, as `j` `k` do; with one open, the thing shows it alone (its
+// rows stay drawn, so the keys, answers and receipts work as before), and
+// with none, all of them. A phone keeps the one list.
+//
 // Beside it, the work sections' agent column (#1528; Arugula #2465): moving
 // through the rows peeks each one's asker there (its pane's session, or the
 // chief of staff of its project), so an ask answers in either place, and
@@ -39,7 +45,10 @@ import { asksFor, byTeammate, forTeammate, memberName, useInbox } from "../platf
 import { owners } from "../platform/owners";
 import { session } from "../platform/session";
 import { toast } from "../platform/toast";
-import { ALERTS, opens, paneOfItem, paneTarget, reviews, useNeeds } from "./needs";
+import { ALERTS, opens, paneOfItem, paneTarget, reviews, useNeeds, whereOf } from "./needs";
+import { WorkList } from "../shared/kit/work-list";
+import type { Sibling } from "../shared/kit/siblings";
+import { follow } from "../platform/router";
 import "./inbox.css";
 
 /** What an Inbox row offers besides its answers: Open, and Dismiss for what isn't an ask (an ask is answered). Shared with the Inbox pane (./inbox-pane.tsx). */
@@ -131,6 +140,27 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   needs.order(shown.flatMap((g) => [...g.mine, ...g.theirs.flatMap(([who, list]) => (unfolded.has(`${g.id} ${who}`) ? list : []))]));
 
   const extra = rowExtra(needs);
+  // The list beside it: each project's asks under its name, a teammate's saying whom it's for.
+  const open = (i: InboxItem) => (e: MouseEvent) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    const who = forTeammate(i, me) && i.for;
+    if (who) setUnfolded((s) => new Set([...s, `${i.subject.project ?? ""} ${who}`]));
+    needs.show(i.id);
+    peek(i);
+  };
+  const siblings: Sibling[] = shown.flatMap((g) =>
+    [...g.mine, ...g.theirs.flatMap(([, list]) => list)].map((i) => ({
+      key: i.id,
+      title: i.title,
+      href: whereOf(i) || "/inbox",
+      group: g.name,
+      meta: forTeammate(i, me) && i.for ? [`for ${memberName(i.for)}`] : i.from.name ? [i.from.name] : undefined,
+      need: i.group === "decide" && !forTeammate(i, me),
+      onOpen: open(i),
+    })),
+  );
+  const opened = needs.opened && all.some((i) => i.id === needs.opened) ? needs.opened : null;
 
   const by = inbox?.by_project ?? {};
   const mineDrafts = drafts.drafts ?? [];
@@ -149,8 +179,9 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
     />
   ) : null;
   return (
-    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} agent={panel}>
-      <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0}>
+    // At mid widths ✦ folds, not the list of asks (P11; Aaron, round 5).
+    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} keepOpen list={phone ? undefined : <WorkList keepOpen label="Inbox" items={inbox ? siblings : null} current={opened ?? needs.selected ?? undefined} empty="Nothing wants you" go={follow} data-work-list-of="inbox" />} agent={panel}>
+      <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0} data-inbox-open={phone ? undefined : (opened ?? undefined)}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}
         {inbox !== null && (

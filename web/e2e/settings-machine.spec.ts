@@ -60,6 +60,8 @@ async function open(page: Page, path: string, renames: boolean) {
 const row = (page: Page, id: string) => page.locator(`[data-settings-row="${id}"]`);
 /** A row's line: a click opens it, or closes it where it's open. */
 const line = (page: Page, id: string) => row(page, id).locator(":scope > button[aria-expanded]");
+/** Another section, with one open: from the list of its sections beside it (Arugula #2467), where the rest of the rows are hidden. */
+const pick = (page: Page, id: string) => page.locator(`[data-work-list-of="settings"] [data-work-row="${id}"] > .k-row-line`).click();
 /** What a row says is set. */
 const said = (page: Page, id: string) => expect(row(page, id));
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
@@ -106,7 +108,7 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   await said(page, "access").toHaveAttribute(S, was!);
 
   // Advanced: its reports and developer settings.
-  await line(page, "advanced").click();
+  await pick(page, "advanced");
   await expect(page).toHaveURL(new RegExp(`/settings/machine/${SUITE}[^/]*/advanced$`));
   await expect(section(page, "access")).toBeHidden();
   await expect(section(page, "advanced").locator("[data-settings-part]")).toHaveText([/^Usage and crash reports/, /^Developer settings/, /^Remove arugula.nvim/]);
@@ -116,7 +118,7 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   await expect(part(page, "nvim").locator("[data-nvim-removed]")).toHaveText(/^(No copy of arugula.nvim that Arugula installed is on this machine|Removed arugula.nvim from .+)$/);
 
   // Agents: its grants, a row per project and your DMs, then its permission rules; a switch gives, and the row says so.
-  await line(page, "agents").click();
+  await pick(page, "agents");
   await expect(section(page, "agents")).toBeVisible();
   await expect(section(page, "agents").locator("[data-settings-part]")).toHaveText([/^Agents' grants/, /^Permission rules/, /^ACP agents/]);
   const grants = part(page, "grants");
@@ -126,7 +128,7 @@ test("a machine's own settings, its agents' grants and its name, each a row with
   await expect(grants.locator(`[data-agent-cell="${SUITE}/${P}/threads"]`)).toBeChecked();
 
   // Its name, on Arugula cloud.
-  await line(page, "name").click();
+  await pick(page, "name");
   await section(page, "name").locator("[data-machine-rename-name]").fill("studio-mini-2");
   await section(page, "name").locator("[data-machine-rename]").click();
   await said(page, "name").toHaveAttribute(S, "studio-mini-2");
@@ -154,16 +156,16 @@ test("a machine the app can't reach explains itself in place, its parts dimmed; 
   const dimmed = section(page, "access").locator("[data-machine-away-parts]");
   await expect(dimmed).toHaveAttribute("inert", "");
   await expect(dimmed.locator("[data-settings-part]")).toHaveText(["Who can reach it", "Guest SSH access", "Remote typing", "Remote sessions"]);
-  await line(page, "advanced").click();
+  await pick(page, "advanced");
   await expect(section(page, "advanced").locator("[data-machine-away]")).toContainText("Can't reach zoo-box from here");
   await expect(section(page, "advanced").locator("[data-machine-away-parts] [data-settings-part]")).toHaveText(["Usage and crash reports", "Developer settings", "Remove arugula.nvim"]);
   // Agents: its grants work as usual; its permission rules are the machine's, dimmed.
   await said(page, "agents").toHaveAttribute(S, "No grants yet");
-  await line(page, "agents").click();
+  await pick(page, "agents");
   await expect(section(page, "agents").locator("[data-machine-away]")).toContainText("grants are Arugula cloud's");
   await expect(part(page, "grants").locator("tbody tr")).toHaveCount(4);
   await expect(section(page, "agents").locator("[data-machine-away-parts] [data-settings-part]")).toHaveText(["Permission rules", "ACP agents"]);
-  await line(page, "name").click();
+  await pick(page, "name");
   await section(page, "name").locator("[data-machine-rename-name]").fill("near-box");
   await section(page, "name").locator("[data-machine-rename]").click();
   // It says so, with no ↗ row to control's page in its place.

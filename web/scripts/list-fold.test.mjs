@@ -62,3 +62,20 @@ test("the rows that want you go first, each part in its own order", () => {
   );
   assert.deepEqual(needsFirst([]), []);
 });
+
+test("grouped rows keep their groups in the order they came, each with its needs first", async () => {
+  const { inGroups } = await import("../src/shared/kit/siblings.ts");
+  const rows = [
+    { key: "a", group: "Arugula" },
+    { key: "b", group: "Site", need: true },
+    { key: "c", group: "Arugula", need: true },
+    { key: "d", group: "Site" },
+  ];
+  assert.deepEqual(
+    inGroups(rows).map((g) => [g.group, g.rows.map((r) => r.key)]),
+    [
+      ["Arugula", ["c", "a"]],
+      ["Site", ["b", "d"]],
+    ],
+  );
+});

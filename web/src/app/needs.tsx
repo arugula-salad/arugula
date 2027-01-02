@@ -654,6 +654,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     kept,
     row,
     dismiss,
+    /** The row the keys are on, and the one open (the Inbox's list beside them, Arugula #2467). */
+    selected,
+    opened: open,
     /** The rows the keys move through, in the order they're drawn. */
     order: (rows: InboxItem[]) => void (now.current.rows = rows),
     /** Open an item where it lives: a PR to review, here (Arugula #1789). */

@@ -28,6 +28,8 @@ export interface SectionList {
   asked: string | null;
   /** Open this one, or close it where it's open. */
   toggle(id: string): void;
+  /** A row says what it is, for the list of sections beside it (Arugula #2467); null: it's gone. */
+  note?(id: string, row: { title: string; summary?: string } | null): void;
 }
 
 export const SectionListContext = createContext<SectionList | null>(null);
@@ -93,6 +95,12 @@ export function Section({
     [],
   );
   const said = summary ?? partsLine(parts);
+  // A row of a scope's list tells the list beside it its title and what's set.
+  const row = !!list && !whole;
+  useLayoutEffect(() => {
+    if (row) list.note?.(id, { title, summary: said });
+  }, [row, list, id, title, said]);
+  useLayoutEffect(() => (row ? () => list.note?.(id, null) : undefined), [row, list, id]);
   useLayoutEffect(() => {
     if (whole && el.current) whole.tell(id, said, el.current);
   }, [whole, id, said]);

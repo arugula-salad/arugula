@@ -77,6 +77,8 @@ async function open(
 const row = (page: Page, id: string) => page.locator(`[data-settings-row="${id}"]`);
 /** A row's line: a click opens it, or closes it where it's open. */
 const line = (page: Page, id: string) => row(page, id).locator(":scope > button[aria-expanded]");
+/** Another section, with one open: from the list of its sections beside it (Arugula #2467), where the rest of the rows are hidden. */
+const pick = (page: Page, id: string) => page.locator(`[data-work-list-of="settings"] [data-work-row="${id}"] > .k-row-line`).click();
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
 /** Each row's title, in the list's order. */
 const titles = (page: Page) => page.locator("[data-settings-row] > button [data-row-title]");
@@ -98,7 +100,7 @@ test("a team's owner: a flat list; the roster, saying so when the hub's teams fa
   await expect(section(page, "members").locator("[data-settings-control]")).toHaveCount(0);
   // Machines: the team's computers, not the Cloud workspace's box, not another team's.
   await expect(row(page, "machines")).toHaveAttribute("data-settings-summary", "2 machines · 1 online");
-  await line(page, "machines").click();
+  await pick(page, "machines");
   await expect(page).toHaveURL(/\/settings\/team\/tm_1[^/]*\/machines$/);
   const machines = section(page, "machines");
   await expect(machines).toBeVisible();

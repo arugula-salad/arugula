@@ -227,3 +227,6 @@
 :is(.platform, .settings-place) .settings-away {
   opacity: 0.45;
 }
+
+/* With its sections as the list beside it (Arugula #2467): one open, it alone. */
+.settings-list[data-settings-open] [data-settings-row]:not([data-open]) { display: none; }
