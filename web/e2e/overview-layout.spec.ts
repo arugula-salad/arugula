@@ -96,6 +96,27 @@ test("the side has no collapse, with or without panes beside Boards (Arugula #24
   }
 });
 
+test("a Doc pane on the Overview at 1280, maximised, is the Doc alone at a reading width: no agent column, Needs you or list of its own (Arugula #2482)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const l = await open(page);
+  await l.lead(doc(1));
+  const d = pane(page, "Doc 1");
+  const place = d.locator("[data-doc-page=pdc_1]");
+  await expect(place).toHaveAttribute("data-doc-pane", "");
+  await d.hover();
+  await d.locator("[data-pane-max]").click();
+  await expect(place).not.toHaveAttribute("data-doc-pane", "");
+  await expect(d.locator("[data-section=s1]")).toBeVisible();
+  await expect(d.locator("[data-agent-column], [data-panel-col], [data-needs-list], [data-work-list], [data-work-frame]")).toHaveCount(0);
+  const chars = await d.locator("[data-section] .doc-body p").first().evaluate((p) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = getComputedStyle(p).font;
+    const sample = "The launch plan keeps one frame for the work and its agent, flat by default.";
+    return p.getBoundingClientRect().width / (ctx.measureText(sample).width / sample.length);
+  });
+  expect(chars).toBeGreaterThanOrEqual(68);
+});
+
 test("busy in the last 4 seconds, the chief of staff's pane arrives quietly with a dot; looking at it takes the dot", async ({ page }) => {
   const l = await open(page);
   await page.locator("[data-ov-title] h1").click();

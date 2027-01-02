@@ -30,8 +30,8 @@
   min-height: 0;
 }
 
-/* In a pane, the Doc scrolls itself; on its page, the frame's thing does. */
-.doc-place-pane .doc-place-work {
+/* In a pane, maximised or not, the Doc scrolls itself; on its page, the frame's thing does. */
+.doc-place-placed .doc-place-work {
   overflow-y: auto;
 }
 
