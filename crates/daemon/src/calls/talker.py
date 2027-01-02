@@ -89,7 +89,9 @@ anyone, and only while it still fits the talk (#2218, `Talker.fit`):
 all of it, in order (#2319: Aaron holds whole conversations by voice,
 driving, with nothing to read), after a short lead-in (`LATE_LEAD`) if
 people talked on while the talk is still on it; none once it has moved on,
-or once it was said on the call, as the thread has it. Several waiting at
+or once it was said on the call, as the thread has it: then `HELD`'s line
+says it came in, and a short "read it" says it whole (#2358). It's weighed
+against the hand-off it answers, `talker.say`'s `for`. Several waiting at
 one gap are said as one catch-up. Talking over it stops it, as any line. A person's turn that
 waited behind another reply while people talked on is answered short, or
 not at all (`LATE_TURN`). Its own name is never
@@ -268,12 +270,27 @@ LATER_WAIT_S = 120.0
 # answered. Then all of it is said (#2319: cut to two sentences, Aaron heard
 # "Since yesterday morning, I did five things." and none of them). If the
 # talk has moved on, it isn't said: the session already put it in the
-# thread. Nor is one that was said on the call since it was asked
-# (`LATE_SAID` of its words), late or not.
+# thread, and it's held (`HELD`). Nor is one that was said on the call
+# since it was asked (`LATE_SAID` of its words), late or not.
 LATE_RECENT = 2
 LATE_SHARED = 2
 LATE_SAID = 0.7
 LATE_LEAD = "{name}, on your earlier question:"
+# A session's answer it doesn't say, as the talk moved on or it was said
+# (#2358: on Aaron's call of 2027-01-01, "why is option B a big build?" was
+# answered in the thread and never said, and he asked again): it says this
+# instead, and holds the answer, so a short "read it" (`read_it`) within
+# `HELD_S` says it whole.
+HELD = "{name}, the answer to your earlier question came in."
+HELD_MANY = "{name}, the answers to your earlier questions came in."
+HELD_SAID = "{name}, the answer to your earlier question came in, and it's what was just said."
+# After others said at the same gap.
+HELD_TOO = "Another answer came in too."
+HELD_TOO_MANY = "More answers came in too."
+HELD_ASK = "Say read it to hear it."
+HELD_S = 120.0
+# A "read it" is a turn of this many words at most.
+READ_IT_WORDS = 6
 # The hand-offs whose answers it keeps track of, newest.
 ASKS_KEPT = 8
 # A card waiting on someone on the call (#2331), as it's said: `{you}` is
@@ -1480,6 +1497,17 @@ def affirms(text, skip=()):
     return bool(w) and not text.rstrip().endswith("?") and set(w) <= YES | YES_TOO and bool(YES & set(w))
 
 
+def read_it(text, skip=()):
+    """Whether `text` asks for a held answer (#2358): a few words (names in
+    `skip` aside), "read it", "say it", "what did it say" or the like, or
+    a plain yes."""
+    w = [x for x in words(text) if x not in skip]
+    if not w or len(w) > READ_IT_WORDS:
+        return False
+    line = " ".join(w)
+    return affirms(text, skip) or bool(re.search(r"\b(read|say|hear|play) (it|that|them)\b|\bwhat did (it|they) say\b|\bwhat was it\b", line))
+
+
 def parse_tool(line):
     """A `TOOL <name> <json>` line as a tool call, or None. Arguments that
     aren't JSON are the request's words."""
@@ -2361,6 +2389,7 @@ class Talker:
         self.asks = []
         self.waiting = []
         self.relaying = set()  # the seqs of the session's replies sent down: each said once (#2290)
+        self.held = None  # the answers it didn't say, for a "read it" (#2358)
         # Asked to hang up (#2230): what takes it off the call (the
         # worker's, `on_leave(end)`), and its leaving once it's begun.
         self.on_leave = None
@@ -2998,6 +3027,8 @@ class Talker:
                 log(f"a turn that waited {self.now() - since:.1f} s while people talked on: answered short or not at all")
             if await self.confirming(who, name, text):
                 return
+            if await self.read_held(who, name, text):
+                return
             self.turn_key, self.turn_ms = f"{who.get('id', '')}:{at or now_ms()}", at or now_ms()
             self.turn_speaker = speaker_of_line(who, name)
             answer = self.where(text) if self.guiding() else None
@@ -3191,7 +3222,7 @@ class Talker:
         """Nobody talking, for a while, and the talker not answering."""
         return not self.talking and self.now() - self.last_voice >= GAP_S and not self.replying.locked()
 
-    async def later(self, text, wait=LATER_WAIT_S, poll=0.1, asked=None, news=False, card=None):
+    async def later(self, text, wait=LATER_WAIT_S, poll=0.1, asked=None, news=False, card=None, seq=None):
         """Say `text` (`talker.say`) at the next gap in the talk, as much of
         it as still fits the talk (`fit`, #2218), with any others waiting
         for that gap (`catch_up`); after `wait` without one, leave it to the
@@ -3199,10 +3230,11 @@ class Talker:
         one it answers best (`ask_of`). `news`: said however late, as it's
         in no thread. `card`: a card's line (#2331), the card's id, or ""
         for its answer: said as it is, with no lead-in, and a card's only
-        while it's still open. Whether any of it was said."""
+        while it's still open. `seq`: the reply's, kept with it if it's
+        held (`hold`). Whether any of it was said."""
         if card is not None:
             asked, news = {"name": "", "said": "", "n": len(self.talk) - 1, "seq": None, "answered": True}, True
-        mine = {"text": text, "asked": asked or self.ask_of(text), "news": news, "said": None, "card": card}
+        mine = {"text": text, "asked": asked or self.ask_of(text), "news": news, "said": None, "card": card, "seq": seq}
         self.waiting.append(mine)
         until = self.now() + wait
         try:
@@ -3221,33 +3253,43 @@ class Talker:
             if mine in self.waiting:
                 self.waiting.remove(mine)
 
-    async def relayed(self, text, seq=None, **later):
-        """The session's reply at `seq` (`talker.say`), said at a gap as
-        `later` has it; then the daemon is told whether it was
-        (`talker.said`), so a thread whose answer the call never heard says
-        so after (#2271). A seq sent down again (two watches reading one
-        thread, Dec 14's "Good timing" said twice in one line, #2290) is
-        dropped, the daemon told nothing more of it."""
+    async def relayed(self, text, seq=None, handoff=None, **later):
+        """The session's reply at `seq` (`talker.say`), answering the
+        hand-off at `handoff` when the daemon says (#2358: a guess from
+        its words tied "why is option B a big build?"'s answer to the turn
+        before it, and it was never said), said at a gap as `later` has it;
+        then the daemon is told whether it was (`talker.said`), so a thread
+        whose answer the call never heard says so after (#2271). One held
+        for a "read it" is told when it's read. A seq sent down again (two
+        watches reading one thread, Dec 14's "Good timing" said twice in
+        one line, #2290) is dropped, the daemon told nothing more of it."""
         if seq is not None:
             if seq in self.relaying:
                 log("a reply sent down again: said once")
                 return
             self.relaying.add(seq)
+        if handoff is not None and "asked" not in later:
+            asked = next((a for a in self.asks if a["seq"] == handoff), None)
+            if asked is not None:
+                asked["answered"] = True
+                later["asked"] = asked
         said = False
         try:
-            said = bool(await self.later(text, **later))
+            said = bool(await self.later(text, seq=seq, **later))
         finally:
-            if seq is not None:
+            if seq is not None and not (self.held and seq in self.held["seqs"]):
                 self.out({"type": "talker.said", "seq": seq, "said": said})
 
     def ask_of(self, text):
-        """The hand-off a session's answer is about: the one whose turn
-        shares the most of what it's about (`about`), else the oldest one
-        not yet answered, else none: it's weighed from when it came. Marked
-        answered."""
+        """The hand-off a session's answer is about, when the daemon didn't
+        say: of those not yet answered (#2358), else of all, the one whose
+        turn shares the most of what it's about (`about`), else the oldest
+        one not yet answered, else none: it's weighed from when it came.
+        Marked answered."""
         skip = self.names_said()
         have = about(text, skip)
-        best = max(self.asks, key=lambda a: len(have & about(a["said"], skip)), default=None)
+        pool = [a for a in self.asks if not a["answered"]] or self.asks
+        best = max(pool, key=lambda a: len(have & about(a["said"], skip)), default=None)
         if best is None or not have & about(best["said"], skip):
             best = next((a for a in self.asks if not a["answered"]), None)
         if best is None:
@@ -3265,7 +3307,7 @@ class Talker:
         talk (#2218): all of it while no one has spoken since it was asked;
         else, while the talk is still on it, all of it after `LATE_LEAD`
         (#2319); else none. None of one that's been said since it was
-        asked. As (lead, sentences), or None."""
+        asked. As (lead, sentences), or None, with why in `w["why"]`."""
         asked, skip = w["asked"], self.names_said()
         card = w.get("card")
         if card is not None:  # a card's line, or its answer (#2331)
@@ -3278,7 +3320,8 @@ class Talker:
         theirs = [t for mine, t in since if not mine]
         news = about(w["text"], skip)
         if not w["news"] and news and len(news & about(" ".join(t for _, t in since), skip)) >= LATE_SAID * len(news):
-            log("an answer said on the call since it was asked: left to the thread")
+            log("an answer said on the call since it was asked: held")
+            w["why"] = "said"
             return None
         done, rest = sentences(unname(w["text"], self.names)[0].strip() + " ")
         said = done + ([rest.strip()] if rest.strip() else [])
@@ -3287,7 +3330,8 @@ class Talker:
         topic = about(f"{asked['said']} {w['text']}", skip)
         recent = about(" ".join(theirs[-LATE_RECENT:]), skip)
         if not w["news"] and len(topic & recent) < LATE_SHARED:
-            log(f"an answer after {len(theirs)} turn(s) that moved on: left to the thread")
+            log(f"an answer after {len(theirs)} turn(s) that moved on: held")
+            w["why"] = "moved"
             return None
         first = (asked["name"] or "").split()
         lead = LATE_LEAD.format(name=first[0]) if first else LATE_LEAD.split(", ", 1)[1].capitalize()
@@ -3297,8 +3341,8 @@ class Talker:
     async def catch_up(self):
         """Say every answer waiting for this gap as one line (#2218), each
         as `fit` has it, whole, in the order they came (#2319): a late one
-        after its lead-in (once for each asker in a row). Its caller holds
-        `replying`."""
+        after its lead-in (once for each asker in a row), then `HELD`'s
+        line for any it didn't fit (#2358). Its caller holds `replying`."""
         waiting, self.waiting = self.waiting, []
         fits = [self.fit(w) for w in waiting]
         parts, lead = [], None
@@ -3310,8 +3354,52 @@ class Talker:
                 parts.append(f[0])
             lead = f[0]
             parts += f[1]
+        held = [w for w, f in zip(waiting, fits) if f is None and w.get("why")]
+        if held:
+            parts += [self.hold(held, bool(parts)), HELD_ASK]
         if parts:
             await self.line(" ".join(parts))
+        for w in held:
+            if w["asked"].get("who"):
+                self.gate.answered(w["asked"]["who"])  # their "read it" is for it
+
+    def hold(self, held, after=False):
+        """Keep the answers `fit` didn't say (#2358), each for a "read it"
+        within `HELD_S` (`read_held`), and in the call so far, so its LLM
+        knows them: the line it says for them, `HELD_TOO`'s `after` others
+        said at this gap."""
+        now = self.now()
+        if self.held is None or now - self.held["at"] > HELD_S:
+            self.held = {"texts": [], "seqs": []}
+        self.held["at"] = now
+        for w in held:
+            self.held["texts"].append(w["text"])
+            if w.get("seq") is not None:
+                self.held["seqs"].append(w["seq"])
+            self.window.add(f"{self.name}'s session (in the thread, not said yet)", w["text"])
+        if after:
+            return HELD_TOO_MANY if len(held) > 1 else HELD_TOO
+        names = {(w["asked"]["name"] or "").split()[0] if (w["asked"]["name"] or "").split() else "" for w in held}
+        first = names.pop() if len(names) == 1 else ""
+        form = HELD_MANY if len(held) > 1 else HELD_SAID if held[0]["why"] == "said" else HELD
+        return form.format(name=first) if first else form.split(", ", 1)[1].replace("your", "the", 1).capitalize()
+
+    async def read_held(self, who, name, text):
+        """A "read it" (`read_it`) after `HELD`'s line, within `HELD_S`:
+        the held answers, whole, with no LLM call, and the daemon told
+        they were said (#2358). Whether the turn was one. Its caller holds
+        `replying`."""
+        h = self.held
+        if h is None or self.now() - h["at"] > HELD_S or not read_it(text, self.names_said()):
+            return False
+        self.held = None
+        log(f"a held answer asked for: said, {len(h['texts'])} of them")
+        self.window.add(self.label(who, name), text)
+        await self.line(" ".join(h["texts"]))
+        self.gate.answered(who.get("id", ""))
+        for seq in h["seqs"]:
+            self.out({"type": "talker.said", "seq": seq, "said": True})
+        return True
 
     async def line(self, text):
         """Say `text` as it is, a sentence at a time, and write it: a fixed
@@ -3429,7 +3517,7 @@ class Talker:
         self.out(ask)
         # What its answer will be weighed against when it comes (#2218).
         n = len(self.talk) - 1 if self.turn_n is None else self.turn_n
-        asked = {"name": name, "said": f"{text} {ask['request']}", "n": n, "seq": None, "answered": False}
+        asked = {"name": name, "said": f"{text} {ask['request']}", "n": n, "seq": None, "answered": False, "who": who.get("id", "")}
         self.asks = self.asks[-(ASKS_KEPT - 1) :] + [asked]
         try:
             done = await asyncio.wait_for(asyncio.shield(fut), timeout)
@@ -4018,6 +4106,7 @@ def _tests():
     _echo_tests()
     _barge_tests()
     _late_tests()
+    _handoff_for_tests()
     _pack_tests()
 
     async def said_of(*cs):
@@ -7453,13 +7542,28 @@ def _late_tests():
         assert await answer(t, "The Android release goes out Thursday. QA signs off Wednesday. Then the store.")
         assert lines(n) == ["The Android release goes out Thursday. QA signs off Wednesday. Then the store."], lines(n)
 
-        # The talk moved on: never said, as the thread has it.
+        # The talk moved on: not said, as the thread has it, but the call
+        # hears it came in, and Aaron's "read it" says it whole (#2358).
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 42)
         await talk(t, (jake, "Anyway, the pricing page needs new copy."), (aaron, "Yeah, let's get that copy to Maya by Friday."))
         n = len(said)
         assert await answer(t, "The Android release goes out Thursday. QA signs off Wednesday.") is False
-        assert lines(n) == [], lines(n)
+        assert lines(n) == [f"{HELD.format(name='Aaron')} {HELD_ASK}"], lines(n)
+        clock[0] += 5
+        n = len(said)
+        await t.heard(aaron, "Aaron", "Read it.")
+        assert lines(n) == ["The Android release goes out Thursday. QA signs off Wednesday."], lines(n)
+        assert t.held is None
+        # A "read it" past `HELD_S` says nothing of it.
+        t = call()
+        await ask(t, "Chief, when does the Android release go out?", 42)
+        await talk(t, (jake, "Anyway, the pricing page needs new copy."), (aaron, "Yeah, let's get that copy to Maya by Friday."))
+        assert await answer(t, "The Android release goes out Thursday.") is False
+        clock[0] += HELD_S + 1
+        n = len(said)
+        await t.heard(aaron, "Aaron", "Chief, read it.")
+        assert "The Android release goes out Thursday." not in lines(n), lines(n)
 
         # Still on it: after the lead-in, all of it (#2319).
         t = call()
@@ -7489,13 +7593,14 @@ def _late_tests():
             "for this one? Second, Freight gantries has a new design question."
         ], lines(n)
 
-        # Said on the call since it was asked: never said again.
+        # Said on the call since it was asked: not said again, but the
+        # call hears it came in (#2358).
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 44)
         await talk(t, (jake, "Aaron, the Android release goes out Thursday, I checked."), (aaron, "Great."))
         n = len(said)
         assert await answer(t, "The Android release goes out Thursday.") is False
-        assert lines(n) == [], lines(n)
+        assert lines(n) == [f"{HELD_SAID.format(name='Aaron')} {HELD_ASK}"], lines(n)
 
         # Three asked, then two minutes of talk while all three came in:
         # at the pause, one catch-up of those the talk is still on, each
@@ -7528,7 +7633,7 @@ def _late_tests():
         assert [await a for a in answers] == [True, False, True]
         assert lines(n) == [
             "Aaron, on your earlier question: The staging deploy is fixed: it went green at noon. The cause was a "
-            "stale pin. The Android release goes out Thursday. QA signs off Wednesday."
+            f"stale pin. The Android release goes out Thursday. QA signs off Wednesday. {HELD_TOO} {HELD_ASK}"
         ], lines(n)
         assert t.talk[-1] == (True, lines(n)[0]) and not t.waiting
 
@@ -7625,6 +7730,86 @@ def _late_tests():
 
     asyncio.run(run())
     assert about("Chief's notes say Jake filed #2218 today", {"chief", "jake"}) == {"notes", "filed", "2218", "today"}
+
+# Aaron's call of 2027-01-01 (#2358, Feedback #163, the staff room's thread
+# 1444), as it was heard and posted.
+TURN_1462 = (
+    "Chief of staff, I mean, I think the first thing. is the Chief of staff, like the number one thing that we need "
+    "when you start. is the Chief of staff that can get everything else set up for you. Like, we want to set the "
+    "pattern, but... The big thing that's different about Arugula is you have a companion that can manage the "
+    "stuff for you and... Keep things moving and inform you about stuff and do these kinds of design discussions "
+    "that you and I are doing right now. Having somebody come in and get the Chief of Staff right away and then "
+    "use that as... Arugula works for a lot of use cases if you were a designer. Thank you for having the Chief "
+    "of staff available."
+)
+REPLY_1463 = (
+    "Got it, and it's written down. The chief of staff is the first win, and it sets everything else up. That "
+    "flips today's order, where the chief of staff comes last. That leads into question two: when do they sign "
+    "up? Today the chief of staff needs an account, so there are two ways to go. Option A: sign-up is the very "
+    "first step, one screen, and the chief of staff starts the moment it's done. Option B: the chief of staff "
+    "starts on the Mac with no account, and asks you to sign up later, when it needs to. Option B is a big "
+    "build. My pick is A, with sign-up made as short as we can make it. Which do you want?"
+)
+REPLY_1466 = (
+    "Because almost everything the chief of staff uses lives in your account, not on the Mac. The agent itself "
+    "runs locally, but the chat you talk to it in is in the cloud. So are its approval cards, its notes Doc and "
+    "the Overview it shows things on. Calls like this one, and reaching it from your phone, go through the cloud "
+    "too. With no account, it would have only a terminal pane to talk in. So option B means building local "
+    "versions of chat, cards and Docs. Then, when you sign up, we'd have to move all of that history into your "
+    "account without losing anything. Option A reuses everything we already have. We'd only make sign-up "
+    "quicker. So my pick is still A: sign up first, then the chief of staff. Does that work for you?"
+)
+
+
+def _handoff_for_tests():
+    """A session's answer is weighed against the hand-off it answers
+    (#2358), replayed as Aaron's call of 2027-01-01: his answer to question
+    one was handed on (1462) and answered (1463, said); he asked "why is
+    option B a big build?", misheard as "ActionB" (1465), which shares no
+    word with its answer (1466). Tied by its words to 1462, the talk since
+    looked to have moved on, and 1466 was never said. With the daemon's
+    `for`, or guessing only among the hand-offs not yet answered, it's
+    said whole."""
+    aaron = {"kind": "account", "id": "acc_a"}
+
+    async def run(handoff):
+        said, clock = [], [0.0]
+        llm = FakeLlm()
+        llm.word = ""
+        t = Talker({"name": "Chief of staff", "character": "chr_1", "owner": "acc_a"}, llm, FakeSpeaker(), said.append, now=lambda: clock[0])
+        t.tools = [{"name": ACT}]
+
+        def lines(n):
+            return [m["item"]["text"] for m in said[n:] if m.get("type") == "item"]
+
+        async def ask(text, act, seq):
+            llm.act = act
+            turn = asyncio.ensure_future(t.heard(aaron, "alecraso", text))
+            for _ in range(1000):
+                await asyncio.sleep(0)
+                if said and said[-1].get("type") == "talker.act":
+                    break
+            t.act_done({"type": "talker.act.done", "id": said[-1]["id"], "ok": True, "say": LATER, "seq": seq})
+            await turn
+            clock[0] += 5
+
+        async def reply(text, seq, to):
+            clock[0] += GAP_S
+            n = len(said)
+            await t.relayed(text, seq, to if handoff else None, poll=0)
+            return lines(n), [m for m in said[n:] if m.get("type") == "talker.said"]
+
+        await ask(TURN_1462, "chief", 1462)
+        heard, told = await reply(REPLY_1463, 1463, 1462)
+        assert heard == [REPLY_1463] and told == [{"type": "talker.said", "seq": 1463, "said": True}], (heard, told)
+        await ask("Chief of staff, why is ActionB a big build?", "actionb", 1465)
+        heard, told = await reply(REPLY_1466, 1466, 1465)
+        assert heard == [REPLY_1466], heard
+        assert told == [{"type": "talker.said", "seq": 1466, "said": True}], told
+        assert all(a["answered"] for a in t.asks) and t.held is None
+
+    asyncio.run(run(True))
+    asyncio.run(run(False))  # a daemon that doesn't say which: guessed right
 
 
 def _worker_tests():

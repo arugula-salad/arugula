@@ -59,7 +59,8 @@ character's session raised for people on the call, #2331; below).
 Out: `joined`; `item` {item: a TranscriptItem}; `people` {people}; `leaving`
 {why}; `error` {error}; and a talker's `talking`, `quiet`, `talker.read`,
 `talker.act` (a request handed to the character's session, #2006), whose
-reply comes back as `talker.say` {text, seq}, said at a gap in the talk
+reply comes back as `talker.say` {text, seq, for: the hand-off it
+answers, #2358}, said at a gap in the talk
 and answered `talker.said` {seq, said} (#2271), and
 `talker.guided` {id, guided, move} (a step word or a note moving the
 call's guided session, #2242), answered `talker.guided.done`. The daemon
@@ -983,7 +984,7 @@ async def main():
             elif kind == "talker.guided.done" and t.talker:
                 t.talker.guided_done(msg)
             elif kind == "talker.say" and t.talker and msg.get("text"):
-                asyncio.ensure_future(t.talker.relayed(str(msg["text"]), msg.get("seq")))
+                asyncio.ensure_future(t.talker.relayed(str(msg["text"]), msg.get("seq"), msg.get("for")))
             elif kind == "talker.cards" and t.talker:
                 t.talker.cards_told(msg)
             elif kind == "talker.card" and t.talker:
