@@ -33,7 +33,7 @@ rejected:
   - option: "c"
     why: "Kept, but only as the fallback off control."
   - option: "d"
-    why: "No coach-marks, no timers, no modal over the window. The one modal is a pane modal, from a fact, over that pane alone, closed for good with \"Don't show tips like this again\" (#1737)."
+    why: "No coach-marks, no timers, no modal over the window. The one modal is a pane modal, from a fact, over that pane alone, closed for good with \"Don't show tips like this again\" (#1737). One exception, First run v2's walkthrough after the first conversation moves to the panel (Arugula #2453; Aaron, 2027-01-01), is below."
 supersedes: []
 evidence:
   - title: "Arugula #241 (Discovery 0)"
@@ -42,6 +42,8 @@ evidence:
     url: "https://github.com/arugula-salad/arugula/issues/1737"
   - title: "#1735 nvim: tips, a key-tip chip on each nvim start, and the \"nvim in Arugula\" help card (epic #1736, ruling 6)"
     url: "https://github.com/arugula-salad/arugula/issues/1735"
+  - title: "Arugula #2453 First run v2's walkthrough: the one tour, allowed by Aaron on the board ask, 2027-01-01"
+    url: "https://app.arugula.io/issues/iss_33084601b7c96afb5fea278d5279dce1"
 decided_by: "jhgaylor"
 decided_on: "2026-10-27"
 reviews: []
@@ -62,6 +64,7 @@ constrains:
   - "path:web/src/shared/telemetry.ts"
   - "path:crates/control/src/prefs.rs"
   - "path:crates/control-wire/src/telemetry.rs"
+  - "path:web/src/platform/walkthrough.tsx"
 ---
 
 # Hints come from facts, once per account
@@ -181,6 +184,18 @@ before we know.
   session with control even when its machine is joined, so it can't write
   the account's prefs; it remembers per browser.
 - A control that can't answer the prefs falls back to the browser's.
+
+**One exception: First run v2's walkthrough** (Arugula #2453; Aaron
+allowed it on the board's ask, 2027-01-01). After the first chief of staff
+conversation moves into the Overview's panel (#2451), the full app walks
+the person through its areas once, a card an area: the Overview, the chief
+of staff, Your work, Boards, Machines and the phone
+(`web/src/platform/walkthrough.tsx`). It's the only tour, and only behind
+First run v2's switch (`firstRunV2()`, docs/first-run-v2.md). It points
+and never covers: no dimming, nothing inert, the app usable under its card.
+Skip or Done ends it, kept as the account pref `firstrun.v2.walked` in the
+same store. Everything else still comes from facts: no other tour, coach-mark
+or timer.
 
 **Turning hints off:** *Tips* in Settings (the account menu) turns them all
 off, pane modals too: the pref `tips: false`, in the same store, so

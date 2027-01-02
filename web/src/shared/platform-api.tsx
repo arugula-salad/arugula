@@ -269,6 +269,11 @@ export interface PlatformApi {
    * `usePanel`). Where the page reaches machines itself (the app); a page
    * without it has no panel. */
   AgentPanel?: ComponentType<AgentPanelProps>;
+  /** First run v2 (Arugula #2451): the first conversation with `project`'s
+   * chief of staff, filling the window, with nowhere else to go; `onReady`
+   * when it or the person says the full app is ready. Where the page
+   * reaches machines itself (the app). */
+  FirstRun?: ComponentType<{ project: string; onReady: () => void }>;
   /** How a project's chief of staff stands (Arugula #1880), as the
    * panel's head says it, for the staff room's head and its row in chat:
    * `watch` reads the machines, calling `fn` as they change, until its

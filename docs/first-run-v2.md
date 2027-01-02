@@ -82,6 +82,12 @@ There is one check for the new flow's pieces to gate on:
   placeholder for now, and the new flow's screens go in its place. The
   platform page's full-window chief of staff (#2451) gates on the same
   `firstRunV2()`.
+  So does the walkthrough after it (#2453, `web/src/platform/walkthrough.tsx`):
+  once the move is done (`firstrun.v2.handed`) and the full app's Overview
+  is drawn, a card an area, until Skip or Done
+  keeps the account pref `firstrun.v2.walked`. It's the one tour in the app,
+  the one exception "Hints come from facts" (aru-127) names, and it stays
+  behind the switch.
 - **Chief of staff:** when `start_agent` starts one that takes over from
   none, `opens_first_run` (`crates/arugulad-mcp/src/tools.rs`) adds its first
   conversation (`crates/arugulad-control-tools/src/recipes/cos-first-run.md`)
