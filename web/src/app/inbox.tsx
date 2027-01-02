@@ -14,7 +14,7 @@
 // `by_project`, the same as its mark on the rail. Drafts waiting for you to
 // send (M170), which the server doesn't list, follow as they were.
 //
-// Beside it, the agent panel (#1528), as the Overview has it: moving
+// Beside it, the work sections' agent column (#1528; Arugula #2465): moving
 // through the rows peeks each one's asker there (its pane's session, or the
 // chief of staff of its project), so an ask answers in either place, and
 // answered in one it's gone from both (the row reads the server's list; the
@@ -26,7 +26,7 @@ import { Avatar } from "../shared/kit/avatar";
 import { Button } from "../shared/kit/button";
 import { NeedList } from "../shared/kit/need-row";
 import { Row } from "../shared/kit/row";
-import { usePanel } from "../shared/kit/panel";
+import { AgentColumn, WorkFrame } from "../shared/kit/work-frame";
 import { CHIEF_KEY, panelKey, type PanelTarget } from "../shared/kit/panel-key";
 import { useArrivals } from "../shared/kit/news";
 import { Surface } from "../shared/kit/surface";
@@ -96,7 +96,6 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   const me = session.me?.account;
   // One column, the panel under the list, on a phone and at mid widths (#1618).
   const phone = useMid() || usePhone();
-  const AgentPanel = usePanel();
   // What the panel shows: the project of the row the keys are on (else the
   // one you're in), its asker's tab, and the tab in front (none: the chief of staff).
   const [peeked, setPeeked] = useState<{ project?: string; target?: PanelTarget; current?: string }>({});
@@ -137,20 +136,20 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   const mineDrafts = drafts.drafts ?? [];
   const here = currentProject();
   const panelProject = peeked.project ?? (here && known.has(here) ? here : projects[0]?.id);
-  const panel = AgentPanel && panelProject && (
-    <div class="inbox-side" data-inbox-side>
-      <AgentPanel
-        key={panelProject}
-        project={panelProject}
-        targets={peeked.target ? [peeked.target] : []}
-        current={peeked.current}
-        onPick={(k) => setPeeked((was) => ({ ...was, current: k === CHIEF_KEY ? undefined : k }))}
-        onClose={() => setPeeked((was) => ({ project: was.project }))}
-      />
-    </div>
-  );
+  // Whoever asked the row the keys are on is in charge; none, the chief of staff.
+  const panel = panelProject ? (
+    <AgentColumn
+      key={panelProject}
+      data-inbox-side
+      project={panelProject}
+      charge={peeked.target}
+      current={peeked.current ?? CHIEF_KEY}
+      onPick={(k) => setPeeked((was) => ({ ...was, current: k === CHIEF_KEY ? undefined : k }))}
+      onClose={() => setPeeked((was) => ({ project: was.project }))}
+    />
+  ) : null;
   return (
-    <div class={phone ? "inbox-page phone" : "inbox-page"}>
+    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} agent={panel}>
       <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}
@@ -207,7 +206,6 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
           </Surface>
         )}
       </section>
-      {panel}
-    </div>
+    </WorkFrame>
   );
 }

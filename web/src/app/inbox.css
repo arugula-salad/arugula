@@ -35,34 +35,20 @@
   font-size: var(--text-meta);
 }
 
-/* Beside it, the agent panel (#1528), as the Overview's right column: as
-   wide as the panel, kept in view while the list scrolls. On a phone or at
-   mid widths (`MID`, ui/phone.ts), one column, the panel under the list. */
-.inbox-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--gap);
-}
-.inbox-page.phone {
+/* In the work sections' frame (kit/work-frame.tsx, Arugula #2465): the
+   list, then the agent column (#1528). On a phone or at mid widths (`MID`,
+   ui/phone.ts), one column, the column under the list. */
+.k-work.inbox-page.phone {
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: none;
+  height: auto;
 }
-/* On a computer the list's section runs to the foot, as the panel does (#1588). */
-.inbox-page:not(.phone) {
+.inbox-page:not(.phone) .inbox {
   min-height: 100%;
 }
+/* On a computer the list's section runs to the foot, as the column does (#1588). */
 .inbox-page:not(.phone) .inbox-list:last-child {
   flex: 1;
-}
-.inbox-side {
-  position: sticky;
-  top: 0;
-  /* The window under the bar (46px) and the page's 8px above and below. */
-  height: calc(100vh - 62px);
-  min-width: 0;
-}
-.inbox-page.phone .inbox-side {
-  position: static;
-  height: auto;
 }
 
 /* The Inbox as a pane (./inbox-pane.tsx): its filter's chips over its rows. */

@@ -48,7 +48,8 @@ import { agentName } from "../../shared/agent-name";
 import { LayoutMark } from "../../shared/docs/layout-mark";
 import { docLayout } from "../../shared/docs/layout";
 import { DocToc, tocOf } from "../../shared/docs/toc";
-import { panelKey, usePanel, type PanelTarget } from "../../shared/kit/panel";
+import type { PanelTarget } from "../../shared/kit/panel";
+import { AgentColumn, WorkFrame } from "../../shared/kit/work-frame";
 import { madeBy, modeOf } from "../../shared/docs/docs-mode";
 import { stateOf, useProjectDocs, useProjectImages } from "../../shared/docs/project-docs";
 import { control } from "../../shared/controls";
@@ -440,7 +441,6 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const reader = useRef<HTMLElement>(null);
   // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
   const narrow = useMedia("(max-width: 1100px)");
-  const AgentPanel = usePanel();
   const { NeedsYou } = usePlatformApi();
   useSeenDoc(project, doc, !pane);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
@@ -459,10 +459,11 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
       </li>
     );
   });
-  // A Doc an agent wrote has it in the agent panel, folded (`\` opens it).
-  // The project's chief of staff's is its own tab, which follows whichever
-  // session is its chief of staff now (Arugula #1561): the one that wrote it
-  // may have been restarted since.
+  // Its agent column (Arugula #2465) has its writer in front, the agent
+  // that wrote it; the chief of staff when nobody did, or when the project's
+  // chief of staff did: its own tab, which follows whichever session is its
+  // chief of staff now (Arugula #1561), as the one that wrote it may have
+  // been restarted since.
   const agent = view?.doc.agent;
   const sections = view && docLayout(view.doc.layout) === "doc" ? tocOf(view.sections) : [];
   // In a pane, and on a page too narrow for the rail, the contents are the
@@ -475,42 +476,50 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const menu = [...(more ?? []), ...contents];
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;
-  return (
-    <div class={pane ? "doc-place doc-place-pane" : "doc-place"} data-doc-page={doc} data-doc-pane={pane ? "" : undefined} data-writer={view ? String(writer) : undefined}>
-      <div class="doc-place-work" data-work tabIndex={-1}>
-        <section class="project-doc" ref={reader}>
-          {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in, and its panel starts folded. */}
-          {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
-          {missing && !view && (
-            <p class="dim" data-doc-missing>
-              That Doc can't be read: {missing}.
-            </p>
-          )}
-          {!missing || view ? (
-            <Commented project={project} view={view} inline={pane}>
-              <DocBlock
-                id={0}
-                docKey={doc}
-                s={state}
-                fresh={fresh}
-                load={images.load}
-                cached={images.cached}
-                link="page"
-                titleView={view && writer ? <TitleEdit project={project} view={view} opener={rename} wrote={show} /> : undefined}
-                share={view && <PlatformDocActions p={p} doc={view.doc} menu more={menu} deleter={deleter} gone={() => go(pathOf({ page: "docs", project }, names))} undone={() => go(pathOf({ page: "doc", project, doc }, names))} writer={writer} edit={() => rename.current?.()} />}
-                byline={view && <span data-doc-maker>{makerLabel(view.doc.author, view.doc.agent, nameOf(p))}</span>}
-              />
-            </Commented>
-          ) : null}
-          {view && !pane && <PublicLinkBar project={project} view={view} reload={again} />}
-          {view && writer && !pane && <DocWriter project={project} view={view} wrote={show} />}
-        </section>
-        {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
-      </div>
-      {AgentPanel && !pane && (author || byChief) && (
-        <AgentPanel project={project} targets={author ? [author] : []} current={tab?.doc === doc ? tab.key : author ? panelKey(author) : undefined} onPick={(key) => setTab({ doc, key })} folded />
-      )}
+  const work = (
+    <div class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined}>
+      <section class="project-doc" ref={reader}>
+        {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in. */}
+        {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
+        {missing && !view && (
+          <p class="dim" data-doc-missing>
+            That Doc can't be read: {missing}.
+          </p>
+        )}
+        {!missing || view ? (
+          <Commented project={project} view={view} inline={pane}>
+            <DocBlock
+              id={0}
+              docKey={doc}
+              s={state}
+              fresh={fresh}
+              load={images.load}
+              cached={images.cached}
+              link="page"
+              titleView={view && writer ? <TitleEdit project={project} view={view} opener={rename} wrote={show} /> : undefined}
+              share={view && <PlatformDocActions p={p} doc={view.doc} menu more={menu} deleter={deleter} gone={() => go(pathOf({ page: "docs", project }, names))} undone={() => go(pathOf({ page: "doc", project, doc }, names))} writer={writer} edit={() => rename.current?.()} />}
+              byline={view && <span data-doc-maker>{makerLabel(view.doc.author, view.doc.agent, nameOf(p))}</span>}
+            />
+          </Commented>
+        ) : null}
+        {view && !pane && <PublicLinkBar project={project} view={view} reload={again} />}
+        {view && writer && !pane && <DocWriter project={project} view={view} wrote={show} />}
+      </section>
+      {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
     </div>
+  );
+  const data = { "data-doc-page": doc, "data-writer": view ? String(writer) : undefined };
+  // In a pane, its reading view alone (Arugula #1592): a pane isn't a work section.
+  if (pane)
+    return (
+      <div class="doc-place doc-place-pane" data-doc-pane="" {...data}>
+        {work}
+      </div>
+    );
+  return (
+    <WorkFrame class="doc-place" {...data} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} />}>
+      {work}
+    </WorkFrame>
   );
 }
 

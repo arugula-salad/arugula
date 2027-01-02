@@ -307,6 +307,10 @@
    reaches its foot, the work scrolls on its own if it's longer, and the
    page doesn't scroll. */
 @media (min-width: 1001px) {
+  /* The Overview's panel keeps its own width (Arugula #2465: its shape is #2475's). */
+  .ov-side > .k-panel-col {
+    width: 420px;
+  }
   .platform-section[data-project-home]:has(> .ov:not(.phone)),
   .ov:not(.phone),
   .ov:not(.phone) > .ov-side {

@@ -11,11 +11,9 @@
 // open, or the agent itself), and its foot (the composer, or why there is
 // none).
 //
-// The frame owns its width (420 by default; its left edge dragged, from
-// 320 to 760 and on past the least to fold it, ./panel-width.ts; `[` and
-// `]` step between 320, 420 and 600, `\` a thin strip and back), kept per
-// person in the account's prefs (a place that starts it `folded`, a Doc's
-// page, keeps its own fold); the
+// Its width is its place's (a work section's agent column, ./work-frame.tsx;
+// the Overview's own), never dragged or folded (One layout, Arugula #2465).
+// The frame owns the
 // floor (`f`: its body, the room or the agent, over the whole page;
 // ⤢ or Esc leaves it, and its tabs, head and composer stay where they were); and its keys,
 // in the one key table: `l` focuses the panel, `s` flips to the chief of
@@ -31,18 +29,17 @@ import type { ChiefLive } from "../chief-of-staff";
 import { usePlatformApi } from "../platform-api";
 import { pref, setPref, subscribeSeen } from "../seen";
 import { dialogUp } from "../ui/modal";
-import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
+import { ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
 import { escapeTaken, menuBelow, openMenu, type MenuItem } from "../ui/menu";
 import { Avatar } from "./avatar";
-import { Kbd } from "./kbd";
 import { MARKS, StateMark, type State } from "./state-mark";
 import { Surface } from "./surface";
 import { Tabs, type TabItem } from "./tabs";
 import { CHIEF_KEY, type PanelTarget } from "./panel-key";
-import { ABOVE_MAX, ABOVE_MIN, ABOVE_PREF, ABOVE_STEP, abovePct, aboveOf, clampAbove, ARROW_STEP, clampWidth, dragged, PANEL_MAX, PANEL_MIN, PANEL_W, sizeOf, stepped, widest, type PanelSize } from "./panel-width";
+import { ABOVE_MAX, ABOVE_MIN, ABOVE_PREF, ABOVE_STEP, abovePct, aboveOf, clampAbove } from "./panel-above";
 import "./kit.css";
 
-export { CHIEF_KEY, chiefTarget, panelKey, type AgentTarget, type PanelTarget } from "./panel-key";
+export { CHIEF_KEY, chiefTarget, frontOf, panelKey, type AgentTarget, type PanelTarget } from "./panel-key";
 
 export interface AgentPanelProps {
   /** The project's chief of staff is always the first tab, added by the panel. */
@@ -53,9 +50,6 @@ export interface AgentPanelProps {
   targets: PanelTarget[];
   /** panelKey of the tab in front; undefined: the chief of staff. */
   current?: string;
-  /** This place starts the panel as a strip (`\` opens it), whatever the
-   * reader's fold elsewhere, which it leaves as it was: a Doc's author. */
-  folded?: boolean;
   /** A tab picked: its panelKey, or CHIEF_KEY for the chief of staff. */
   onPick?: (key: string) => void;
   /** A tab's ×; without it, a target's tab has no ×. */
@@ -93,23 +87,6 @@ export type PanelView = "chat" | "agent";
 
 const VIEW_LABEL: Record<PanelView, string> = { chat: "Chat", agent: "Agent" };
 
-const STORE = "arugula.panel";
-/** The account's pref (shared/seen.ts): `{ w, shut }`. */
-const PREF = "panel";
-/** The strip's width, where a drag from it starts (kit.css' `.is-shut`). */
-const STRIP_W = 36;
-
-/** What this browser kept, for the first paint; the account's pref, once it's loaded, wins. */
-function readWidth(): PanelSize {
-  try {
-    const v = sizeOf(pref(PREF)) ?? sizeOf(JSON.parse(localStorage.getItem(STORE) ?? "null"));
-    if (v) return v;
-  } catch {
-    // Unreadable: the default.
-  }
-  return { w: PANEL_W, shut: false };
-}
-
 /** Message tools and pickers that take Escape themselves. */
 const OWNS_ESCAPE = "[data-react-menu], [data-msg-menu], [data-emoji-picker], .mention-pick, .menu, .prompt, [role=menu]";
 
@@ -132,7 +109,6 @@ export function Panel({
   lede,
   over,
   flush,
-  folded,
   children,
 }: {
   label: string;
@@ -164,101 +140,23 @@ export function Panel({
   over?: ComponentChildren;
   /** The body holds its own scroller (a room): no padding, no scroll of its own. */
   flush?: boolean;
-  /** A strip at first, and its fold not kept: the place's own (AgentPanelProps'). */
-  folded?: boolean;
   children: ComponentChildren;
 }) {
-  const [size, setSize] = useState(() => (folded === undefined ? readWidth() : { ...readWidth(), shut: folded }));
   const [floor, setFloor] = useState(false);
   const col = useRef<HTMLDivElement>(null);
-  /** A drag under way: drawn, not kept until it's let go. */
+  /** A drag of the divider under way: drawn, not kept until it's let go. */
   const dragging = useRef(false);
   /** The share of the column what's over the panel may take; null, the default (half). */
   const [above, setAbove] = useState(() => aboveOf(pref(ABOVE_PREF)));
-  const put = (next: PanelSize, keep = true) => {
-    setSize(next);
-    if (!keep) return;
-    const kept = folded === undefined ? next : { ...next, shut: readWidth().shut };
-    try {
-      localStorage.setItem(STORE, JSON.stringify(kept));
-    } catch {
-      // Not kept here: the account's pref still is.
-    }
-    const was = sizeOf(pref(PREF));
-    if (!was || was.w !== kept.w || was.shut !== kept.shut) setPref(PREF, kept);
-  };
   // The account's prefs load after the first paint, and may say otherwise
-  // (another device's width): theirs wins, unless a drag is under way.
+  // (another device's): theirs wins, unless a drag is under way.
   useEffect(
     () =>
       subscribeSeen(() => {
-        if (dragging.current) return;
-        setAbove(aboveOf(pref(ABOVE_PREF)));
-        const v = sizeOf(pref(PREF));
-        if (!v) return;
-        setSize((s) => {
-          const next = { w: v.w, shut: folded === undefined ? v.shut : s.shut };
-          return next.w === s.w && next.shut === s.shut ? s : next;
-        });
+        if (!dragging.current) setAbove(aboveOf(pref(ABOVE_PREF)));
       }),
-    [folded],
+    [],
   );
-  const step = (by: 1 | -1) => put({ w: stepped(now.current.size.w, by), shut: false });
-  /** The left edge's handle (Arugula #2383): drag it, or focus it and use
-   * the arrows (Enter or Space folds it and back). On the strip too, so a
-   * drag that folded the panel opens it again without letting go. */
-  const edgeDown = (e: PointerEvent) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    try {
-      handle.setPointerCapture(e.pointerId);
-    } catch {
-      // A pointer the browser no longer has: the moves still come to the handle while it's over it.
-    }
-    handle.classList.add("dragging");
-    const x0 = e.clientX;
-    const s0 = now.current.size;
-    const w0 = s0.shut ? STRIP_W : s0.w;
-    let to = s0;
-    dragging.current = true;
-    setFloor(false);
-    // A width is drawn straight onto the column while it moves; folding or
-    // opening draws the panel again.
-    const move = (m: PointerEvent) => {
-      const next = dragged(w0, m.clientX - x0, window.innerWidth);
-      if (next.shut ? to.shut : !to.shut && next.w === to.w) return;
-      const flips = next.shut !== to.shut;
-      to = next.shut ? { w: s0.w, shut: true } : next;
-      if (flips) return put(to, false);
-      col.current?.style.setProperty("--panel-w", `${to.w}px`);
-      col.current?.setAttribute("data-panel-width", String(to.w));
-    };
-    const up = () => {
-      dragging.current = false;
-      handle.classList.remove("dragging");
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      if (to !== s0) put(to);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
-  };
-  const edgeKey = (e: KeyboardEvent) => {
-    const s = now.current.size;
-    let next: PanelSize | null = null;
-    if (e.key === "Enter" || e.key === " ") next = { ...s, shut: !s.shut };
-    else if (e.key === "ArrowLeft") next = s.shut ? { w: PANEL_MIN, shut: false } : { w: clampWidth(s.w + ARROW_STEP, window.innerWidth), shut: false };
-    else if (e.key === "ArrowRight" && !s.shut) next = s.w <= PANEL_MIN ? { ...s, shut: true } : { w: clampWidth(s.w - ARROW_STEP), shut: false };
-    else if (e.key === "Home" && !s.shut) next = { w: PANEL_MIN, shut: false };
-    else if (e.key === "End") next = { w: widest(window.innerWidth), shut: false };
-    if (!next) return;
-    e.preventDefault();
-    e.stopPropagation();
-    put(next);
-  };
   /** The divider between what's over the panel and the panel (Arugula
    * #2384): drag it, or focus it and use the arrows; a double-click puts
    * it back. It sets the most `above` may take: a short list stays short. */
@@ -326,28 +224,11 @@ export function Panel({
       }}
     />
   );
-  const edge = (
-    <div
-      class="list-handle k-panel-edge"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize the agent panel"
-      aria-valuemin={PANEL_MIN}
-      aria-valuemax={PANEL_MAX}
-      aria-valuenow={size.shut ? 0 : size.w}
-      aria-valuetext={size.shut ? "Folded" : `${size.w} pixels`}
-      tabIndex={0}
-      title={size.shut ? "Drag left to open the panel. Enter opens it." : "Drag to resize the panel, or on past its least to fold it. Enter folds it."}
-      data-panel-edge
-      onPointerDown={edgeDown}
-      onKeyDown={edgeKey}
-    />
-  );
   const focusPanel = () => requestAnimationFrame(() => col.current?.querySelector<HTMLElement>("[data-kit=panel]")?.focus());
 
   // The keys read the panel as it is now.
-  const now = useRef({ size, floor, view, onView, views, back, floors, tabs, current, onPick });
-  now.current = { size, floor, view, onView, views, back, floors, tabs, current, onPick };
+  const now = useRef({ floor, view, onView, views, back, floors, tabs, current, onPick });
+  now.current = { floor, view, onView, views, back, floors, tabs, current, onPick };
   // The tab `s` came from, to flip back to.
   const before = useRef<string | null>(null);
   /** Where `s` goes: the chief of staff's tab, or from it back to the tab before. */
@@ -357,13 +238,7 @@ export function Panel({
     return pick && to && all?.some((t) => t.id === to) ? to : null;
   };
   const keys: Binding[] = [
-    {
-      ...control("panel-focus"),
-      run: () => {
-        if (now.current.size.shut) put({ ...now.current.size, shut: false });
-        focusPanel();
-      },
-    },
+    { ...control("panel-focus"), run: focusPanel },
     { ...control("panel-work"), run: () => (document.querySelector<HTMLElement>("[data-work]") ?? document.querySelector<HTMLElement>("main"))?.focus() },
     {
       ...control("panel-staff"),
@@ -372,28 +247,18 @@ export function Panel({
         const to = staffFlip()!;
         const at = now.current.current;
         before.current = to === CHIEF_KEY ? at! : null;
-        if (now.current.size.shut) put({ ...now.current.size, shut: false });
         now.current.onPick!(to);
       },
     },
     {
       ...control("panel-view"),
-      when: () => !!now.current.onView && !now.current.size.shut,
+      when: () => !!now.current.onView,
       run: () => {
         const { views: all, view: at } = now.current;
         now.current.onView!(all[(all.indexOf(at!) + 1) % all.length]!);
       },
     },
-    { ...control("panel-floor"), when: () => now.current.floors && !now.current.size.shut, run: () => setFloor((f) => !f) },
-    { ...control("panel-narrow"), run: () => step(-1) },
-    { ...control("panel-wide"), run: () => step(1) },
-    {
-      ...control("panel-collapse"),
-      run: () => {
-        setFloor(false);
-        put({ ...now.current.size, shut: !now.current.size.shut });
-      },
-    },
+    { ...control("panel-floor"), when: () => now.current.floors, run: () => setFloor((f) => !f) },
     {
       ...control("panel-back"),
       when: (e) =>
@@ -410,27 +275,13 @@ export function Panel({
   ];
   useBindings(keys, []);
 
-  if (size.shut)
-    return (
-      <div ref={col} class="k-panel-col is-shut" data-panel-col data-panel-shut="">
-        {edge}
-        <button type="button" class="k-panel-strip" aria-label="Open the agent panel" title="Open the agent panel" data-panel-open onClick={() => put({ ...size, shut: false })}>
-          <ChevronIcon dir="left" size="sm" />
-          <Kbd keys={"\\"} />
-        </button>
-      </div>
-    );
   return (
-    <div ref={col} class={floor ? "k-panel-col is-floor" : "k-panel-col"} style={{ "--panel-w": `${size.w}px` }} data-panel-col data-panel-width={size.w} data-panel-floor={floor ? "" : undefined}>
-      {edge}
+    <div ref={col} class={floor ? "k-panel-col is-floor" : "k-panel-col"} data-panel-col data-panel-floor={floor ? "" : undefined}>
       {overPanel}
       {split}
       <Surface kind="section" as="aside" class="k-panel" aria-label={label} tabIndex={-1} data-kit="panel" data-panel={current}>
         <div class="k-panel-tabs">
           {tabs?.length ? <Tabs label={label} tabs={tabs} current={current ?? ""} onPick={onPick ?? (() => {})} onClose={onClose} /> : null}
-          <IconButton class="k-panel-tool" label="Collapse the panel" title="Collapse the panel (\)" data-panel-collapse onClick={() => (setFloor(false), put({ ...size, shut: true }))}>
-            <ChevronIcon dir="right" size="sm" />
-          </IconButton>
         </div>
         {isValidElement(head) ? (
           <header class="k-panel-head">{head}</header>

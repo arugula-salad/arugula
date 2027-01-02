@@ -53,3 +53,12 @@ export const CHIEF_KEY = "chief";
  * block that leads now, never an ended one of its name. */
 export const chiefTarget = (t: PanelTarget, project: string, paneSession?: string | null): boolean =>
   t.kind === "agent" && [t.session, paneSession, t.title].some((n) => chiefProject(n) === project);
+
+/** Which tab a work section's agent column (./work-frame.tsx, Arugula
+ * #2465) has in front: the place's own pick, else a visitor, else whoever
+ * is in charge, else the chief of staff (undefined). */
+export function frontOf(charge: PanelTarget | null | undefined, visitor: PanelTarget | null | undefined, current?: string): string | undefined {
+  if (current !== undefined) return current;
+  if (visitor) return panelKey(visitor);
+  return charge ? panelKey(charge) : undefined;
+}

@@ -10,9 +10,12 @@
 // a line in Activity for each answer: `aaron answered Squash`, `aaron did
 // Rotate the key · note`, the note as the record keeps it. The crumb climbs
 // Boards › the board › #N.
+//
+// Beside it, the work sections' agent column (../../shared/kit/work-frame,
+// Arugula #2465): a card's worker in front, else the chief of staff.
 
 import { useEffect, useState } from "preact/hooks";
-import { panelKey, usePanel } from "../../shared/kit/panel";
+import { AgentColumn, WorkFrame } from "../../shared/kit/work-frame";
 import type { BoardRow, BoardView } from "../../shared/proto";
 import { usePlatformApi } from "../../shared/platform-api";
 import { shownSession } from "../../shared/chief-of-staff";
@@ -39,7 +42,6 @@ import { Missing } from "./project";
 export function IssuePage({ project, issue, msg, thread }: { project: string; issue: string; msg?: number; thread?: number }) {
   const on = useIssuesOn(project);
   const card = useCard(project, issue);
-  const AgentPanel = usePanel();
   if ("show" in on) return on.show;
   const p = on.p;
   const list = pathOf({ page: "issues", project: p.id }, names);
@@ -49,16 +51,12 @@ export function IssuePage({ project, issue, msg, thread }: { project: string; is
       <IssueView key={issue} class="platform-section sw-page" place={{ project: p.id, members: membersOf(p), writer: mayWrite(p) }} id={issue} msg={msg} thread={thread} back={back} Missing={Missing} card={card ? { props: <CardProps c={card} />, ask: <OpenAsk c={card} project={project} />, between: answered(card.row) } : undefined} />
     </IssueApiContext.Provider>
   );
-  // A card (an issue on a board) has the agent panel beside it, its worker in front (#1520).
-  if (!card || !AgentPanel) return view;
-  const worker = workerOf(card.row, card.view.board.id);
+  // A card (an issue on a board) has its worker in front (#1520); a plain issue, the chief of staff.
+  const worker = card ? workerOf(card.row, card.view.board.id) : null;
   return (
-    <div class="card-place" data-card-place={issue}>
-      <div class="card-place-work" data-work tabIndex={-1}>
-        {view}
-      </div>
-      <AgentPanel project={p.id} targets={worker ? [worker] : []} current={worker ? panelKey(worker) : undefined} />
-    </div>
+    <WorkFrame class="issue-place" data-card-place={card ? issue : undefined} agent={<AgentColumn project={p.id} charge={worker} />}>
+      {view}
+    </WorkFrame>
   );
 }
 

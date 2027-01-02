@@ -26,7 +26,7 @@ import type { Fleet } from "../shell/fleet";
 import { session as platform } from "../platform/session";
 import { useSubscribe } from "../shared/ui/hooks";
 import { pref, setPref, subscribeSeen } from "../shared/seen";
-import { ABOVE_PREF, abovePct, aboveOf } from "../shared/kit/panel-width";
+import { ABOVE_PREF, abovePct, aboveOf } from "../shared/kit/panel-above";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
 import { needsCount, needsOf, useNeeds } from "./needs";
 import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";

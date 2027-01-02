@@ -881,25 +881,49 @@ a.k-ref:hover {
   min-height: 0;
 }
 .k-panel-col > .k-tree-divider { margin: calc((var(--gap) + 5px) / -2) 0; outline: 0; cursor: row-resize; touch-action: none; }
-.k-panel-col > :is(.k-needs-list[data-needs-folded], .k-panel-edge) + .k-tree-divider { display: none; }
-.k-panel-col.is-shut {
-  width: 36px;
+.k-panel-col > .k-needs-list[data-needs-folded] + .k-tree-divider { display: none; }
+
+/* A work section's frame (./work-frame.tsx, Arugula #2465): its list (when
+   it has one), the thing, then the agent column, as wide as `--panel-w`
+   (tokens.css) in every section. The thing scrolls on its own; the column
+   reaches the foot, what sits over its panel (`top`) first. */
+.k-work {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--gap);
+  height: 100%;
+  min-height: 0;
+  box-sizing: border-box;
 }
-.k-panel-strip {
+.k-work:has(> .k-agent-col) {
+  grid-template-columns: minmax(0, 1fr) var(--panel-w);
+}
+.k-work.has-list {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.k-work.has-list:has(> .k-agent-col) {
+  grid-template-columns: auto minmax(0, 1fr) var(--panel-w);
+}
+.k-work-list,
+.k-work-thing {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+.k-work-thing:focus {
+  outline: none;
+}
+.k-agent-col {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  height: 100%;
-  padding: 12px 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--section);
-  color: var(--ink-dim);
-  cursor: pointer;
+  gap: var(--gap);
+  min-width: 0;
+  min-height: 0;
 }
-.k-panel-strip:hover {
-  color: var(--ink);
+.k-agent-col > .k-panel-col {
+  flex: 1;
+  width: auto;
 }
 .k-panel {
   position: relative;
@@ -1155,7 +1179,17 @@ a.k-ref:hover {
     width: auto;
     height: max(70vh, min(360px, 100vh - 56px));
   }
-  .k-panel-col > .k-panel-edge { display: none; }
+  .k-work,
+  .k-work:has(> .k-agent-col),
+  .k-work.has-list,
+  .k-work.has-list:has(> .k-agent-col) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    height: auto;
+  }
+  .k-agent-col > .k-panel-col {
+    flex: none;
+  }
 }
 .k-tabs,
 .k-tabs-list {

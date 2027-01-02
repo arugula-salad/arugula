@@ -813,7 +813,7 @@ export function BoardPanel({
   );
   if (!desk) return <CardSessions.Provider value={byCard}>{board}</CardSessions.Provider>;
 
-  // While panes are open beside the board, its right column narrows to a quarter.
+  // Whether panes are open beside the board: its agent column keeps its width either way (Arugula #2465).
   const beside = openedPanes.length > 0 || tabNow.id !== HOME;
   // The tab's body is its panes (#1565): on the home tab the board is one of
   // them, with its header and lanes scrolling inside it, and what you and the
@@ -837,6 +837,8 @@ export function BoardPanel({
                   </button>
                 )}
               </DeskTabs>
+              {/* The board's Needs you, in the thing, not over its agent column (Arugula #2465). */}
+              <BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />
               {placeDesk.root ? (
                 <TreePanes
                   label={tabNow.id === HOME ? view.board.title : tabTitle(tabNow, view.board.title)}
@@ -873,7 +875,7 @@ export function BoardPanel({
               )}
             </section>
             <div class="board-desk-side">
-              <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} above={<BoardNeedsYou view={view} id={id} at={namedAsk?.ask?.id} tabs={layout.tabs} setTab={setTab} />} />
+              <BoardSide view={view} id={id} phone={phone} write={asked === "write"} peek={peek} onPeekClose={() => setPeek(null)} />
             </div>
           </div>
         </ReviewHere.Provider>

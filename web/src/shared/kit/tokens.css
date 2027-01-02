@@ -115,5 +115,12 @@
   --gap: 12px;
   --row: 32px;
   --rail-w: 56px;
-  --panel-w: 420px;
+  /* The work sections' agent column (./work-frame.tsx, Arugula #2465): 360 px below a 1440 px window, 420 from 1440 up. */
+  --panel-w: 360px;
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --panel-w: 420px;
+  }
 }

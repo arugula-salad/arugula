@@ -169,7 +169,7 @@ export function NeedsYouPlace(props: NeedsYouProps & { session: AppSession | nul
 }
 
 /** The panel over `fleet`: the chief of staff, then `targets`. */
-export function AgentPanel({ project, above, targets, current, onPick, onClose, folded, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
+export function AgentPanel({ project, above, targets, current, onPick, onClose, fleet, session }: AgentPanelProps & { fleet: Fleet; session: AppSession | null }) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
   // The project's characters (Arugula #1908): its tabs and its sessions' names.
@@ -289,7 +289,6 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
       over={over}
       flush={!onAgent && !!room}
       foot={onAgent ? agent.foot : undefined}
-      folded={folded}
     >
       <PlatformApiContext.Provider value={here}>{onAgent ? agentBody : chatBody}</PlatformApiContext.Provider>
     </Panel>
