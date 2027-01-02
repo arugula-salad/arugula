@@ -342,11 +342,6 @@ function NewDoc({ p, done }: { p: PlatformProject; done: () => void }) {
   );
 }
 
-/** `more`: the ⋯'s items where the page is shown in a place (a board's tab: Take off this board).
- * `pane`: it's a pane beside a board or the Overview (Arugula #1592), so only the Doc's reading
- * view: comments under it rather than in a margin, On this page in its ⋯, no agent panel (the
- * place has its lead's), no public link bar or section writer. The pane's ⤢ gives it the whole
- * page back. */
 /** A Doc opened on its page is seen (Arugula #1680): a tab an agent put
  * it in for you, waiting, waits no more, and its Needs you item goes. Each
  * waiting tab's place is read once a Doc, to find the Doc among its panes. */
@@ -388,8 +383,21 @@ function useNarrowerThan(el: HTMLElement | null, px: number): boolean {
   return narrower;
 }
 
-/** `listed`: on its own page, the project's Docs beside it (Arugula #2467); not in a board's or the Overview's pane, maximised or not. */
-export function DocPage({ project, doc, more, pane, listed }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean; listed?: boolean }) {
+/** Where a Doc is drawn inside another page: a pane beside a board or the
+ * Overview, or that pane maximised by its ⤢. */
+export type DocPlace = "pane" | "max";
+
+/** A Doc on its own page is a work section (Arugula #2465): the project's
+ * Docs beside it (#2467), Needs you over it, its agent column. `place`: it's
+ * in a board's or the Overview's pane, and that page's frame has those, so
+ * it draws only the Doc (Arugula #2482). In a pane (Arugula #1592), its
+ * reading view: comments under it rather than in a margin, On this page in
+ * its ⋯, no public link bar or section writer. Maximised (`max`), the
+ * reading page: the margin and contents where its column has room, the
+ * public link bar and the writer. `more`: the ⋯'s items the place adds (a
+ * board's: Take off this board). */
+export function DocPage({ project, doc, more, place }: { project: string; doc: string; more?: MenuItem[]; place?: DocPlace }) {
+  const pane = place === "pane";
   useSubscribe((fn) => session.subscribe(fn));
   // Chat says when the Doc's thread's object changed.
   useSubscribe((fn) => chat.subscribe(fn));
@@ -506,10 +514,10 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;
   const work = (
-    <div ref={setWorkEl} class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined} data-toc-away={narrow && !pane ? "" : undefined}>
+    <div ref={setWorkEl} class="doc-place-work" data-work={place ? "" : undefined} tabIndex={place ? -1 : undefined} data-toc-away={narrow && !pane ? "" : undefined}>
       <section class="project-doc" ref={reader}>
         {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in. */}
-        {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
+        {NeedsYou && !place && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
         {missing && !view && (
           <p class="dim" data-doc-missing>
             That Doc can't be read: {missing}.
@@ -538,15 +546,15 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
     </div>
   );
   const data = { "data-doc-page": doc, "data-writer": view ? String(writer) : undefined };
-  // In a pane, its reading view alone (Arugula #1592): a pane isn't a work section.
-  if (pane)
+  // In another page's pane, maximised or not, the Doc alone: a pane isn't a work section (Arugula #1592, #2482).
+  if (place)
     return (
-      <div class="doc-place doc-place-pane" data-doc-pane="" {...data}>
+      <div class={pane ? "doc-place doc-place-placed doc-place-pane" : "doc-place doc-place-placed"} data-doc-pane={pane ? "" : undefined} data-doc-placed={place} {...data}>
         {work}
       </div>
     );
   return (
-    <WorkFrame class="doc-place" enter="agent" {...data} list={phone || !listed ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
+    <WorkFrame class="doc-place" enter="agent" {...data} list={phone ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
       {work}
     </WorkFrame>
   );

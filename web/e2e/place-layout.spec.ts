@@ -556,8 +556,9 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await expect(menu.locator("[data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
   await page.screenshot({ path: info.outputPath("doc-in-pane.png") });
   await page.keyboard.press("Escape");
-  // ⤢: the whole page, its contents and its agent panel back. Beside the
-  // board's desk its column is under the rail's room (Arugula #2467), so its
+  // ⤢: the reading page back, but still in the board's frame, with no agent
+  // column, Needs you or list of its own (Arugula #2482). Beside the board's
+  // desk its column is under the rail's room (Arugula #2467), so its
   // contents are in its ⋯, with the page's title size; `↵` on the board's
   // row of the boards' list folds it to its strip (the zoom, #2468).
   await page.locator('[data-work-list-of="boards"] [data-work-row] > .k-row-line[aria-current]').focus();
@@ -566,12 +567,48 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await d.hover();
   await d.locator("[data-pane-max]").click();
   await expect(place).not.toHaveAttribute("data-doc-pane", "");
-  await expect(d.locator("[data-panel-col]")).toHaveCount(1);
+  await expect(place).toHaveAttribute("data-doc-placed", "max");
+  await expect(d.locator("[data-agent-column], [data-panel-col], [data-needs-list], [data-work-list], [data-work-frame]")).toHaveCount(0);
   expect(await size(d)).toBeGreaterThan(display);
   await expect(d.locator("[data-toc-away]")).toHaveCount(1);
   await d.locator("[data-doc-more]").click();
   await expect(page.locator("[role=menu] [data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
 });
+
+/** How many characters of the Doc's body text a line holds: its first
+ * paragraph's width over its font's mean letter, as English sets it. */
+const lineChars = (d: Locator) =>
+  d.locator("[data-section] .doc-body p").first().evaluate((p) => {
+    const ctx = document.createElement("canvas").getContext("2d")!;
+    ctx.font = getComputedStyle(p).font;
+    const sample = "The launch plan keeps one frame for the work and its agent, flat by default.";
+    return p.getBoundingClientRect().width / (ctx.measureText(sample).width / sample.length);
+  });
+
+for (const width of [1280, 1440, 1920])
+  test(`a Doc in a board's pane at ${width}, maximised or not, is the Doc alone at a reading width: no agent column, Needs you or list of its own (Arugula #2482)`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 900 });
+    const l = await openBoard(page);
+    await l.lead(DOC);
+    const d = pane(page, "Design pass");
+    const place = d.locator("[data-doc-page=pdc_design]");
+    const own = d.locator("[data-agent-column], [data-panel-col], [data-needs-list], [data-work-list], [data-work-frame]");
+    await expect(place).toHaveAttribute("data-doc-pane", "");
+    await expect(d.locator("[data-section=s1]")).toBeVisible();
+    await expect(own).toHaveCount(0);
+    // Beside the board, the paper takes the pane's width, up to its measure:
+    // 68 characters where the pane has room for them.
+    const room = (await d.locator(".doc-place-work").boundingBox())!.width;
+    const chars = await lineChars(d);
+    if (room >= 640) expect(chars).toBeGreaterThanOrEqual(68);
+    else expect((await d.locator("[data-section] .doc-body p").first().boundingBox())!.width).toBeGreaterThanOrEqual(room - 80);
+    await d.hover();
+    await d.locator("[data-pane-max]").click();
+    await expect(place).not.toHaveAttribute("data-doc-pane", "");
+    await expect(own).toHaveCount(0);
+    expect(await lineChars(d)).toBeGreaterThanOrEqual(68);
+    await page.screenshot({ path: info.outputPath(`doc-max-${width}.png`) });
+  });
 
 test("+ Pane is Open anything, the board's own first in each kind, and says where the pane goes: below the board, or a tab of its own (#1589, #1602)", async ({ page }, info) => {
   await page.route(`**/api/projects/${P}/docs`, (r) => r.fulfill({ json: { project: P, docs: [{ id: "pdc_design", title: "Design pass", sections: 1, written: 1 }, { id: "pdc_other", title: "Release plan", sections: 2, written: 2 }] } }));
