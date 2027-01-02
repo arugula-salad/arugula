@@ -728,3 +728,14 @@ test("its sections are the list beside it (Arugula #2467): a click there opens o
   await expect(page).toHaveURL(/\/settings$/);
   await expect(row(page, "notifications")).toBeVisible();
 });
+
+test("at a mid width (1000 px) the list of its sections stays open: the chief of staff folds there, not the list (P11, Arugula #2467)", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 640 });
+  await open(page, "/settings/you/preferences");
+  const list = page.locator('[data-work-list-of="settings"]');
+  await expect(list).toHaveAttribute("data-work-list", "open");
+  await expect(page.locator("[data-work-strip]")).toHaveCount(0);
+  await expect(list.locator('[data-work-row="notifications"] > .k-row-line')).toBeVisible();
+  await list.locator('[data-work-row="notifications"] > .k-row-line').click();
+  await expect(page).toHaveURL(/\/settings\/you\/notifications$/);
+});

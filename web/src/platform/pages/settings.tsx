@@ -43,7 +43,9 @@ export function SettingsPage({ r }: { r: SettingsRoute }) {
       class="settings-host"
       data-settings-page={r.scope}
       {...hooksOf(r)}
-      list={phone ? undefined : <WorkList label={scope.title} all={at(null)} items={siblings ?? null} current={r.section} empty="Nothing to set here" go={follow} data-work-list-of="settings" />}
+      // At mid widths ✦ folds, not the list of sections (P11; Aaron, round 5).
+      keepOpen
+      list={phone ? undefined : <WorkList keepOpen label={scope.title} all={at(null)} items={siblings ?? null} current={r.section} empty="Nothing to set here" go={follow} data-work-list-of="settings" />}
       agent={project ? <AgentColumn project={project} /> : null}
     >
       <SettingsList

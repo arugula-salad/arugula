@@ -179,7 +179,8 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
     />
   ) : null;
   return (
-    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} list={phone ? undefined : <WorkList label="Inbox" items={inbox ? siblings : null} current={opened ?? needs.selected ?? undefined} empty="Nothing wants you" go={follow} data-work-list-of="inbox" />} agent={panel}>
+    // At mid widths ✦ folds, not the list of asks (P11; Aaron, round 5).
+    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} keepOpen list={phone ? undefined : <WorkList keepOpen label="Inbox" items={inbox ? siblings : null} current={opened ?? needs.selected ?? undefined} empty="Nothing wants you" go={follow} data-work-list-of="inbox" />} agent={panel}>
       <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0} data-inbox-open={phone ? undefined : (opened ?? undefined)}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}

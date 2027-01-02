@@ -16,14 +16,16 @@ import "./kit.css";
 
 export type { Sibling } from "./siblings";
 
-/** Why the list is folded, or null, kept current. */
-export function useListFolded(): FoldReason | null {
+/** Why the list is folded, or null, kept current. `keepOpen`: the window's
+ * width never folds this one (Settings, the Inbox: at mid widths ✦ folds,
+ * not their list, P11), only a zoom does. */
+export function useListFolded(keepOpen = false): FoldReason | null {
   const [folded, setFolded] = useState(listFolded);
   useEffect(() => {
     setFolded(listFolded());
     return onListFold(() => setFolded(listFolded()));
   }, []);
-  return folded;
+  return keepOpen && folded === "width" ? null : folded;
 }
 
 /** The list column: a head naming the siblings (a link to their own page),
@@ -35,8 +37,11 @@ export function WorkList({
   current,
   empty,
   go,
+  keepOpen,
   ...data
 }: {
+  /** The window's width doesn't fold it (`useListFolded`). */
+  keepOpen?: boolean;
   /** What the rows are: "Boards", "Docs", "Open issues". */
   label: string;
   /** The siblings' own page, the head's link. */
@@ -49,7 +54,7 @@ export function WorkList({
   empty?: string;
   go: (e: MouseEvent, href: string) => void;
 } & { [d: `data-${string}`]: unknown }) {
-  const folded = useListFolded();
+  const folded = useListFolded(keepOpen);
   const body = useRef<HTMLDivElement>(null);
   const groups = items ? inGroups(items) : null;
   const rows = groups?.flatMap((g) => g.rows) ?? null;

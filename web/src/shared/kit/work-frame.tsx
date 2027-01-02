@@ -116,9 +116,10 @@ export function AgentColumn({ project, charge, visitor, current, onPick, onClose
  * column. Esc opens a folded list, after anything open on the page had it
  * (a menu, a dialog, a field, the page's own) and before the back stack.
  * `ownFocus`: the thing keeps its own (a board's desk, whose panes say
- * which has the keys), so the frame's thing takes none of a click's. */
-export function WorkFrame({ list, agent, ownFocus, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; ownFocus?: boolean; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
-  const folded = useListFolded();
+ * which has the keys), so the frame's thing takes none of a click's.
+ * `keepOpen`: the window's width doesn't fold its list (Settings, the Inbox). */
+export function WorkFrame({ list, agent, ownFocus, keepOpen, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; ownFocus?: boolean; keepOpen?: boolean; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
+  const folded = useListFolded(keepOpen);
   const on = !!list && !!folded;
   useBindings([{ ...control("work.list-open"), when: (e) => on && !escapeTaken(e) && !dialogUp(), run: () => openList() }], [on]);
   return (
