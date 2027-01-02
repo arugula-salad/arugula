@@ -1072,6 +1072,66 @@ async fn a_personal_home_staff_room_reads_its_owners_zone_docs() {
     assert_eq!(done.error.unwrap(), "room ob_home isn't in this character's zone");
 }
 
+/// #2484's Doc: made in the team project by the chief of staff during the call.
+const LAUNCH: &str = "pdc_0c6e5b7d1f2a4e3b9d8c7a6b5e4f3d2c";
+
+#[tokio::test]
+async fn a_staff_room_reads_a_team_doc_made_seconds_earlier_by_its_title_or_a_paraphrase() {
+    // Feedback #162: the chief of staff made a Doc in the team project and
+    // showed it on the Overview; the talker asked for it by a paraphrase,
+    // then by its exact title, and both were "no Doc called".
+    let title = "Launch plan: what ships Jan 5";
+    let mut made = doc(vec![section("s1", "Ships", "- The Overview's new Docs strip\n- LAUNCH-LINE")]);
+    made["doc"]["id"] = json!(LAUNCH);
+    made["doc"]["title"] = json!(title);
+    let notes = ("pdc_notes1", "Chief of staff notes · Aaron Biller");
+    let f = control()
+        // Listed again at each read: without it, then with it, the latest first.
+        .on(&agent_project_docs(HOME), doc_list(HOME, &[notes]))
+        .on(&agent_project_docs(HOME), doc_list(HOME, &[(LAUNCH, title), notes]))
+        .on(&agent_project_docs(SITE), doc_list(SITE, &[(STANDUP, "Stand-up · Sat 12-12")]))
+        .on(&agent_project_doc(HOME, LAUNCH), made);
+    let t = Talker::new(PackAsk { room: "ob_staff".into(), ..ask() }, JOINED);
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": title })), NOW).await;
+    assert_eq!(done.error.unwrap(), format!("no Doc called {title} in this character's zone"), "not made yet");
+    // Seconds later: its exact title, the same with other case and
+    // punctuation, and two paraphrases.
+    for doc in [title, "launch plan - what ships jan 5", "the launch plan", "the plan for what we ship in January"] {
+        let done = t.answer_with(&f, read("doc_read", json!({ "doc": doc })), NOW).await;
+        assert_eq!(done.shape, Some(Shape::Whole), "{doc}: {done:?}");
+        let text = done.text.unwrap();
+        assert!(text.starts_with(&format!("## Doc: {title}\n")) && text.contains("LAUNCH-LINE"), "{doc}: {text}");
+    }
+    assert_eq!(f.asked().iter().filter(|p| **p == agent_project_doc(HOME, LAUNCH)).count(), 4, "{:?}", f.asked());
+    // A title that shares too little with any is still not found.
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "pricing page copy review" })), NOW).await;
+    assert_eq!(done.error.unwrap(), "no Doc called pricing page copy review in this character's zone");
+}
+
+#[tokio::test]
+async fn a_staff_room_whose_docs_cant_be_listed_says_so() {
+    // Control before #2484 had no GET for an agent's list: each answered
+    // 405, and every title was "no Doc called".
+    let f = control();
+    let t = Talker::new(PackAsk { room: "ob_staff".into(), ..ask() }, JOINED);
+    let done = t.answer_with(&f, read("doc_read", json!({ "doc": "Stand-up" })), NOW).await;
+    let why = done.error.unwrap();
+    assert!(why.starts_with("this character's zone's Docs couldn't be listed: "), "{why}");
+}
+
+#[test]
+fn a_title_is_matched_by_its_words() {
+    let d = |id: &str, title: &str| CallDoc { title: title.into(), id: id.into(), project: HOME.into() };
+    let docs = [d("a", "Stand-up · Sat 12-12"), d("b", "Stand-up · Fri 12-11"), d("c", "Launch plan: what ships")];
+    let found = |want: &str| titled(&docs, want).map(|d| d.id.as_str());
+    assert_eq!(found("  STAND-UP   ·  fri 12-11 "), Some("b"));
+    assert_eq!(found("stand-up"), Some("a"), "the first, as listed");
+    assert_eq!(found("Friday's stand-up 12-11"), Some("b"), "the most words shared");
+    assert_eq!(found("shipping plan"), Some("c"));
+    assert_eq!(found("the plan for pricing, copy and billing"), None, "one word of four");
+    assert_eq!(found(" · "), None);
+}
+
 #[tokio::test]
 async fn a_board_calls_doc_reads_list_no_projects_docs() {
     // #2147's board-channel calls are as they were: the board's Docs alone.
