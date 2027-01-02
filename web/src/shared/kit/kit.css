@@ -1207,10 +1207,12 @@ a.k-ref:hover {
   .k-agent-col > .k-panel-col {
     flex: none;
   }
-  /* The list over the thing, a few rows high, until #2469's folds. */
-  .k-work-list { width: auto; max-height: 240px; }
+  /* Open, the list over the thing, a few rows high; folded, its strip
+     beside the thing in the thing's own row, the rest under both. */
+  .k-work-list:not(.is-folded) { width: auto; max-height: 240px; }
   .k-work-list-rows { flex: 0 1 auto; }
-  .k-work-strip { flex-direction: row; justify-content: center; height: auto; }
+  .k-work.has-list[data-list="folded"] { grid-template-columns: 36px minmax(0, 1fr); }
+  .k-work.has-list[data-list="folded"] > :not(.k-work-list, .k-work-thing) { grid-column: 1 / -1; }
 }
 .k-tabs,
 .k-tabs-list {

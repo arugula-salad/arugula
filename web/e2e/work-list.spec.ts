@@ -132,13 +132,29 @@ test("beside a Doc, the project's Docs, the newest first", async ({ page }) => {
   await expect(page.locator('[data-doc-page="pdc_0002"]')).toBeVisible();
 });
 
-test("a prototype Doc fills the page to the window's foot with the Docs' list folded over it, stacked at 1000×640", async ({ page }, info) => {
+/** A prototype Doc's page on the app's frame (app-frame-page.tsx), as cloud's page draws it: Needs you over the Doc and the agent column beside it. */
+async function openProto(page: Page) {
+  await page.addInitScript((o) => ((window as unknown as { __protoOrigin: string }).__protoOrigin = o), PROTO_ORIGIN);
+  await page.route(`${PROTO_ORIGIN}/**`, (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>runner</title>" }));
+  await page.route(new RegExp(`/api/projects/${P}/docs$`), (r) => r.fulfill({ json: { project: P, docs: DOCS, writer: true } }));
+  const proto = DOCS.find((d) => d.layout === "prototype")!;
+  await page.route(new RegExp(`/api/projects/${P}/docs/${proto.id}$`), (r) => r.fulfill({ json: { doc: proto, sections: [{ id: "s1", heading: "Why", intent: "", body: PROTO, rev: 1 }], assets: [], writer: true, deleter: true, link: null } }));
+  await open(page, `/p/${P}/docs/${proto.id}`);
+}
+
+test("a prototype Doc fills the page to the window's foot with the Docs' list folded beside it, stacked at 1000×640", async ({ page }, info) => {
   await page.setViewportSize({ width: 1000, height: 640 });
-  await openDoc(page, `/p/${P}/docs/pdc_0003`);
-  // Stacked, the list over the Doc is its strip, so the Doc keeps the window's height.
-  await expect(page.locator("[data-work-strip]")).toBeVisible();
+  await openProto(page);
+  // Stacked, the list is its strip in the Doc's own row, not a row over it.
+  const strip = page.locator("[data-work-strip]");
+  await expect(strip).toBeVisible();
   const frame = page.locator("[data-prototype-frame]");
   await expect(frame).toBeVisible();
+  const s = (await strip.boundingBox())!;
+  const doc = (await page.locator("[data-doc-page] > [data-work]").boundingBox())!;
+  expect(s.x + s.width).toBeLessThanOrEqual(doc.x);
+  expect(Math.abs(s.y - doc.y)).toBeLessThan(2);
+  // Cloud's docs-platform checks (its :559).
   const room = await page.evaluate(() => innerHeight);
   const box = await frame.evaluate((f) => f.getBoundingClientRect().toJSON() as DOMRect);
   await page.screenshot({ path: info.outputPath("prototype-1000x640.png") });
