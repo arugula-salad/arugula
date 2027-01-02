@@ -57,10 +57,11 @@ interface ToolResult {
 
 /** Start the chief of staff on `host` in `project`, or say why it didn't:
  * why it doesn't lead, when it started but doesn't (Arugula #2426). */
-async function startOn(fleet: Fleet, host: string, project: string): Promise<string | undefined> {
+async function startOn(fleet: Fleet, host: string, project: string, keep = false): Promise<string | undefined> {
+  // `keep` (Arugula #2450): one already running there is the answer, not replaced.
   const res = await fleet.request(host, "POST", "/api/mcp/call", {
     tool: "start_agent",
-    arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "" },
+    arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project, prompt: "", ...(keep ? { keep } : {}) },
     client: "Overview",
   });
   const v = await res.json<ToolResult & { error?: string }>().catch(() => null);
@@ -405,14 +406,21 @@ export function StaffStart({ project, fleet, hostedIn, workspaceOf }: { project:
  * (Arugula #2450): found, and signed in. Undefined from a daemon from before. */
 type ClaudeCode = { found: boolean; signed_in: boolean };
 
-async function claudeCodeOn(fleet: Fleet, host: string): Promise<ClaudeCode | undefined> {
+/** Its adapter's entry there: `state` no_node when there's no Node 20+ it
+ * runs on (`node`: the one there is, too old), and Claude Code's own. */
+type ClaudeAdapter = { state?: string; node?: string | null; claude?: ClaudeCode };
+
+async function claudeCodeOn(fleet: Fleet, host: string): Promise<ClaudeAdapter | undefined> {
   const res = await fleet.request(host, "GET", "/api/agents/adapters");
-  const v = await res.json<{ adapters?: { kind?: string; claude?: ClaudeCode }[] }>().catch(() => null);
-  return v?.adapters?.find((a) => a.kind === "claude")?.claude;
+  const v = await res.json<{ adapters?: ({ kind?: string } & ClaudeAdapter)[] }>().catch(() => null);
+  return v?.adapters?.find((a) => a.kind === "claude");
 }
 
 /** A start's failure that's Claude Code not there or not signed in, as the
  * daemon says it (#2426's and #2080's words, and #379's login). */
+/** A start's failure that's no Node 20+ for the adapter (#2426's words). */
+const nodeNotReady = (why: string) => /needs Node \d+\+/.test(why);
+
 const claudeNotReady = (why: string) => /Claude Code isn't installed|claude: (command )?not found|not logged in|\/login|authenticat/i.test(why);
 
 /** How often First run v2 asks again whether Claude Code is ready: a file
@@ -444,7 +452,7 @@ async function alone(project: string, run: () => Promise<void>): Promise<boolean
   return locks.request(stampKey(project), { ifAvailable: true }, async (lock) => !!lock && (await run(), true));
 }
 
-type Auto = { at: "starting" } | { at: "claude"; found: boolean } | { at: "failed"; why: string };
+type Auto = { at: "starting" } | { at: "claude"; found: boolean } | { at: "node"; has?: string } | { at: "failed"; why: string };
 
 /** First run v2's start (Arugula #2450): with no chief of staff leading the
  * staff room, it starts by itself, once, on the machine Start would pick:
@@ -479,11 +487,17 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
         void chat.staffRoom(project).catch(() => {});
         return again(Math.min(2_000, LEAD_GRACE_MS - other));
       }
-      // Whether Claude Code is ready, and which grants are missing, at once.
-      const [claude, have] = await Promise.all([claudeCodeOn(fleet, spot.name).catch(() => undefined), spot.id ? grants() : Promise.resolve([])]);
+      // Whether Claude Code and its Node are ready, and which grants are missing, at once.
+      const [adapter, have] = await Promise.all([claudeCodeOn(fleet, spot.name).catch(() => undefined), spot.id ? grants() : Promise.resolve([])]);
       if (!live) return;
+      const claude = adapter?.claude;
       if (claude && !claude.signed_in) {
         setAuto({ at: "claude", found: claude.found });
+        return again(RECHECK_MS);
+      }
+      // No Node 20+ for the adapter its start installs (#2426).
+      if (adapter?.state === "no_node") {
+        setAuto({ at: "node", has: adapter.node ?? undefined });
         return again(RECHECK_MS);
       }
       stamp(project, Date.now());
@@ -492,7 +506,7 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
       try {
         const missing = spot.id ? cosMissing(have, spot.id, asksProject(project) ? project : "", roleIn(project)) : [];
         if (missing.length) await giveAll(spot.id ?? "", missing);
-        const unled = await startOn(fleet, spot.name, project);
+        const unled = await startOn(fleet, spot.name, project, true);
         markStart(project, Date.now(), undefined, unled);
         await chat.staffRoom(project);
       } catch (e) {
@@ -501,7 +515,10 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
         markStart(project, null, why);
         if (!live) return;
         // Only another start can say when it's ready now: seldom.
-        if (claudeNotReady(why)) {
+        if (nodeNotReady(why)) {
+          setAuto({ at: "node", has: /which has (v[\d.]+)/.exec(why)?.[1] });
+          again(adapter ? RECHECK_MS : RETRY_MS);
+        } else if (claudeNotReady(why)) {
           setAuto({ at: "claude", found: !/isn't installed|not found/i.test(why) });
           again(RETRY_MS);
         } else setAuto({ at: "failed", why });
@@ -530,6 +547,7 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
     );
   }
   if (auto.at === "claude") return <NeedsClaude found={auto.found} on={spot} />;
+  if (auto.at === "node") return <NeedsNode has={auto.has} on={spot} />;
   if (auto.at === "failed")
     return (
       <div data-ov-staff-auto="failed">
@@ -574,6 +592,27 @@ function NeedsClaude({ found, on }: { found: boolean; on: StaffSpot }) {
         </li>
       </ol>
       <p class="dim">Your chief of staff starts by itself once Claude Code is ready.</p>
+    </div>
+  );
+}
+
+/** The same step while there's no Node 20+ for Claude Code's adapter
+ * (Arugula #2450, #2426's words): install it, and it starts by itself. */
+function NeedsNode({ has, on }: { has?: string; on: StaffSpot }) {
+  const where = on.here ? "this computer" : shortHost(on.name);
+  return (
+    <div data-ov-staff-auto="node">
+      <h3>You need Node: install it, then come back here</h3>
+      <p class="dim">
+        Your chief of staff runs Claude Code through an adapter that needs Node 20 or newer on {where}
+        {has ? `, which has ${has}` : ""}. In a terminal there:
+      </p>
+      <ol>
+        <li>
+          Install it: <CopyText text="mise use -g node@22" data-ov-staff-node-install />, or from nodejs.org.
+        </li>
+      </ol>
+      <p class="dim">Your chief of staff starts by itself once Node is there.</p>
     </div>
   );
 }

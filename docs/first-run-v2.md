@@ -113,25 +113,35 @@ one keeps "Run it on another machine".
    unless it's found, then run `claude` and sign in. The step has no button:
    the readout is asked again every 3 s, and it starts as soon as the
    readout says it's ready.
-3. Otherwise the grants Start's card would ask for are given as the reader,
-   with no card. Then start_agent runs, as Start's does.
-4. A start that fails with the daemon's words for Claude Code missing or
-   signed out (#2426, #2080) shows the same step. Only another start can
+3. If the adapter's entry says `no_node` (no Node 20+ for the adapter its
+   start installs, #2426), a step the same way says to install Node
+   (`mise use -g node@22`, or nodejs.org), and starts once it's there.
+4. Otherwise the grants Start's card would ask for are given as the reader,
+   with no card. Then start_agent runs as Start's does, with `keep: true`.
+5. A start that fails with the daemon's words for Claude Code missing or
+   signed out, or for no Node (#2426, #2080), shows the same step. Only another start can
    tell then, so it tries again every 20 s. Any other failure says why,
    with Try again.
 
 The readout is the claude entry's `claude: {found, signed_in}` (Rust:
 `claude_code` in `crates/daemon/src/agent/adapters.rs`). It only reads
 files and the PATH, so it's cheap to ask often.
-- `found`: `claude` is on the PATH an agent gets, or in `~/.local/bin` or
-  `~/.claude/local`.
+- `found`: `claude` is found the way #2426 finds Node, because launchd's
+  PATH is bare. It looks on the PATH an agent gets (the login shell's,
+  #161), beside the Node mise installed (`npm -g`), in mise's shims, in
+  `~/.local/bin` and `~/.claude/local` (its installer's), and in Homebrew's
+  dirs.
 - `signed_in`: Claude Code's config has a login (`ClaudeLogin`), or the
   environment has an API key or token.
 
 Only `signed_in` decides, because the adapter's SDK brings its own Claude
 Code. `found` only picks the words.
 
-One start between windows: while a start is on its way, this page's own
+One start between windows. The daemon is the backstop: start_agent's
+`keep` answers with the chief of staff already running on that machine for
+that project, whether its start has finished or not. It starts nothing and
+closes nothing. Without `keep`, a start replaces the running one, as Start
+and Restart do. On the page, while a start is on its way, this page's own
 guard (`justStarted`) holds. So does a stamp in localStorage, under a Web
 Lock where the webview has Web Locks, for the lead's grace (30 s). A reload
 or a second app window then reads the room until its lead is named,

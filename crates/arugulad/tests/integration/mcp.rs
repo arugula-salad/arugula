@@ -5184,6 +5184,41 @@ async fn a_characters_calls_carry_its_credential() {
     s.cancel().await.unwrap();
 }
 
+/// `start_agent` `keep` (Arugula #2450): asked again for a project whose
+/// chief of staff already runs here, it answers with that block and starts
+/// nothing, so a reload's or a second window's start is no second one. A
+/// start without it replaces the running one, as Restart does.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kept_start_finds_the_running_chief_of_staff() {
+    let control = FakeStaff::default();
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    let agents = || {
+        d.get("/api/panes")
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["title"].as_str().is_some_and(|t| t.starts_with("Chief of staff")))
+            .count()
+    };
+    let first = start_chief(&s, json!({ "keep": true })).await;
+    let block = first["block"].as_u64().unwrap();
+    assert!(first["chief_of_staff"]["closed"].is_null(), "{first}");
+    assert_eq!(agents(), 1);
+
+    let again = start_chief(&s, json!({ "keep": true })).await;
+    assert_eq!(again["block"].as_u64(), Some(block), "{again}");
+    assert!(again["chief_of_staff"]["said"].as_str().unwrap().contains("already runs here"), "{again}");
+    assert_eq!(agents(), 1, "nothing new started");
+
+    let replaced = start_chief(&s, json!({})).await;
+    assert_ne!(replaced["block"].as_u64(), Some(block), "{replaced}");
+    assert_eq!(replaced["chief_of_staff"]["closed"], json!([block]), "{replaced}");
+    s.cancel().await.unwrap();
+}
+
 /// Two of a person's projects with one name (Arugula #1457): their chiefs
 /// of staff on one machine go by their projects' ids, so the second start
 /// leaves the first, and each leads its own staff room; started again, each

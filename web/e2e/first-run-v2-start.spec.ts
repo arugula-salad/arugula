@@ -19,6 +19,8 @@ const HELLO = "Hi, I'm your chief of staff. What are you working on?";
 interface Fake {
   /** `GET /api/agents/adapters`' Claude Code; null, none (a daemon from before #2450). */
   claude: { found: boolean; signed_in: boolean } | null;
+  /** Its adapter's state, when not the daemon's own: no_node, with the Node there is. */
+  node?: { state: string; node: string | null };
   calls: unknown[];
   given: unknown[];
   /** How long start_agent takes to answer. */
@@ -39,7 +41,7 @@ async function fake(ctx: BrowserContext, f: Fake) {
   await ctx.route("**/api/agents/adapters", async (r) => {
     const real = (await (await r.fetch()).json()) as { adapters: { kind: string }[] };
     // null: a daemon from before the readout.
-    const claude = (a: { kind: string }) => ({ ...a, claude: f.claude ?? undefined });
+    const claude = (a: { kind: string }) => ({ ...a, ...(f.node ?? {}), claude: f.claude ?? undefined });
     await r.fulfill({ json: { adapters: real.adapters.map((a) => (a.kind === "claude" ? claude(a) : a)) } });
   });
   await ctx.route("**/api/mcp/call", async (r) => {
@@ -105,7 +107,7 @@ async function loaded(page: Page) {
 }
 
 const whole = (page: Page) => page.locator("[data-first-run]");
-const START = { tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "" }, client: "Overview" };
+const START = { tool: "start_agent", arguments: { agent: "claude", character: "cos", recipe: "chief-of-staff", project: P, prompt: "", keep: true }, client: "Overview" };
 
 async function saysHello(page: Page) {
   await expect(whole(page).locator('[data-ov-staff="dm_cos"]')).toContainText("What are you working on?", { timeout: 20_000 });
@@ -163,6 +165,21 @@ test("switch on: with Claude Code missing, one plain step, then it starts by its
 
   // Signed in: it starts with no press.
   f.claude = { found: true, signed_in: true };
+  await saysHello(page);
+  expect(f.calls).toEqual([START]);
+});
+
+test("switch on: with no Node 20+ for Claude Code's adapter, the same kind of step, then it starts by itself (Arugula #2450)", async ({ page, context }) => {
+  const f: Fake = { claude: { found: true, signed_in: true }, node: { state: "no_node", node: "v18.2.0" }, calls: [], given: [], slow: 0 };
+  await fake(context, f);
+  await open(page, true);
+  const step = whole(page).locator('[data-ov-staff-auto="node"]');
+  await expect(step.getByRole("heading")).toHaveText("You need Node: install it, then come back here", { timeout: 20_000 });
+  await expect(step).toContainText("which has v18.2.0");
+  await expect(step.locator("[data-ov-staff-node-install]")).toHaveText("mise use -g node@22");
+  await expect(step.getByRole("button", { name: /start/i })).toHaveCount(0);
+  expect(f.calls).toHaveLength(0);
+  f.node = undefined;
   await saysHello(page);
   expect(f.calls).toEqual([START]);
 });

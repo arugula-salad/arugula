@@ -6564,6 +6564,11 @@
               "null"
             ]
           },
+          "keep": {
+            "default": false,
+            "description": "A chief of staff (character cos): when one for this project already runs on this machine, answer with it and start nothing, rather than replace it as a start does (Arugula #2450). For a start that must happen once, such as First run v2's own.",
+            "type": "boolean"
+          },
           "model": {
             "default": null,
             "description": "A model to switch to (`haiku`, ...).",
@@ -7097,6 +7102,11 @@
               "string",
               "null"
             ]
+          },
+          "keep": {
+            "default": false,
+            "description": "A chief of staff (character cos): when one for this project already runs on this machine, answer with it and start nothing, rather than replace it as a start does (Arugula #2450). For a start that must happen once, such as First run v2's own.",
+            "type": "boolean"
           },
           "model": {
             "default": null,

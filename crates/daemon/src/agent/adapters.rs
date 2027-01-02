@@ -256,18 +256,30 @@ pub fn all(home: &Path, env: &[(String, String)]) -> Vec<Value> {
 }
 
 /// Arugula #2450: Claude Code itself, for First run v2's one step when it
-/// isn't ready: `found`, its `claude` on the PATH an agent gets (or where
-/// its installer puts it), and `signed_in`, a login in its config or a key
-/// or token in the environment. Files and the PATH only, so a page can ask
-/// every few seconds. The adapter's SDK brings its own Claude Code, so
-/// `signed_in` is what decides whether it starts.
+/// isn't ready: `found`, its `claude`, and `signed_in`, a login in its config
+/// or a key or token in the environment. Files and the PATH only, so a page
+/// can ask every few seconds. The adapter's SDK brings its own Claude Code,
+/// so `signed_in` is what decides whether it starts.
+///
+/// `claude` is looked for as Node is (#2426), since launchd's PATH is bare:
+/// on the PATH an agent gets (the login shell's, #161), beside the Node
+/// mise installed (`npm -g`), in mise's shims, where its installer puts it
+/// (`~/.local/bin`, `~/.claude/local`) and Homebrew's.
 fn claude_code(home: &Path, env: &[(String, String)], x: &Exe) -> Value {
     let get =
         |k: &str| env.iter().rev().find(|(e, _)| e == k).map(|(_, v)| v.clone()).or_else(|| std::env::var(k).ok());
     let set = |k: &str| get(k).is_some_and(|v| !v.is_empty());
-    let path = path_of(env);
-    let found = x.find("claude", &path).is_some()
-        || [home.join(".local/bin"), home.join(".claude/local")].iter().any(|d| x.in_dir(d, "claude").is_some());
+    let mut with_node = env.to_vec();
+    with_node_on_path_in(&mut with_node, home, x);
+    let dirs = [
+        mise_dir(env, home, x).join("shims"),
+        home.join(".local/bin"),
+        home.join(".claude/local"),
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    let found =
+        x.find("claude", &path_of(&with_node)).is_some() || dirs.iter().any(|d| x.in_dir(d, "claude").is_some());
     let login = super::defs::ClaudeLogin::read(
         home,
         get(super::defs::CLAUDE_CONFIG_DIR).as_deref(),
@@ -539,16 +551,37 @@ mod tests {
             }
             e
         };
+        // launchd's bare PATH. (A machine with Homebrew's claude finds it there.)
+        let bare = Path::new("/usr/bin:/bin:/usr/sbin:/sbin");
+        let brew = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"].iter().any(|p| Path::new(p).is_file());
         let nothing = home.join("nothing");
-        assert_eq!(claude_code(&home, &env(&nothing, ""), &x), json!({ "found": false, "signed_in": false }));
+        if !brew {
+            assert_eq!(claude_code(&home, &env(bare, ""), &x), json!({ "found": false, "signed_in": false }));
+        }
+        // `npm -g`'s, beside the Node mise installed, off the PATH.
+        let node = home.join(".local/share/mise/installs/node/22.1.0/bin");
+        std::fs::create_dir_all(&node).unwrap();
+        std::fs::write(node.join("node"), "").unwrap();
+        std::fs::write(node.join("claude"), "").unwrap();
+        assert_eq!(claude_code(&home, &env(bare, ""), &x)["found"], true);
+        std::fs::remove_dir_all(home.join(".local/share/mise")).unwrap();
+        // mise's shims.
+        let shims = home.join(".local/share/mise/shims");
+        std::fs::create_dir_all(&shims).unwrap();
+        std::fs::write(shims.join("claude"), "").unwrap();
+        assert_eq!(claude_code(&home, &env(bare, ""), &x)["found"], true);
+        std::fs::remove_dir_all(home.join(".local/share/mise")).unwrap();
+        if !brew {
+            assert_eq!(claude_code(&home, &env(&nothing, ""), &x), json!({ "found": false, "signed_in": false }));
+        }
         // Its installer's ~/.local/bin, off the PATH (launchd's bare one).
         std::fs::create_dir_all(home.join(".local/bin")).unwrap();
         std::fs::write(home.join(".local/bin/claude"), "").unwrap();
-        assert_eq!(claude_code(&home, &env(&nothing, ""), &x), json!({ "found": true, "signed_in": false }));
+        assert_eq!(claude_code(&home, &env(bare, ""), &x), json!({ "found": true, "signed_in": false }));
         // A key is a sign-in; so is /login's account in ~/.claude.json.
-        assert_eq!(claude_code(&home, &env(&nothing, "sk-ant-x"), &x)["signed_in"], true);
+        assert_eq!(claude_code(&home, &env(bare, "sk-ant-x"), &x)["signed_in"], true);
         std::fs::write(home.join(".claude.json"), r#"{"oauthAccount":{"emailAddress":"a@b"}}"#).unwrap();
-        assert_eq!(claude_code(&home, &env(&nothing, ""), &x), json!({ "found": true, "signed_in": true }));
+        assert_eq!(claude_code(&home, &env(bare, ""), &x), json!({ "found": true, "signed_in": true }));
         let _ = std::fs::remove_dir_all(&home);
     }
 

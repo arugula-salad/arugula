@@ -673,6 +673,9 @@ pub struct StartAgentArgs {
     /// With issue (also with board): take the row over when another machine's agent works it, or another session holds it (the one that last started an agent on it, until the issue closes or it lets go with board_write release_row). Without it, the start is refused, naming who holds it; with it, that agent is folded under "earlier agents", this session holds the row, and the session that held it is told.
     #[serde(default)]
     pub take: bool,
+    /// A chief of staff (character cos): when one for this project already runs on this machine, answer with it and start nothing, rather than replace it as a start does (Arugula #2450). For a start that must happen once, such as First run v2's own.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -3947,6 +3950,14 @@ impl ToolCall<'_, '_> {
             };
             let session = row.as_ref().map(|r| r.session.clone()).unwrap_or_else(|| chief_session(&p.id));
             (before, olds) = self.chief_before(p, &session, row.as_ref()).await;
+            // Arugula #2450: one start however often it's asked, a reload's
+            // or a second window's: the one running here, whether its start
+            // has finished or not, is the answer.
+            if a.keep
+                && let Some(&running) = olds.first()
+            {
+                return self.chief_kept(running, p, &session, row.as_ref(), before.as_ref());
+            }
             let prompt = match before.as_ref().map(handover) {
                 Some(h) if a.prompt.trim().is_empty() => h,
                 Some(h) => format!("{h}\n\n{}", a.prompt),
@@ -4173,6 +4184,50 @@ impl ToolCall<'_, '_> {
                 issue: on,
                 chief_of_staff,
                 mcp: Some(self.started_mcp(block).await),
+                agent_session: None,
+            },
+        )
+    }
+
+    /// `start_agent` `keep` (Arugula #2450): the chief of staff already
+    /// running here in `block`, as a start would answer for it, with
+    /// nothing started or closed. It leads when the room's lead is a
+    /// session on this machine; else its recipe takes the lead on its turn.
+    fn chief_kept(
+        &self,
+        block: PaneId,
+        project: &crate::mcp::issues::Chosen,
+        session: &str,
+        row: Option<&AgentCharacter>,
+        before: Option<&(String, Before)>,
+    ) -> Out {
+        let lead = matches!(before, Some((_, Before::Here { .. })));
+        let place = chief_place(project);
+        let said = match lead {
+            true => format!(
+                "Your chief of staff already runs here in %{block} and leads your person's staff room in {place}: nothing new started"
+            ),
+            false => format!(
+                "Your chief of staff already runs here in %{block}: nothing new started. It takes the lead of your person's staff room in {place} on its turn"
+            ),
+        };
+        done(
+            format!("{said}."),
+            results::StartedAgent {
+                block: Some(block),
+                issue: None,
+                chief_of_staff: Some(results::StartedChief {
+                    character: row.map(|r| r.id.clone()),
+                    project: project.id.clone(),
+                    session: session.to_owned(),
+                    lead,
+                    said,
+                    lead_why: (!lead).then(|| "it's still starting".to_owned()),
+                    moved_from: None,
+                    closed: vec![],
+                    missing_grants: vec![],
+                }),
+                mcp: None,
                 agent_session: None,
             },
         )
