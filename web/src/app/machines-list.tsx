@@ -197,14 +197,21 @@ export function MachinesList({
   const at = named && card !== undefined && named.sessions.some((s) => s.id === card) ? card : undefined;
   const picked = (m: MachineSection) => !!named && m.name === named.name;
   const root = useRef<HTMLElement>(null);
-  const scrolled = useRef<string | null>(null);
-  // Scrolled to it once it's drawn, once for each address.
+  const scrolled = useRef<{ key: string; el: HTMLElement } | null>(null);
+  // Scrolled to it once it's drawn, once for each address. Drawn again
+  // elsewhere (a machine whose sessions arrive after it leaves "with no
+  // sessions" for the grid, Arugula #2462), it's scrolled to and focused
+  // again, but only if focus went with the old one.
   useLayoutEffect(() => {
     const key = named ? `${named.name}/${at ?? ""}` : null;
-    if (!key || scrolled.current === key) return;
+    if (!key) return;
     const el = root.current?.querySelector<HTMLElement>("[data-machines-picked]");
     if (!el) return;
-    scrolled.current = key;
+    const was = scrolled.current;
+    if (was?.key === key && was.el === el) return;
+    scrolled.current = { key, el };
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (was?.key === key && !lost) return;
     el.scrollIntoView({ block: at === undefined ? "start" : "center" });
     el.querySelector<HTMLElement>("[data-machines-session-link], [data-machines-machine-link]")?.focus({ preventScroll: true });
   });

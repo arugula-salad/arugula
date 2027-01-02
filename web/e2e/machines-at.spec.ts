@@ -145,3 +145,46 @@ test("on the daemon's own page, the mark opens Machines at this machine where th
   await expect(cardPage).toHaveURL(`${APP}/machines?show=${encodeURIComponent(machine)}&session=${all[0].id}`);
   await cardPage.close();
 });
+
+// Arugula #2462: the machine is drawn before any of its sessions is the
+// project's, in "with no sessions", and focused there; when one becomes the
+// project's it's drawn again in the grid, and the focus goes with it.
+test("the machine stays focused when its sessions arrive after it's drawn", async ({ page, browser }) => {
+  await reset(page);
+  await page.evaluate(() => window.__arugula.client.intent({ op: "new_session", name: null, from_pane: null }));
+  await expect.poll(() => page.evaluate(() => window.__arugula.client.state!.panes.length)).toBe(2);
+  const pane = await page.evaluate(() => window.__arugula.client.state!.panes[0]!.id);
+  await openApp(page, `/p/${P}/machines?pane=${pane}#overview`);
+  await expect(page).toHaveURL(at(), { timeout: 20_000 });
+  const quiet = list(page).locator("[data-machines-quiet] [data-machines-picked]");
+  await expect(quiet.locator("[data-machines-machine-link]")).toBeFocused();
+  // From another page on the daemon: its sessions are the project's now.
+  const other = await (await browser.newContext()).newPage();
+  await other.goto("/");
+  await expect.poll(() => other.evaluate(() => window.__arugula?.client.state?.sessions.length ?? 0)).toBe(2);
+  await inProject(other, P, "Arugula");
+  await other.context().close();
+  await expect(list(page).locator("[data-machines-quiet]")).toHaveCount(0);
+  await shownAt(page);
+});
+
+// A day's end and a year's, between the link with a session and the one
+// without: nothing the page draws here goes by the date.
+for (const [end, before] of [
+  ["a day", "2027-01-01T23:59:58Z"],
+  ["a year", "2026-12-31T23:59:58Z"],
+] as const) {
+  test(`an old #overview link lands the same across ${end}'s end`, async ({ page }) => {
+    await page.clock.install({ time: new Date(before) });
+    const all = await sessions(page, 8);
+    const old = all[all.length - 2];
+    await openApp(page, `/p/${P}/machines?pane=${all[0].pane}#overview=${old.id}`);
+    await expect(page).toHaveURL(at(old.id), { timeout: 20_000 });
+    await shownAt(page, old.id);
+    await page.clock.fastForward("00:05");
+    expect(await page.evaluate((b) => new Date().getUTCDate() !== new Date(b).getUTCDate(), before)).toBe(true);
+    await openApp(page, `/p/${P}/machines?pane=${all[0].pane}#overview`);
+    await expect(page).toHaveURL(at(), { timeout: 20_000 });
+    await shownAt(page);
+  });
+}
