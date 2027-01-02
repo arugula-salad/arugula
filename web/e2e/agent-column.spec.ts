@@ -1,7 +1,8 @@
 // The work sections' agent column (One layout, Arugula #2465): the same
 // column beside a Doc and Settings as beside a board and a card
 // (board-desk.spec.ts, card-ask.spec.ts), 360 px below a 1440 px window and
-// 420 px from 1440 up, never folded (but on a phone, Arugula #2480), with whoever is in charge in front (a
+// 420 px from 1440 up, never dragged, folded only by the window's width
+// (width-folds.spec, #2469) and on a phone (#2480), with whoever is in charge in front (a
 // Doc's writer) and the chief of staff when nobody is. On the Doc page's
 // fixture (doc-phone-page.tsx): the app's pages with its agent panel, and
 // the platform's answers this spec's.
@@ -64,7 +65,7 @@ test("Settings has the column too, with the chief of staff: nobody is in charge 
   await expect(page.locator(`[data-project-settings="${P}"]`)).toBeVisible();
   await expect(column(page)).toHaveAttribute("data-agent-charge", "chief");
   expect(await width(page)).toBe(420);
-  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect.poll(() => width(page)).toBe(360);
 });
 
@@ -159,8 +160,8 @@ test("the column folds on a phone only: from 700 px wide it has no collapse butt
   await collapse.click();
   await expect(page.locator("[data-agent-column]")).toHaveAttribute("data-agent-folded", "");
   await expect(page.locator("[data-agent-column] [data-kit=panel]")).toHaveCount(0);
-  // Back to a desktop width, it's open again, as it always is there.
-  await page.setViewportSize({ width: 1100, height: 900 });
+  // Back to a desktop width, it's open again, as it always is there (from 1200: at mid widths ✦'s folds to its strip, width-folds.spec).
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator("[data-agent-column] [data-kit=panel]")).toBeVisible();
   await expect(page.locator("[data-panel-open], [data-panel-collapse]")).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });

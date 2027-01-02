@@ -37,7 +37,7 @@ import { CHIEF_KEY, panelKey, type PanelTarget } from "../shared/kit/panel-key";
 import { useArrivals } from "../shared/kit/news";
 import { Surface } from "../shared/kit/surface";
 import { Shapes } from "../shared/ui/block-states";
-import { useMid, usePhone, useSubscribe } from "../shared/ui/hooks";
+import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import type { Fleet } from "../shell/fleet";
 import { currentProject, onCurrentProject } from "../platform/current-project";
 import { DraftList, useMyDrafts } from "../platform/drafts";
@@ -103,8 +103,8 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   useArrivals(list, "[data-need-item]", "data-need-item", { ready: !!inbox });
   const drafts = useMyDrafts();
   const me = session.me?.account;
-  // One column, the panel under the list, on a phone and at mid widths (#1618).
-  const phone = useMid() || usePhone();
+  // One column, the panel under the list, on a phone (#1618); wider, the work frame folds by the width (P11, #2469).
+  const phone = usePhone();
   // What the panel shows: the project of the row the keys are on (else the
   // one you're in), its asker's tab, and the tab in front (none: the chief of staff).
   const [peeked, setPeeked] = useState<{ project?: string; target?: PanelTarget; current?: string }>({});
@@ -179,8 +179,8 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
     />
   ) : null;
   return (
-    // At mid widths ✦ folds, not the list of asks (P11; Aaron, round 5).
-    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} keepOpen list={phone ? undefined : <WorkList keepOpen label="Inbox" items={inbox ? siblings : null} current={opened ?? needs.selected ?? undefined} empty="Nothing wants you" go={follow} data-work-list-of="inbox" />} agent={panel}>
+    // At mid widths ✦ folds and the list of asks stays while ✦ asks; another asker in front, the list folds (P11; Aaron, round 5).
+    <WorkFrame class={phone ? "inbox-page phone" : "inbox-page"} list={phone ? undefined : <WorkList label="Inbox" items={inbox ? siblings : null} current={opened ?? needs.selected ?? undefined} empty="Nothing wants you" go={follow} data-work-list-of="inbox" />} agent={panel}>
       <section ref={list} class="inbox" aria-label="Inbox" data-platform-inbox data-inbox-count={inbox?.count ?? 0} data-inbox-open={phone ? undefined : (opened ?? undefined)}>
         {error && <p class="control-error">{error}</p>}
         {inbox === null && !error && <p class="dim">Loading…</p>}

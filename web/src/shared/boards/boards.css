@@ -28,8 +28,9 @@
    tabs, the alert strip, the PR fold, Needs you, the title block and the
    lanes), then the work sections' agent column (kit/work-frame.tsx,
    Arugula #2465), as wide as it is on every one of them, panes open beside
-   the board or not. Each side scrolls on its own; under 1100px the column
-   goes under the board. */
+   the board or not. Each side scrolls on its own. In a work frame the
+   column folds by the window's width (kit.css, P11, Arugula #2469); else,
+   under 1100px, it goes under the board. */
 .board-desk {
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--panel-w);
@@ -37,6 +38,17 @@
   box-sizing: border-box;
   height: 100%;
   min-height: 0;
+}
+
+.board-desk:has(> .board-desk-side > .k-agent-col.is-folded) {
+  grid-template-columns: minmax(0, 1fr) 36px;
+}
+/* Under 900, its lead opened is the one part (kit.css). */
+[data-fold="one"] .board-desk:has(> .board-desk-side > .k-agent-col.is-flown) {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-fold="one"] .board-desk:has(> .board-desk-side > .k-agent-col.is-flown) > .board-desk-main {
+  display: none;
 }
 
 /* Tab 1 of the Overview with panes open beside it (§3.12): its right column narrows to
@@ -243,26 +255,26 @@
 }
 
 @media (max-width: 1100px) {
-  .board-desk {
+  .board-desk:not([data-fold] *) {
     display: flex;
     flex-direction: column;
     height: auto;
   }
 
-  .board-desk-main > .k-tree {
+  .board-desk:not([data-fold] *) > .board-desk-main > .k-tree {
     min-height: 70vh;
   }
 
   /* Under the lanes the column has no height to share (Arugula #1619): the
      panel takes its own. */
-  .board-desk-side > .k-panel,
-  .board-desk-side > .k-agent-col > .k-panel-col > .k-panel {
+  .board-desk-side:not([data-fold] *) > .k-panel,
+  .board-desk-side:not([data-fold] *) > .k-agent-col > .k-panel-col > .k-panel {
     flex: none;
     height: max(70vh, 300px);
   }
 
-  .board-desk-side > .k-agent-col,
-  .board-desk-side > .k-agent-col > .k-panel-col {
+  .board-desk-side:not([data-fold] *) > .k-agent-col,
+  .board-desk-side:not([data-fold] *) > .k-agent-col > .k-panel-col {
     flex: none;
     height: auto;
   }

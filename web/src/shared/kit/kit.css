@@ -922,6 +922,37 @@ a.k-ref:hover {
 .k-work-list .k-row-kind { width: auto; }
 .k-work-strip { display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; padding: 12px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--section); color: var(--ink-dim); cursor: pointer; }
 .k-work-strip:hover { color: var(--ink); }
+/* By the window's width (./width.ts, P11, Arugula #2469): from 900 to
+   1200 px (`MID_FOLD`) a column folds, the list's strip above or ✦'s here;
+   under 900 (`ONE_PART`) one part at a time, the open list alone, else the
+   thing between the two strips. A folded column's strip opens it over the
+   thing, all of it under 900. */
+.k-work[data-fold] { position: relative; }
+.k-work[data-fold]:has(> .k-agent-col.is-folded) { grid-template-columns: minmax(0, 1fr) 36px; }
+.k-work.has-list[data-fold]:has(> .k-agent-col.is-folded) { grid-template-columns: auto minmax(0, 1fr) 36px; }
+.k-work.has-list[data-fold="one"][data-list="open"] { grid-template-columns: minmax(0, 1fr); }
+.k-work[data-fold="one"][data-list="open"] > :not(.k-work-list, .k-foot) { display: none; }
+.k-work[data-fold="one"][data-list="open"] > .k-work-list { width: auto; }
+/* The list opened over the width's fold (a strip's click, Esc): over the thing, which keeps its width. */
+.k-work.has-list[data-list-fly] { grid-template-columns: 36px minmax(0, 1fr); }
+.k-work.has-list[data-list-fly]:has(> .k-agent-col) { grid-template-columns: 36px minmax(0, 1fr) var(--panel-w); }
+.k-work[data-list-fly] > .k-work-list { position: absolute; z-index: 20; grid-row: 1 / 2; grid-column: 1 / -1; top: 0; bottom: 0; left: 0; background-color: var(--section); box-shadow: var(--shadow-raised); }
+.k-work[data-list-fly] > .k-work-thing { grid-column: 2; }
+.k-work[data-list-fly] > .k-agent-col { grid-column: 3; }
+.k-agent-strip { display: flex; flex-direction: column; align-items: center; gap: 4px; box-sizing: border-box; width: 36px; height: 100%; padding: 6px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--section); }
+.k-agent-strip > button { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-control); background: none; color: var(--ink-dim); cursor: pointer; }
+.k-agent-strip > button:hover, .k-agent-strip > button[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
+.k-agent-strip-chief > .k-chief { font-size: var(--text-title); }
+.k-agent-col.is-folded { position: relative; }
+.k-agent-fly { position: absolute; z-index: 20; top: 0; right: 0; bottom: 0; display: flex; flex-direction: column; gap: var(--gap); width: var(--panel-w); background: var(--canvas); box-shadow: var(--shadow-raised); }
+/* Under 900 the agent, opened, is the one part: the thing and the list step aside (a board's, in its desk). */
+.k-work[data-fold="one"]:has(.k-agent-col.is-flown),
+.k-work.has-list[data-fold="one"]:has(.k-agent-col.is-flown) { grid-template-columns: minmax(0, 1fr); }
+.k-work[data-fold="one"]:has(.k-agent-col.is-flown) > .k-work-list,
+.k-work[data-fold="one"]:has(> .k-agent-col.is-flown) > .k-work-thing { display: none; }
+.k-work[data-fold="one"] .k-agent-col.is-flown > .k-agent-strip { display: none; }
+.k-work[data-fold="one"] .k-agent-fly { position: static; flex: 1; width: auto; min-height: 0; box-shadow: none; background: none; }
+.k-agent-fly > .k-panel-col { flex: 1; width: auto; min-height: 0; }
 .k-agent-col {
   display: flex;
   flex-direction: column;
@@ -1181,35 +1212,33 @@ a.k-ref:hover {
 }
 /* At `MID` (ui/phone.ts), stacked under the page: most of the window, and
    on a phone on its side all of it under the bar, so the body keeps room
-   over the composer (Arugula #1618). */
+   over the composer (Arugula #1618). A work frame folds by `data-fold`
+   instead (below), save on a phone, which draws none. */
 @media (max-width: 1000px) {
   .k-panel-col {
     width: auto;
     height: max(70vh, min(360px, 100vh - 56px));
   }
-  /* Stacked, the page scrolls: the thing as tall as it is, the column under it. */
-  .k-work,
-  .k-work:has(> .k-agent-col),
-  .k-work.has-list,
-  .k-work.has-list:has(> .k-agent-col) {
+  .k-work[data-fold] :is(.k-agent-col, .k-agent-fly) > .k-panel-col {
+    flex: 1;
+    height: 100%;
+  }
+  /* A phone's frame stacks, and the page scrolls: the thing as tall as it is, the column under it. */
+  .k-work:not([data-fold]),
+  .k-work:not([data-fold]):has(> .k-agent-col),
+  .k-work.has-list:not([data-fold]),
+  .k-work.has-list:not([data-fold]):has(> .k-agent-col) {
     flex: none;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     height: auto;
   }
-  .k-work-list,
-  .k-work-thing {
+  .k-work:not([data-fold]) > :is(.k-work-list, .k-work-thing) {
     overflow: visible;
   }
-  .k-agent-col > .k-panel-col {
+  .k-work:not([data-fold]) > .k-agent-col > .k-panel-col {
     flex: none;
   }
-  /* Open, the list over the thing, a few rows high; folded, its strip
-     beside the thing in the thing's own row, the rest under both. */
-  .k-work-list:not(.is-folded) { width: auto; max-height: 240px; }
-  .k-work-list-rows { flex: 0 1 auto; }
-  .k-work.has-list[data-list="folded"] { grid-template-columns: 36px minmax(0, 1fr); }
-  .k-work.has-list[data-list="folded"] > :not(.k-work-list, .k-work-thing) { grid-column: 1 / -1; }
 }
 .k-tabs,
 .k-tabs-list {

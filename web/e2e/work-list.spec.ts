@@ -2,8 +2,8 @@
 // board the project's open boards, beside a card its board's cards, beside
 // a Doc the project's Docs and beside a plain issue the project's open
 // issues, the open one selected and the ones that want you first. The list
-// folds to a strip (#2468's `↵` and #2469's widths fold it; here the spec's
-// hook does), and a click on the strip or Esc opens it again. On the app's
+// folds to a strip (#2468's `↵` and #2469's widths fold it, width-folds.spec;
+// here the spec's hook does), and a click on the strip or Esc opens it again. On the app's
 // frame fixture (app-frame-page.tsx), with the cloud's answers made up here.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { fixturePage } from "./fixture-page";
@@ -144,19 +144,20 @@ async function openProto(page: Page) {
   await open(page, `/p/${P}/docs/${proto.id}`);
 }
 
-test("a prototype Doc fills the page to the window's foot with the Docs' list folded beside it, stacked at 1000×640", async ({ page }, info) => {
+test("a prototype Doc fills the page to the window's foot at 1000×640, its Docs' list beside it and ✦ folded to its strip", async ({ page }, info) => {
   await page.setViewportSize({ width: 1000, height: 640 });
   await openProto(page);
-  // Stacked, the list is its strip in the Doc's own row, not a row over it.
-  const strip = page.locator("[data-work-strip]");
-  await expect(strip).toBeVisible();
-  await expect(page.locator("[data-work-list]")).toHaveAttribute("aria-label", "Docs");
+  // Nobody writes it: at mid widths ✦ folds and the list stays (P11, Arugula #2469), all three in one row.
+  const list = page.locator("[data-work-list]");
+  await expect(list).toHaveAttribute("data-work-list", "open");
+  await expect(list).toHaveAttribute("aria-label", "Docs");
+  await expect(page.locator("[data-agent-column]")).toHaveAttribute("data-agent-fold", "strip");
   const frame = page.locator("[data-prototype-frame]");
   await expect(frame).toBeVisible();
-  const s = (await strip.boundingBox())!;
-  const doc = (await page.locator("[data-doc-page] > [data-work]").boundingBox())!;
-  expect(s.x + s.width).toBeLessThanOrEqual(doc.x);
-  expect(Math.abs(s.y - doc.y)).toBeLessThan(2);
+  const [l, doc, col] = [(await list.boundingBox())!, (await page.locator("[data-doc-page] > [data-work]").boundingBox())!, (await page.locator("[data-agent-column]").boundingBox())!];
+  expect(l.x + l.width).toBeLessThanOrEqual(doc.x);
+  expect(doc.x + doc.width).toBeLessThanOrEqual(col.x);
+  expect(Math.abs(l.y - doc.y)).toBeLessThan(2);
   // Cloud's docs-platform checks (its :559).
   const room = await page.evaluate(() => innerHeight);
   const box = await frame.evaluate((f) => f.getBoundingClientRect().toJSON() as DOMRect);
