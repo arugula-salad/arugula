@@ -107,6 +107,18 @@ test("the chief of staff is a strip over the writer, with its newest line and a 
   await strip(page).locator("button").click();
   await expect(strip(page)).toHaveAttribute("data-chief-strip", "shut");
   await expect(strip(page).locator("button")).toHaveAttribute("aria-expanded", "false");
+  // `s` opens it from the page and goes back; in its composer an `s` is typed, nothing flips.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("s");
+  await expect(strip(page)).toHaveAttribute("data-chief-strip", "open");
+  const box = column(page).locator("[data-kit=panel] textarea");
+  await box.click();
+  await page.keyboard.type("so");
+  await expect(box).toHaveValue("so");
+  await expect(strip(page)).toHaveAttribute("data-chief-strip", "open");
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("s");
+  await expect(strip(page)).toHaveAttribute("data-chief-strip", "shut");
 });
 
 test("with nobody in charge (Settings, a Doc nobody is writing) the strip fills the column: nothing to open or go back to", async ({ page }, info) => {
