@@ -915,7 +915,7 @@ a.k-ref:hover {
   outline: none;
 }
 /* Its list (./work-list.tsx, Arugula #2467): the thing's siblings; folded, the panel's strip. */
-.k-work-list { display: flex; flex-direction: column; width: 260px; overflow: hidden; }
+.k-work-list { display: flex; flex-direction: column; box-sizing: border-box; width: 248px; overflow: hidden; }
 .k-work-list.is-folded { width: 36px; }
 .k-work-list-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 6px; font-weight: 600; }
 .k-work-list-head a { color: inherit; }
