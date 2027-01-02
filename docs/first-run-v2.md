@@ -137,6 +137,13 @@ files and the PATH, so it's cheap to ask often.
 Only `signed_in` decides, because the adapter's SDK brings its own Claude
 Code. `found` only picks the words.
 
+In the app, it starts only once the app names this machine as its own
+(`ownMachine`, #2444), waiting at most 15 s. A join turns remote input off
+(#2320), so a channel through control's relay holds even the owner to
+watching; only the app's own channel to its daemon doesn't. A start refused
+with "only the owner can do that" is tried again for 10 s as a backstop,
+then says why.
+
 One start between windows. The daemon is the backstop: start_agent's
 `keep` answers with the chief of staff already running on that machine for
 that project, whether its start has finished or not. It starts nothing and

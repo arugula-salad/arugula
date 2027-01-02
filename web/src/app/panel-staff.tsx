@@ -46,6 +46,7 @@ import { PERSONAL, ownerKey } from "../platform/owners";
 import { cosMissing, cosNeeds, liveNeed, needLabel, needList, TEAM_PROJECT_GRANTS, type Grant, type NeedGrant, type Role } from "../platform/settings/grants";
 import { Toggle } from "../shared/kit/field";
 import { CopyText } from "../shared/ui/copy";
+import { ownMachine, tauriInvoke } from "../shared/desktop";
 
 /** What `start_agent` answers through `/api/mcp/call`: a tool's result. */
 interface ToolResult {
@@ -418,11 +419,17 @@ async function claudeCodeOn(fleet: Fleet, host: string): Promise<ClaudeAdapter |
 
 /** A start's failure that's Claude Code not there or not signed in, as the
  * daemon says it (#2426's and #2080's words, and #379's login). */
-/** A start the machine refused because the page isn't its owner yet: on a
- * new account, the moments after its join, before the machine knows whose
- * it is (authz.rs' words). It's tried again, quietly, for `OWNER_SETTLES_MS`. */
+/** A start the machine refused as not its owner's (authz.rs' words). In
+ * the app that's a channel that came through control's relay, which a
+ * join's remote input off holds to watching (#2320), not the app's own
+ * (#2444): a backstop tries again, quietly, for `OWNER_SETTLES_MS`. */
 const notOwnerYet = (why: string) => why.includes("only the owner can do that");
-const OWNER_SETTLES_MS = 60_000;
+const OWNER_SETTLES_MS = 10_000;
+/** How long, in the app, a start waits for the app to name this machine its
+ * own (`ownMachine`), so the page reaches it as one of its windows. */
+const OWN_WAIT_MS = 15_000;
+/** Since when this page has waited so, by project. */
+const ownSince = new Map<string, number>();
 /** Since when this page's starts of a project were refused so. */
 const refusedSince = new Map<string, number>();
 
@@ -495,6 +502,13 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
         void chat.staffRoom(project).catch(() => {});
         return again(Math.min(2_000, LEAD_GRACE_MS - other));
       }
+      // In the app, its own machine once the app names it (#2444): a
+      // channel through the relay is held to watching by the join (#2320).
+      if (tauriInvoke() && spot.id && !spot.cloud && !(await ownMachine(spot.id))) {
+        const since = ownSince.get(project) ?? (ownSince.set(project, Date.now()), Date.now());
+        if (Date.now() - since < OWN_WAIT_MS) return again(500);
+      }
+      if (!live) return;
       // Whether Claude Code and its Node are ready, and which grants are missing, at once.
       const [adapter, have] = await Promise.all([claudeCodeOn(fleet, spot.name).catch(() => undefined), spot.id ? grants() : Promise.resolve([])]);
       if (!live) return;
