@@ -13,8 +13,9 @@
 // none).
 //
 // Its width is its place's (a work section's agent column, ./work-frame.tsx;
-// the Overview's own), never dragged or folded (One layout, Arugula #2465).
-// The frame owns the
+// the Overview's own), never dragged (One layout, Arugula #2465). On a phone
+// a work section's column folds to a bar at the foot (`onFold`, Arugula
+// #2480) until the phone layout (#2477). The frame owns the
 // floor (`f`: its body, the room or the agent, over the whole page;
 // ⤢ or Esc leaves it, and its tabs, head and composer stay where they were); and its keys,
 // in the one key table: `l` focuses the panel, `s` flips to the chief of
@@ -30,7 +31,7 @@ import type { ChiefLive } from "../chief-of-staff";
 import { usePlatformApi } from "../platform-api";
 import { pref, setPref, subscribeSeen } from "../seen";
 import { dialogUp } from "../ui/modal";
-import { ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
+import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
 import { escapeTaken, menuBelow, openMenu, type MenuItem } from "../ui/menu";
 import { Avatar } from "./avatar";
 import { MARKS, StateMark, type State } from "./state-mark";
@@ -59,6 +60,8 @@ export interface AgentPanelProps {
   onPick?: (key: string) => void;
   /** A tab's ×; without it, a target's tab has no ×. */
   onClose?: (key: string) => void;
+  /** Its collapse button: a phone's work section folds its column (AgentColumn, Arugula #2480). */
+  onFold?: () => void;
 }
 
 /** The page's agent panel, where it has one (the app's, over its machines). */
@@ -115,6 +118,7 @@ export function Panel({
   lede,
   over,
   flush,
+  onFold,
   children,
 }: {
   label: string;
@@ -148,6 +152,8 @@ export function Panel({
   over?: ComponentChildren;
   /** The body holds its own scroller (a room): no padding, no scroll of its own. */
   flush?: boolean;
+  /** Its collapse button, at the end of the tabs (AgentPanelProps'). */
+  onFold?: () => void;
   children: ComponentChildren;
 }) {
   const [floor, setFloor] = useState(false);
@@ -290,6 +296,11 @@ export function Panel({
       <Surface kind="section" as="aside" class="k-panel" aria-label={label} tabIndex={-1} data-kit="panel" data-panel={current}>
         <div class="k-panel-tabs">
           {tabs?.length ? <Tabs label={label} tabs={tabs} current={current ?? ""} onPick={onPick ?? (() => {})} onClose={onClose} /> : null}
+          {onFold && (
+            <IconButton class="k-panel-tool" label="Collapse the panel" title="Collapse the panel" data-panel-collapse onClick={() => (setFloor(false), onFold())}>
+              <ChevronIcon dir="down" size="sm" />
+            </IconButton>
+          )}
         </div>
         {isValidElement(head) ? (
           <header class="k-panel-head">{head}</header>

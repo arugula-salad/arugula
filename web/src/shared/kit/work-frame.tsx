@@ -15,11 +15,16 @@
 // back. When nobody is in charge, the strip heads the column over ✦'s
 // conversation: it fills it. Under 1000 px the thing and the column stack,
 // as the panel did, and on a phone the strip goes to the top of the screen
-// (platform.css); how the frame folds by width is #2469's.
+// (platform.css); how the frame folds by width is #2469's. Until the phone
+// layout (#2477), a phone's column folds as the panel did before (Arugula
+// #2480): its collapse button leaves a bar at the foot that opens it again,
+// the strip staying at the top. A Doc's starts folded.
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { usePlatformApi } from "../platform-api";
+import { ChevronIcon } from "../ui/icons";
+import { usePhone } from "../ui/hooks";
 import { CHIEF_KEY, frontOf, panelKey, usePanel, type PanelTarget } from "./panel";
 
 /** The chief of staff's strip (`PlatformApi.ChiefStrip`). */
@@ -48,17 +53,21 @@ export interface AgentColumnProps {
   onPick?: (key: string) => void;
   /** A visitor's ×. */
   onClose?: (key: string) => void;
+  /** On a phone, it starts as the bar at the foot (a Doc's). */
+  folded?: boolean;
 }
 
 /** What a target's tab is called, for the strip's "Back to …". */
 const nameOf = (t: PanelTarget) => (t.kind === "agent" ? (t.label ?? t.title) : t.title) || undefined;
 
 /** The agent column, where the page has an agent panel (the app's, over its machines); null where it has none. */
-export function AgentColumn({ project, charge, visitor, current, onPick, onClose, ...data }: AgentColumnProps & { [d: `data-${string}`]: unknown }) {
+export function AgentColumn({ project, charge, visitor, current, onPick, onClose, folded, ...data }: AgentColumnProps & { [d: `data-${string}`]: unknown }) {
   const AgentPanel = usePanel();
   const { ChiefStrip } = usePlatformApi();
   // What's in front where the place keeps nothing of its own: reset as who's in charge changes.
   const [own, setOwn] = useState<string | undefined>(undefined);
+  const phone = usePhone();
+  const [shut, setShut] = useState(!!folded);
   const chargeKey = charge ? panelKey(charge) : undefined;
   const visitorKey = visitor ? panelKey(visitor) : undefined;
   useEffect(() => setOwn(undefined), [chargeKey, visitorKey]);
@@ -70,10 +79,29 @@ export function AgentColumn({ project, charge, visitor, current, onPick, onClose
   const open = fills || front === undefined || front === CHIEF_KEY;
   // Back to the visitor while there is one, else whoever is in charge.
   const backTo = visitor ?? charge;
+  // Folded on a phone only: at 700 px and up the column is always open.
+  const bar = phone && shut;
   return (
-    <div class="k-agent-col" data-agent-column data-agent-charge={charge ? panelKey(charge) : "chief"} {...data}>
-      {ChiefStrip && <ChiefStrip project={project} open={open} fills={fills} back={backTo ? nameOf(backTo) : undefined} onToggle={() => !fills && pick(open ? panelKey(backTo!) : CHIEF_KEY)} />}
-      <AgentPanel project={project} strip={!!ChiefStrip} targets={targets} current={open ? CHIEF_KEY : front} onPick={pick} onClose={onClose} />
+    <div class="k-agent-col" data-agent-column data-agent-charge={charge ? panelKey(charge) : "chief"} data-agent-folded={bar ? "" : undefined} {...data}>
+      {ChiefStrip && (
+        <ChiefStrip
+          project={project}
+          open={open}
+          fills={fills}
+          back={backTo ? nameOf(backTo) : undefined}
+          onToggle={() => {
+            setShut(false);
+            if (!fills) pick(open && !bar ? panelKey(backTo!) : CHIEF_KEY);
+          }}
+        />
+      )}
+      {bar ? (
+        <button type="button" class="k-panel-strip" aria-label="Open the agent panel" title="Open the agent panel" data-panel-open onClick={() => setShut(false)}>
+          <ChevronIcon dir="up" size="sm" />
+        </button>
+      ) : (
+        <AgentPanel project={project} strip={!!ChiefStrip} targets={targets} current={open ? CHIEF_KEY : front} onPick={pick} onClose={onClose} onFold={phone ? () => setShut(true) : undefined} />
+      )}
     </div>
   );
 }

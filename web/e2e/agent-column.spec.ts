@@ -1,7 +1,7 @@
 // The work sections' agent column (One layout, Arugula #2465): the same
 // column beside a Doc and Settings as beside a board and a card
 // (board-desk.spec.ts, card-ask.spec.ts), 360 px below a 1440 px window and
-// 420 px from 1440 up, never folded, with whoever is in charge in front (a
+// 420 px from 1440 up, never folded (but on a phone, Arugula #2480), with whoever is in charge in front (a
 // Doc's writer) and the chief of staff when nobody is. On the Doc page's
 // fixture (doc-phone-page.tsx): the app's pages with its agent panel, and
 // the platform's answers this spec's.
@@ -133,4 +133,25 @@ test("on a phone the strip is the screen's first row, over the thing, and stays 
   await page.mouse.wheel(0, 600);
   await expect.poll(async () => Math.round((await strip(page).boundingBox())!.y)).toBeLessThanOrEqual(Math.max(0, Math.round(top)));
   await expect(strip(page)).toBeInViewport();
+});
+
+test("the column folds on a phone only: from 700 px wide it has no collapse button (Arugula #2480)", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 900 });
+  await open(page, `/settings/project/${P}`);
+  await expect(page.locator(`[data-project-settings="${P}"]`)).toBeVisible();
+  await expect(page.locator("[data-panel-open], [data-panel-edge], [data-panel-collapse]")).toHaveCount(0);
+  // A phone's width: it folds to a bar at the foot and opens again; Settings starts open.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const collapse = page.locator("[data-agent-column] [data-panel-collapse]");
+  await expect(collapse).toHaveCount(1);
+  await collapse.click();
+  await expect(page.locator("[data-agent-column]")).toHaveAttribute("data-agent-folded", "");
+  await expect(page.locator("[data-agent-column] [data-kit=panel]")).toHaveCount(0);
+  // Back to a desktop width, it's open again, as it always is there.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await expect(page.locator("[data-agent-column] [data-kit=panel]")).toBeVisible();
+  await expect(page.locator("[data-panel-open], [data-panel-collapse]")).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("[data-agent-column] [data-panel-open]").click();
+  await expect(page.locator("[data-agent-column] [data-kit=panel]")).toBeVisible();
 });

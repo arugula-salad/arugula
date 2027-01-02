@@ -463,7 +463,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   // that wrote it; the chief of staff when nobody did, or when the project's
   // chief of staff did: its own tab, which follows whichever session is its
   // chief of staff now (Arugula #1561), as the one that wrote it may have
-  // been restarted since.
+  // been restarted since. On a phone it starts folded to a bar at the foot (Arugula #2480).
   const agent = view?.doc.agent;
   const sections = view && docLayout(view.doc.layout) === "doc" ? tocOf(view.sections) : [];
   // In a pane, and on a page too narrow for the rail, the contents are the
@@ -517,7 +517,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
       </div>
     );
   return (
-    <WorkFrame class="doc-place" {...data} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} />}>
+    <WorkFrame class="doc-place" {...data} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
       {work}
     </WorkFrame>
   );

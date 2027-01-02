@@ -172,8 +172,14 @@ test("the board's panel has a height under the lanes, portrait and landscape, an
     expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
     await panel.locator('[data-panel-view="chat"]').tap();
     await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
-    // It never folds (Arugula #2465).
-    await expect(side.locator("[data-panel-collapse], [data-panel-open]")).toHaveCount(0);
+    // Collapsed, it's a bar across the column; a tap opens it again (Arugula #2480, until the phone layout, #2477).
+    await panel.locator("[data-panel-collapse]").tap();
+    const bar = side.locator("[data-panel-open]");
+    const strip = (await bar.boundingBox())!;
+    expect(strip.width).toBeGreaterThan(size.width / 2);
+    expect(strip.height).toBeLessThan(60);
+    await bar.tap();
+    await expect(panel).toBeVisible();
   }
 });
 
