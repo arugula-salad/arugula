@@ -92,6 +92,10 @@ pub const PROJECT_DOC_ASSET: &str = "/api/projects/{project}/docs/{id}/assets/{n
 /// <machine>" ([`Doc::agent`]). `POST` [`NewDoc`]: make a Doc in the project
 /// (its id, or `personal`), answered [`DocView`]; 403 `agent_ungranted` without
 /// the grant, and the person's refusals otherwise (a viewer, a full project).
+/// `GET` (Arugula #2484): the project's Docs, [`DocList`], the latest changed
+/// first, as its owner may read them (no power): a call's talker finds a Doc
+/// by its title among them. A character's zone bounds it as it does a Doc's
+/// `GET`.
 pub const AGENT_PROJECT_DOCS: &str = "/api/daemon/projects/{project}/docs";
 /// `GET`: a Doc with its sections, [`DocView`]; `PUT` [`DocWrite`]: as
 /// [`PROJECT_DOC`]'s, answered [`DocView`]. `DELETE` (Arugula #863): only a Doc this

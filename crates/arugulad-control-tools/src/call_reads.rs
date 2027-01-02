@@ -16,8 +16,10 @@
 //! - **A Doc by its id or title** (#2147): the call's board's Docs, as
 //!   its pack names them, are read in the board's project. A staff room
 //!   has no board (#2237): its Docs are the zone's projects', its own
-//!   project's first. An id that's only `pdc_` is refused before anything
-//!   is read.
+//!   project's first. A title is matched whatever its case, spacing or
+//!   punctuation, or by a paraphrase that shares most of its words
+//!   ([`titled`], #2484). An id that's only `pdc_` is refused before
+//!   anything is read.
 //! - **A short Doc whole, never a whole large one** (#2154): one that fits
 //!   [`DOC_WHOLE_MAX_TOKENS`] comes whole; a bigger one is answered with its
 //!   outline (its sections' ids and headings) and the passages that best
@@ -604,10 +606,7 @@ impl Talker {
             }
             (None, _) => {
                 let call = self.call_docs(r).await?;
-                let want = doc.to_lowercase();
-                let found = call.docs.iter().find(|d| d.title.to_lowercase() == want);
-                let found = found.or_else(|| call.docs.iter().find(|d| d.title.to_lowercase().contains(&want)));
-                let d = found.ok_or_else(|| format!("no Doc called {doc} {}", call.place))?;
+                let d = titled(&call.docs, doc).ok_or_else(|| format!("no Doc called {doc} {}", call.place))?;
                 (d.id.clone(), d.project.clone())
             }
         };
@@ -663,6 +662,11 @@ impl Talker {
         }))
         .await;
         // A project whose Docs can't be read is left out; the rest are kept.
+        // None read is said, never taken for no Doc of that title (#2484:
+        // control had no such list, and every title was "no Doc called").
+        if let Some(Err(why)) = lists.first().filter(|_| lists.iter().all(Result::is_err)) {
+            return Err(format!("this character's zone's Docs couldn't be listed: {why}"));
+        }
         let docs = order
             .iter()
             .zip(lists)
@@ -687,6 +691,38 @@ struct CallDoc {
     title: String,
     id: String,
     project: String,
+}
+
+/// The Doc of `docs` that `want` names (#2484): its title, whatever its
+/// case, spacing or punctuation; else a title holding it; else a paraphrase,
+/// the title sharing the most of its words, at least half of them. A tie
+/// goes to the first, as `docs` are ordered.
+fn titled<'a>(docs: &'a [CallDoc], want: &str) -> Option<&'a CallDoc> {
+    // Its words, lower case, joined by one space: "Stand-up · Sat" is "stand up sat".
+    let key = |s: &str| {
+        let s = s.to_lowercase();
+        s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+    };
+    let want_key = key(want);
+    if want_key.is_empty() {
+        return None;
+    }
+    let keys: Vec<String> = docs.iter().map(|d| key(&d.title)).collect();
+    let at = keys.iter().position(|k| *k == want_key);
+    let at = at.or_else(|| keys.iter().position(|k| k.contains(&want_key)));
+    if let Some(at) = at {
+        return docs.get(at);
+    }
+    let want = terms(Some(&want_key));
+    let mut best: Option<(usize, &CallDoc)> = None;
+    for (d, k) in docs.iter().zip(&keys) {
+        let title = terms(Some(k));
+        let hits = want.iter().filter(|w| title.contains(w)).count();
+        if hits > 0 && hits * 2 >= want.len() && best.is_none_or(|(b, _)| hits > b) {
+            best = Some((hits, d));
+        }
+    }
+    best.map(|(_, d)| d)
 }
 
 /// The read names, for a refusal.
