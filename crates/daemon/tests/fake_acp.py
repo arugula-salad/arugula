@@ -141,6 +141,9 @@ A step is one of:
   {"compact": TRIGGER, "pre": N, "post": M}
                                         a compact_boundary entry there
   {"fail": MESSAGE}                     the turn fails with MESSAGE
+  {"mcp": TOOL, "args": ARGS}           calls TOOL on the session's `arugula`
+                                        MCP server, as a tool call (a chief
+                                        of staff's post_thread, #2454)
 """
 
 import json
@@ -566,6 +569,13 @@ def demo_turn(mid, sid, s, n):
             transcript(sid, s, {"type": "system", "subtype": "compact_boundary", "content": "Conversation compacted",
                                 "compactMetadata": {"trigger": st["compact"], "preTokens": st.get("pre"),
                                                     "postTokens": st.get("post")}})
+        elif "mcp" in st:
+            update(sid, s, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"mcp__arugula__{st['mcp']}",
+                            "kind": "other", "status": "in_progress"})
+            out = mcp_call(s.get("mcp"), st["mcp"], st.get("args", {}))
+            failed = not isinstance(out, dict) or "error" in out or out.get("isError")
+            update(sid, s, {"sessionUpdate": "tool_call_update", "toolCallId": tid,
+                            "status": "failed" if failed else "completed", "rawOutput": json.dumps(out)})
         elif "fail" in st:
             save(sid, s)
             send({"id": mid, "error": {"code": -32603, "message": st["fail"]}})
