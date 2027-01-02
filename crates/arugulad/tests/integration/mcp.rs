@@ -4453,6 +4453,9 @@ struct FakeStaff {
     mint_status: Arc<std::sync::atomic::AtomicU16>,
     /// The character credential each post carried.
     carried: Arc<std::sync::Mutex<Vec<Option<String>>>>,
+    /// The mint refuses until some room has a lead, as control's does for
+    /// a session that doesn't lead yet (Arugula #2464).
+    mint_needs_lead: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FakeStaff {
@@ -4537,9 +4540,10 @@ async fn fake_staff(f: FakeStaff) -> String {
         Json(row).into_response()
     };
     let mint = |State(f): State<FakeStaff>, Json(b): Json<Value>| async move {
+        let unled = f.mint_needs_lead.load(Relaxed) && f.lead.lock().unwrap().is_empty();
         let mut minted = f.minted.lock().unwrap();
         minted.push(b);
-        match f.mint_status.load(Relaxed) {
+        match if unled { 403 } else { f.mint_status.load(Relaxed) } {
             0 => {
                 let expires_at = arugula_e2e::now_ms() + 3_600_000;
                 Json(json!({ "token": format!("chc_{}", minted.len()), "expires_at": expires_at })).into_response()
@@ -5181,6 +5185,48 @@ async fn a_characters_calls_carry_its_credential() {
     assert_eq!(*control.carried.lock().unwrap(), [None]);
     me.cancel().await.unwrap();
     other.cancel().await.unwrap();
+    s.cancel().await.unwrap();
+}
+
+/// A new chief of staff's very first tool call is a character's call
+/// (First run v2's hello, Arugula #2452): it's sent only once the block
+/// leads its staff room, so control mints its credential and the post goes
+/// (Arugula #2464). Control refuses the mint to a session that doesn't lead
+/// yet.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chief_of_staffs_first_call_comes_after_it_leads() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let control = FakeStaff::default();
+    *control.rows.lock().unwrap() = Some("Chief of staff · chr_a".into());
+    control.mint_needs_lead.store(true, Relaxed);
+    let url = fake_staff(control.clone()).await;
+    let d = staff_daemon(&control, url);
+    let s = bridge(&d, Client::named("claude-code")).await;
+    // Its first turn is the hello, at once.
+    let script = d.state.join("cos-script.json");
+    let hello =
+        json!({ "mcp": "post_thread", "args": { "room": "dm_staff2", "text": "Hi, I'm your chief of staff." } });
+    std::fs::write(&script, json!({ "turns": [[hello]] }).to_string()).unwrap();
+    let fake = format!("python3 {} --demo {}", agentd::fake(), script.display());
+    let cos = json!({ "agent": "claude", "command": fake, "character": "cos", "prompt": "", "project": "prj_2" });
+    let block = start_chief_with(&s, cos).await["block"].as_u64().unwrap();
+    d.wait(block, "idle");
+    let posted = || control.posts.lock().unwrap().clone();
+    for _ in 0..100 {
+        if !posted().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let posts = posted();
+    assert_eq!(posts.len(), 1, "the hello, posted: {posts:?}; minted {:?}", control.minted.lock().unwrap());
+    let (room, said, lead) = &posts[0];
+    assert_eq!((room.as_str(), &said["text"]), ("dm_staff2", &json!("Hi, I'm your chief of staff.")));
+    assert_eq!(lead["session"], "Chief of staff · chr_a", "it led the room when it posted");
+    assert_eq!(*control.carried.lock().unwrap(), [Some("chc_1".to_owned())], "with its credential, minted once");
+    // Its first prompt is still its recipe, sent once.
+    assert!(first_prompt(&d, block).contains("chief of staff"));
     s.cancel().await.unwrap();
 }
 

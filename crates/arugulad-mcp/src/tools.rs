@@ -4056,6 +4056,13 @@ impl ToolCall<'_, '_> {
         {
             config["claude_config_dir"] = json!(d);
         }
+        // Arugula #2464: a chief of staff's first prompt waits until it
+        // leads its staff room (below), so its first tool call always has
+        // its character's credential: control mints one only for the lead.
+        let first = match chief_name {
+            Some(_) => config.as_object_mut().and_then(|c| c.remove("prompt")),
+            None => None,
+        };
         let req = OpenRequest {
             kind: BlockType::Agent,
             config,
@@ -4156,6 +4163,17 @@ impl ToolCall<'_, '_> {
             (Some(p), Some(name)) => Some(self.lead_staff(block, p, name, row.as_ref(), before, olds).await),
             _ => None,
         };
+        // It leads (or its recipe takes the lead on its turn): now its first
+        // prompt, queued as the block's config would have queued it.
+        if let Some(text) = first.as_ref().and_then(Value::as_str).filter(|t| !t.trim().is_empty()) {
+            let sent = match self.app.mux.api(|r| Api::Block(block, r)).await.flatten() {
+                Some(b) => b.call("send", json!({ "text": text })).await.map(drop),
+                None => Err("its block is gone".into()),
+            };
+            if let Err(e) = sent {
+                tail.push_str(&format!(". Its first prompt wasn't sent ({e}): prompt_agent %{block} sends it"));
+            }
+        }
         if let Some(c) = &mut chief_of_staff {
             tail.push_str(&format!(". {}", c.said));
             // Arugula #2168: what web Start's card would have asked for,
