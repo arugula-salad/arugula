@@ -37,7 +37,8 @@ import { TITLE_MAX, titleRefusal } from "../../shared/docs/doc-title.ts";
 import { boards } from "../../shared/boards/store";
 import { onBoardWords } from "../../shared/boards/text";
 import { makerLabel } from "../../shared/issues/text";
-import { useMedia, useSubscribe } from "../../shared/ui/hooks";
+import { useMedia, usePhone, useSubscribe } from "../../shared/ui/hooks";
+import { DocSiblings } from "./work-lists";
 import { Modal } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
 import { DocBlock } from "../../shared/docs/doc-render";
@@ -367,7 +368,8 @@ function useSeenDoc(project: string, doc: string, on: boolean) {
   }, [doc, waiting.map((i) => i.id).join()]);
 }
 
-export function DocPage({ project, doc, more, pane }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean }) {
+/** `listed`: on its own page, the project's Docs beside it (Arugula #2467); not in a board's or the Overview's pane, maximised or not. */
+export function DocPage({ project, doc, more, pane, listed }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean; listed?: boolean }) {
   useSubscribe((fn) => session.subscribe(fn));
   // Chat says when the Doc's thread's object changed.
   useSubscribe((fn) => chat.subscribe(fn));
@@ -441,6 +443,8 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const reader = useRef<HTMLElement>(null);
   // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
   const narrow = useMedia("(max-width: 1100px)");
+  // A phone has its own way between Docs: no list beside it.
+  const phone = usePhone();
   const { NeedsYou } = usePlatformApi();
   useSeenDoc(project, doc, !pane);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
@@ -517,7 +521,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
       </div>
     );
   return (
-    <WorkFrame class="doc-place" {...data} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
+    <WorkFrame class="doc-place" {...data} list={phone || !listed ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
       {work}
     </WorkFrame>
   );

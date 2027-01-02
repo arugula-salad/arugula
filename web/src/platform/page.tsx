@@ -230,7 +230,7 @@ function body(r: Route, lost: string | null) {
     case "docs":
       return <DocsPage project={r.project} all={r.all} shared={r.shared} />;
     case "doc":
-      return <DocPage project={r.project} doc={r.doc} />;
+      return <DocPage project={r.project} doc={r.doc} listed />;
     case "runs":
       // The Runs list went in Lift 6a (Arugula #1483): `movedPage` takes it to Running, or a spec's to Settings.
       return null;

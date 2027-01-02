@@ -1,7 +1,7 @@
 // The work sections' frame (One layout, Arugula #2465; Doc
 // pdc_890db0d03e973e15d14c5cde9f33fa4e, principles 1, 3, 4, 5 and 8):
 // boards, cards, issues, Docs, the Inbox and Settings share one shape, left
-// to right: the list (the thing's siblings, #2467's; none yet), the thing,
+// to right: the list (the thing's siblings, ./work-list, #2467), the thing,
 // and the agent column. The Overview, Chat and Machines keep their own.
 //
 // The agent column is the same in every one of them: 360 px below a
@@ -22,10 +22,16 @@
 
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { control } from "../controls";
+import { useBindings } from "../keys";
 import { usePlatformApi } from "../platform-api";
 import { ChevronIcon } from "../ui/icons";
 import { usePhone } from "../ui/hooks";
+import { escapeTaken } from "../ui/menu";
+import { dialogUp } from "../ui/modal";
+import { openList } from "./list-fold";
 import { CHIEF_KEY, frontOf, panelKey, usePanel, type PanelTarget } from "./panel";
+import { useListFolded } from "./work-list";
 
 /** The chief of staff's strip (`PlatformApi.ChiefStrip`). */
 export interface ChiefStripProps {
@@ -106,15 +112,16 @@ export function AgentColumn({ project, charge, visitor, current, onPick, onClose
   );
 }
 
-/** A work section: its list (none yet), the thing, then its agent column. */
+/** A work section: its list (a `WorkList`), the thing, then its agent
+ * column. Esc opens a folded list, after anything open on the page had it
+ * (a menu, a dialog, a field, the page's own) and before the back stack. */
 export function WorkFrame({ list, agent, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
+  const folded = useListFolded();
+  const on = !!list && !!folded;
+  useBindings([{ ...control("work.list-open"), when: (e) => on && !escapeTaken(e) && !dialogUp(), run: () => openList() }], [on]);
   return (
-    <div class={["k-work", list ? "has-list" : "", cls].filter(Boolean).join(" ")} data-work-frame {...data}>
-      {list && (
-        <div class="k-work-list" data-work-list>
-          {list}
-        </div>
-      )}
+    <div class={["k-work", list ? "has-list" : "", cls].filter(Boolean).join(" ")} data-work-frame data-list={list ? (folded ? "folded" : "open") : undefined} {...data}>
+      {list}
       <div class="k-work-thing" data-work tabIndex={-1}>
         {children}
       </div>

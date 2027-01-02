@@ -556,7 +556,8 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await expect(menu.locator("[data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
   await page.screenshot({ path: info.outputPath("doc-in-pane.png") });
   await page.keyboard.press("Escape");
-  // ⤢: the whole page, its contents and its agent panel back.
+  // ⤢: the whole page, its contents and its agent panel back, once the boards' list (Arugula #2467) folds to its strip as a zoom folds it (#2468).
+  await page.evaluate(() => (window as unknown as { __arugulaListFold: { fold: () => void } }).__arugulaListFold.fold());
   await d.hover();
   await d.locator("[data-pane-max]").click();
   await expect(place).not.toHaveAttribute("data-doc-pane", "");

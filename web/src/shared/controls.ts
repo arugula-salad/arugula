@@ -13,7 +13,7 @@ import { both, type Binding, type Context, type Group, type Os } from "./keys.ts
  * has one), the machine's workspace, the desktop app, a field (any, on any
  * page), or everywhere. A
  * page's key beats an everywhere one; two in one place may not share one. */
-export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app";
+export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app" | "work";
 
 export interface Control {
   label: string;
@@ -89,6 +89,7 @@ export const CONTROLS = {
 
   // A board
   "board.tab": { label: "A tab of the board or the Overview", where: "board", chip: "tabs", keys: both("Digit1", "Digit2", "Digit3", "Digit4"), hint: range("1–4") },
+  "work.list-open": { label: "Open the folded list", where: "work", verb: "back", keys: both("key:escape"), hint: range("esc") },
   "board.pane.back": { label: "Back from a maximised pane", where: "board", verb: "back", group: "panes", keys: both("key:escape"), hint: range("esc") },
   "board.next": { label: "The next row", where: "board", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
   "board.prev": { label: "The row before", where: "board", verb: "prev", keys: both("key:k") },
@@ -151,7 +152,8 @@ export const CONTROLS = {
 
 export type ControlId = keyof typeof CONTROLS;
 
-const contextOf = (w: Where): Context => (w === "everywhere" || w === "field" ? "everywhere" : w === "panel" ? "panel" : "screen");
+// The work frame's keys (its folded list's Esc) come after any page's own.
+const contextOf = (w: Where): Context => (w === "everywhere" || w === "field" || w === "work" ? "everywhere" : w === "panel" ? "panel" : "screen");
 
 /** A binding's id, words, place and keys, as the list has them: the
  * binding adds what it does (`run`, `when`). */
