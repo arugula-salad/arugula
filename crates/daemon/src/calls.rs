@@ -1527,9 +1527,13 @@ async fn run(
                                     };
                                     after = at;
                                     let (to, more) = Watch::answered(&waiting);
-                                    // The talker says whether it said it (`talker.said`).
-                                    if unsaid.relayed(to.unwrap_or(handoff), at) {
-                                        let _ = back.send(Back::Tell(json!({ "type": "talker.say", "text": text, "seq": at })));
+                                    // The talker says whether it said it (`talker.said`),
+                                    // weighed against the hand-off it answers (`for`,
+                                    // Arugula #2358), never a guess from its words.
+                                    let to = to.unwrap_or(handoff);
+                                    if unsaid.relayed(to, at) {
+                                        let say = json!({ "type": "talker.say", "text": text, "seq": at, "for": to });
+                                        let _ = back.send(Back::Tell(say));
                                     }
                                     if !more {
                                         break;
