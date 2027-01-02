@@ -4,12 +4,13 @@
 // `↵` and the window's width fold it, #2468 and #2469), and a click on the
 // strip or Esc opens it again.
 
+import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { ChevronIcon } from "../ui/icons";
 import { Kbd } from "./kbd";
 import { listFolded, onListFold, openList, type FoldReason } from "./list-fold";
 import { Row } from "./row";
-import { needsFirst, type Sibling } from "./siblings";
+import { inGroups, type Sibling } from "./siblings";
 import { Surface } from "./surface";
 import "./kit.css";
 
@@ -50,7 +51,8 @@ export function WorkList({
 } & { [d: `data-${string}`]: unknown }) {
   const folded = useListFolded();
   const body = useRef<HTMLDivElement>(null);
-  const rows = items ? needsFirst(items) : null;
+  const groups = items ? inGroups(items) : null;
+  const rows = groups?.flatMap((g) => g.rows) ?? null;
   const needs = rows?.filter((r) => r.need).length ?? 0;
   // The open one in view, once the rows are there.
   useLayoutEffect(() => {
@@ -84,26 +86,35 @@ export function WorkList({
         )}
         {rows ? <span class="m-meta">{rows.length}</span> : null}
       </div>
-      <div ref={body} class="k-work-list-rows" role="list">
+      <div ref={body} class="k-work-list-rows">
         {rows === null ? (
           <p class="m-meta">Loading…</p>
         ) : rows.length === 0 ? (
           <p class="m-meta">{empty ?? "Nothing here"}</p>
         ) : (
-          rows.map((r) => (
-            <div key={r.key} role="listitem">
-              <Row
-                kind={r.key === current ? "selected" : r.need ? "need" : "plain"}
-                mark={r.mark}
-                label={r.label}
-                title={r.title}
-                meta={r.meta}
-                href={r.href}
-                onClick={(e) => (r.onOpen ? r.onOpen(e) : go(e, r.href))}
-                data-work-row={r.key}
-                data-work-need={r.need || undefined}
-              />
-            </div>
+          groups!.map((g) => (
+            <Fragment key={g.group ?? ""}>
+              {g.group !== undefined && (
+                <p class="k-work-list-group m-meta" data-work-group={g.group}>
+                  {g.group}
+                </p>
+              )}
+              {g.rows.map((r) => (
+                <div key={r.key}>
+                  <Row
+                    kind={r.key === current ? "selected" : r.need ? "need" : "plain"}
+                    mark={r.mark}
+                    label={r.label}
+                    title={r.title}
+                    meta={r.meta}
+                    href={r.href}
+                    onClick={(e) => (r.onOpen ? r.onOpen(e) : go(e, r.href))}
+                    data-work-row={r.key}
+                    data-work-need={r.need || undefined}
+                  />
+                </div>
+              ))}
+            </Fragment>
           ))
         )}
       </div>

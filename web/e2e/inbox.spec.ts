@@ -185,3 +185,28 @@ test("the Inbox says review requests sent to a team aren't listed yet (#1648)", 
   expect(n.y + n.height).toBeLessThanOrEqual(c.y + c.height);
   await page.screenshot({ path: info.outputPath("inbox-place.png") });
 });
+
+test("the asks are the list beside it (Arugula #2467): grouped by project, a click opens one alone in the thing, and closing it shows them all", async ({ page }, info) => {
+  await openInbox(page);
+  const list = page.locator('[data-work-list="open"][data-work-list-of="inbox"]');
+  await expect(list.locator("[data-work-group]").first()).toHaveAttribute("data-work-group", "Arugula");
+  // Yours first in its project, then Jo's, saying whom it's for.
+  await expect(list.locator('[data-work-row="prp_1"]')).toHaveAttribute("data-work-need", "true");
+  await expect(list.locator('[data-work-row="prp_2"]')).toContainText("for Jo");
+  await expect(list.locator('[data-work-row="room:dm_1"]')).toBeVisible();
+  await list.locator('[data-work-row="iss_7:mentioned"] .k-row-line').click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(row(page, "iss_7:mentioned")).toHaveAttribute("data-open", "true");
+  await expect(row(page, "prp_1")).toBeHidden();
+  await expect(group(page, ARUGULA)).toBeHidden();
+  await expect(list.locator('[data-work-row="iss_7:mentioned"]')).toHaveClass(/is-selected/);
+  await page.screenshot({ path: info.outputPath("inbox-list-open.png") });
+  // A teammate's, from the list: its fold opens with it.
+  await list.locator('[data-work-row="prp_2"] .k-row-line').click();
+  await expect(row(page, "prp_2")).toBeVisible();
+  await expect(row(page, "iss_7:mentioned")).toBeHidden();
+  // Closed, all of them again.
+  await row(page, "prp_2").locator("button[aria-expanded]").first().click();
+  await expect(row(page, "prp_1")).toBeVisible();
+  await expect(row(page, "iss_7:mentioned")).toBeVisible();
+});

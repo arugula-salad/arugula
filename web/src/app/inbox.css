@@ -64,3 +64,6 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+
+/* With the asks as the list beside it (Arugula #2467): one open, it alone. */
+.inbox[data-inbox-open] :is(.inbox-project:not(:has([data-open])), [data-need-item]:not([data-open]), [data-inbox-for]:not(:has([data-open])), .inbox-quiet, [data-inbox-group="draft"]) { display: none; }
