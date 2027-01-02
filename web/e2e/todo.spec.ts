@@ -245,10 +245,10 @@ for (const [name, viewport] of [
       await overview(page);
       const todo = await ended(page);
       await say(page, [todo]);
-      // Its row peeks its asker: the ended session.
-      await ovView(page, "Needs you");
+      // Its row peeks its asker, the ended session, in the Inbox's agent column: the Overview's is the chief of staff's alone (Arugula #2475).
+      await page.locator("[data-phone-inbox], [data-rail] [data-open-inbox]").first().click();
+      await expect(page).toHaveURL(/\/inbox$/);
       await row(page, todo.id).locator("button[aria-expanded]").first().click();
-      await ovView(page, "Chief of staff");
       const head = panel(page).locator("[data-panel-head]");
       await expect(head).toHaveAttribute("data-panel-state", "ended");
       await expect(panel(page).locator("[data-panel-ended]")).toHaveText("read-only · session ended 3h ago");
