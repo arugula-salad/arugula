@@ -74,7 +74,7 @@ import { session } from "../platform/session";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { boot } from "./machine-page";
 import { paneOwner, receiptOf, sessionName, yours } from "./needs";
-import { justStarted, LEAD_GRACE_MS, StaffMove, subscribeStarts, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
+import { justStarted, LEAD_GRACE_MS, StaffAuto, StaffMove, subscribeStarts, StaffStart, useStaffGrants, useStaffRestart, useStaffVoice, type WorkspaceOf } from "./panel-staff";
 import type { AppSession } from "./session";
 import { NeedsYou } from "./needs-list";
 
@@ -95,6 +95,8 @@ interface Place {
   hostedIn: (machine: string | undefined) => string | undefined;
   /** A Cloud workspace's, by its machine's id: what wakes its box. */
   workspaceOf: WorkspaceOf;
+  /** First run v2 (Arugula #2450): the chief of staff starts by itself, with no Start. */
+  auto?: boolean;
 }
 
 /** What a tab draws in the frame. */
@@ -295,12 +297,13 @@ export function AgentPanel({ project, above, targets, current, onPick, onClose, 
 }
 
 /** The chief of staff's tab alone, over `fleet`, as the panel's: what the
- * first conversation draws filling the window (Arugula #2451). */
+ * first conversation draws filling the window (Arugula #2451), where it
+ * starts by itself (#2450). */
 export function useChiefTab(project: string, fleet: Fleet, session: AppSession | null) {
   useSubscribe((fn) => fleet.subscribe(fn));
   useSubscribe((fn) => chat.subscribe(fn));
   const hosted = (id: string | undefined) => (id ? session?.daemons.find((d) => d.id === id)?.hosted : undefined);
-  return useChief(true, { fleet, project, hostedIn: (id) => hosted(id)?.project, workspaceOf: hosted });
+  return useChief(true, { fleet, project, hostedIn: (id) => hosted(id)?.project, workspaceOf: hosted, auto: true });
 }
 
 /** A board with no lead, in Agent: why, and the way to one. */
@@ -376,7 +379,7 @@ function TerminalWell({ machine, pane, watch }: { machine: string; pane: number;
 
 /** The chief of staff's tab: its room (Chat), its lead (Agent), or Start. */
 function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: PanelHead; body: ComponentChildren; lede?: ComponentChildren; more: MenuItem[]; agent: AgentTarget | null; start: ComponentChildren } {
-  const { fleet, project, hostedIn, workspaceOf } = place;
+  const { fleet, project, hostedIn, workspaceOf, auto } = place;
   const { projectName } = usePlatformApi();
   const { r, lead, personal, at } = chiefLead(fleet, project, projectName, on);
   const head = chiefHead(at);
@@ -416,7 +419,9 @@ function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: Pan
     // A personal project's home is the reader's own, and needs no team's
     // chat (Arugula #1935): Start, chat on or off.
     const body =
-      chat.on === null ? (
+      auto && personal ? (
+        <StaffAuto project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} />
+      ) : chat.on === null ? (
         <p class="dim">Reaching chat…</p>
       ) : chat.on || personal ? (
         <StaffStart project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} />
@@ -430,8 +435,13 @@ function useChief(on: boolean, place: Place): { room: ChatRoom | null; head: Pan
     : "No session leads this room yet, so what you write waits here. Only you and your agents read it.";
   // The tab's project, as Start's: a personal home room's is "personal",
   // which no grant can be over (Arugula #2419).
+  // First run v2 (#2450): no lead, so it starts by itself; asleep keeps Run it on another machine.
   const move =
-    (at.state === "asleep" || at.state === "none") && r.project ? (
+    auto && at.state === "none" && r.project ? (
+      <div data-ov-staff-lead="none">
+        <StaffAuto project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} waiting={waiting} />
+      </div>
+    ) : (at.state === "asleep" || at.state === "none") && r.project ? (
       <StaffMove key={at.state === "asleep" ? at.machine : ""} project={project} fleet={fleet} hostedIn={hostedIn} workspaceOf={workspaceOf} asleepOn={at.state === "asleep" ? at.machine : undefined} waiting={waiting} />
     ) : null;
   const lede =
