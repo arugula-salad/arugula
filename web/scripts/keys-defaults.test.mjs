@@ -80,3 +80,11 @@ test("the core is Aaron's: j k ↵ esc l a / s ?, ⌘K and the seven g places", 
 test("Look, light/dark and depth have no key by default", () => {
   for (const id of ["look", "look.theme", "look.depth"]) assert.deepEqual(CONTROLS[id].keys, { mac: [], other: [] }, id);
 });
+
+test("`s` is the chief of staff's alone: no board, Doc or workspace key takes it (the agent column's strip, Arugula #2466)", () => {
+  for (const os of ["mac", "other"]) {
+    const on = all.filter(([, c]) => c.keys[os].map(norm).some((k) => k === "key:s" || k.startsWith("key:s ")));
+    assert.deepEqual(on.map(([id]) => id).sort(), ["chat.staff", "panel-staff"], os);
+    assert.ok(on.every(([, c]) => c.verb === "staff"), os);
+  }
+});

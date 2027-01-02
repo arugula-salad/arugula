@@ -122,3 +122,12 @@ test("a stray `g` outside a field still waits 1.5 s, then lets go", () => {
   assert.deepEqual(ran, []);
   off();
 });
+
+test("`s` flips to the chief of staff only outside a field: in a composer or an input it's typed (Arugula #2466)", () => {
+  const { ran, off } = table([{ id: "panel-staff", key: "key:s", context: "panel" }]);
+  assert.equal(press(key("s"), true), false);
+  assert.deepEqual(ran, []);
+  assert.equal(press(key("s"), false), true);
+  assert.deepEqual(ran, ["panel-staff"]);
+  off();
+});
