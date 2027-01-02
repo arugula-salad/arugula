@@ -64,7 +64,10 @@ test("the board on the left, its Needs you over its panes, and its lead in the a
   const main = (await page.locator(".board-desk-main").boundingBox())!;
   const side = (await page.locator(".board-desk-side").boundingBox())!;
   expect(side.x).toBeGreaterThan(main.x + main.width - 1);
-  expect(main.width).toBeGreaterThan(side.width * 1.6);
+  // The project's boards beside it, on the left (Arugula #2467), so the board is wider than its side, not two thirds.
+  const list = (await page.locator('[data-work-list="open"]').boundingBox())!;
+  expect(list.x + list.width).toBeLessThanOrEqual(main.x);
+  expect(main.width).toBeGreaterThan(side.width * 1.4);
   await expect(page.locator("[data-board-aside]")).toHaveCount(0);
   // The crumb climbs: Boards, then the board.
   await expect(page.locator('[data-path="board"]')).toHaveText("Product improvements");

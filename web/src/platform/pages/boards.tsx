@@ -39,6 +39,8 @@ import { Missing } from "./project";
 import { where } from "../where";
 import { NotOnBoard, dropWhere, useTriage } from "./triage";
 import { IdChip } from "../../shared/kit/avatar";
+import { WorkFrame } from "../../shared/kit/work-frame";
+import { WorkList, type Sibling } from "../../shared/kit/work-list";
 
 /** The reads in flight, by project: the bar, the project's home and a page
  * all ask for the same list at once, and share the one request. */
@@ -516,30 +518,67 @@ function NewBoard({ p, done }: { p: PlatformProject; done: () => void }) {
   );
 }
 
+/** The project's open boards' views, as far as they've been read: for how
+ * many of each board's rows want you. */
+function useOpenViews(project: string, on: boolean): BoardView[] | null {
+  const [views, setViews] = useState<BoardView[] | null>(() => boards.keptViews(project) ?? null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    void boards.views(project).then(
+      (v) => live && v && setViews(v),
+      () => {},
+    );
+    return () => void (live = false);
+  }, [project, on]);
+  return views;
+}
+
+/** Beside a board: the project's open boards, the ones with rows that want you first. */
+export function BoardSiblings({ project, board }: { project: string; board: string }) {
+  const list = useBoards(project);
+  const views = useOpenViews(project, list !== null);
+  const tab = list ? boardsTab(list, views) : null;
+  const items: Sibling[] | null = tab
+    ? [...tab.initiatives, ...tab.others].map((i) => ({
+        key: i.board.id,
+        title: i.board.title,
+        href: pathOf({ page: "board", project, board: i.board.id }, names),
+        meta: [i.needs ? `${i.needs} need${i.needs === 1 ? "s" : ""} you` : `${i.board.progress.done}/${i.board.progress.total}`],
+        need: i.needs > 0,
+      }))
+    : null;
+  return <WorkList label="Boards" all={pathOf({ page: "boards", project }, names)} items={items} current={board} empty="No open boards" go={follow} data-work-list-of="boards" />;
+}
+
 /** One board on its own page (Lift 5a): the desk, with the board's Docs as tabs (drawn as the Docs page draws one) and Workers in its ⋯. */
 function BoardDesk({ p, id }: { p: PlatformProject; id: string }) {
+  // The project's boards beside it (Arugula #2467); its lead is in the desk's own column.
+  const phone = usePhone();
   return (
-    <div class="boards-board" data-board-page={id}>
-      <BoardPanel
-        placement="desk"
-        id={id}
-        write={mayWrite(p)}
-        platform={(path) => path}
-        keepInUrl
-        // Each card's sessions on its row: the Sessions page folded into the board (Arugula #1082).
-        cardSessions
-        // A board moved to another project (Arugula #972): the page's address goes to its new one.
-        onProject={(home) => (home !== p.id ? homes.set(id, home) : where.boardRead())}
-        // Closed, reopened, renamed or moved on: the lists of boards and the crumb follow (Arugula #1159).
-        onBoard={() => (boardsChanged(p.id), where.boardRead())}
-        docTab={(doc, more, pane) => <DocPage project={p.id} doc={doc} more={more} pane={pane} />}
-        runTab={(run) => <RunPage project={p.id} run={run} pane />}
-        // A tile's body opens its card's page (#1520).
-        openCard={(issue) => go(pathOf({ page: "issue", project: p.id, issue }, names))}
-        // The swarm is the shell's, on control's page (#466).
-        extra={[{ label: "Workers", external: true, hint: "This board's agents in the swarm", run: () => openTab(`${controlOrigin()}/#swarm=board:${id}`), attrs: { "data-board-workers": "" } }]}
-      />
-    </div>
+    <WorkFrame class="boards-work" ownFocus list={phone ? undefined : <BoardSiblings project={p.id} board={id} />} agent={null}>
+      <div class="boards-board" data-board-page={id}>
+        <BoardPanel
+          placement="desk"
+          id={id}
+          write={mayWrite(p)}
+          platform={(path) => path}
+          keepInUrl
+          // Each card's sessions on its row: the Sessions page folded into the board (Arugula #1082).
+          cardSessions
+          // A board moved to another project (Arugula #972): the page's address goes to its new one.
+          onProject={(home) => (home !== p.id ? homes.set(id, home) : where.boardRead())}
+          // Closed, reopened, renamed or moved on: the lists of boards and the crumb follow (Arugula #1159).
+          onBoard={() => (boardsChanged(p.id), where.boardRead())}
+          docTab={(doc, more, pane) => <DocPage project={p.id} doc={doc} more={more} pane={pane} />}
+          runTab={(run) => <RunPage project={p.id} run={run} pane />}
+          // A tile's body opens its card's page (#1520).
+          openCard={(issue) => go(pathOf({ page: "issue", project: p.id, issue }, names))}
+          // The swarm is the shell's, on control's page (#466).
+          extra={[{ label: "Workers", external: true, hint: "This board's agents in the swarm", run: () => openTab(`${controlOrigin()}/#swarm=board:${id}`), attrs: { "data-board-workers": "" } }]}
+        />
+      </div>
+    </WorkFrame>
   );
 }
 

@@ -41,7 +41,7 @@ import type { PlatformApi } from "../src/shared/platform-api";
 // The daemon's page key on this page's requests, as its own page has.
 await startPageKey();
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
 const realFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.href);
@@ -56,7 +56,8 @@ window.fetch = async (input, init) => {
       ],
       // Or the spec's (`window.__hosted`): on the cloud workspaces' list.
       hosted: (window as unknown as { __hosted?: boolean }).__hosted ?? false,
-    });
+      // Where a Doc's prototype runs, as control says it (`window.__protoOrigin`): none by default.
+    }, 200, (window as unknown as { __protoOrigin?: string }).__protoOrigin ? { "x-arugula-proto": (window as unknown as { __protoOrigin: string }).__protoOrigin } : {});
   // What wants you: three things in Arugula, and one of no project's, as
   // the one Inbox's items (Arugula #1433), or the spec's own
   // (`window.__inbox`); with `project`, that project's alone. The count

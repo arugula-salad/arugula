@@ -914,6 +914,17 @@ a.k-ref:hover {
 .k-work-thing:focus {
   outline: none;
 }
+/* Its list (./work-list.tsx, Arugula #2467): the thing's siblings; folded, the panel's strip. */
+.k-work-list { display: flex; flex-direction: column; box-sizing: border-box; width: 248px; overflow: hidden; }
+.k-work-list.is-folded { width: 36px; }
+.k-work-list-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px 6px; font-weight: 600; }
+.k-work-list-head a { color: inherit; }
+.k-work-list-rows { flex: 1 1 0; min-height: 0; overflow-y: auto; padding: 0 4px 8px; }
+.k-work-list-rows > p { margin: 0; padding: 6px 10px; }
+.k-work-glyph { width: 1em; color: var(--ink-dim); text-align: center; }
+.k-work-list .k-row-kind { width: auto; }
+.k-work-strip { display: flex; flex-direction: column; align-items: center; gap: 8px; height: 100%; padding: 12px 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--section); color: var(--ink-dim); cursor: pointer; }
+.k-work-strip:hover { color: var(--ink); }
 .k-agent-col {
   display: flex;
   flex-direction: column;
@@ -1196,6 +1207,12 @@ a.k-ref:hover {
   .k-agent-col > .k-panel-col {
     flex: none;
   }
+  /* Open, the list over the thing, a few rows high; folded, its strip
+     beside the thing in the thing's own row, the rest under both. */
+  .k-work-list:not(.is-folded) { width: auto; max-height: 240px; }
+  .k-work-list-rows { flex: 0 1 auto; }
+  .k-work.has-list[data-list="folded"] { grid-template-columns: 36px minmax(0, 1fr); }
+  .k-work.has-list[data-list="folded"] > :not(.k-work-list, .k-work-thing) { grid-column: 1 / -1; }
 }
 .k-tabs,
 .k-tabs-list {

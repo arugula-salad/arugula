@@ -556,13 +556,19 @@ test("a Doc beside the board at 1440 is its reading view: no margin, contents or
   await expect(menu.locator("[data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
   await page.screenshot({ path: info.outputPath("doc-in-pane.png") });
   await page.keyboard.press("Escape");
-  // ⤢: the whole page, its contents and its agent panel back.
+  // ⤢: the whole page, its contents and its agent panel back. Beside the
+  // board's desk its column is under the rail's room (Arugula #2467), so its
+  // contents are in its ⋯, with the page's title size; the boards' list
+  // folds to its strip as a zoom folds it (#2468).
+  await page.evaluate(() => (window as unknown as { __arugulaListFold: { fold: () => void } }).__arugulaListFold.fold());
   await d.hover();
   await d.locator("[data-pane-max]").click();
   await expect(place).not.toHaveAttribute("data-doc-pane", "");
-  await expect(d.locator("[data-doc-toc]")).toBeVisible();
   await expect(d.locator("[data-panel-col]")).toHaveCount(1);
   expect(await size(d)).toBeGreaterThan(display);
+  await expect(d.locator("[data-toc-away]")).toHaveCount(1);
+  await d.locator("[data-doc-more]").click();
+  await expect(page.locator("[role=menu] [data-doc-toc-go]")).toHaveText(["Flat by default", "One frame"]);
 });
 
 test("+ Pane is Open anything, the board's own first in each kind, and says where the pane goes: below the board, or a tab of its own (#1589, #1602)", async ({ page }, info) => {

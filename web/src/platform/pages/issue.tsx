@@ -38,10 +38,14 @@ import { mayWrite, membersOf, useIssuesOn } from "./issues";
 import { answerItem, memberName, useProjectInbox } from "../inbox";
 import { session } from "../session";
 import { Missing } from "./project";
+import { CardSiblings, IssueSiblings } from "./work-lists";
+import { WorkList } from "../../shared/kit/work-list";
+import { usePhone } from "../../shared/ui/hooks";
 
 export function IssuePage({ project, issue, msg, thread }: { project: string; issue: string; msg?: number; thread?: number }) {
   const on = useIssuesOn(project);
   const card = useCard(project, issue);
+  const phone = usePhone();
   if ("show" in on) return on.show;
   const p = on.p;
   const list = pathOf({ page: "issues", project: p.id }, names);
@@ -53,8 +57,10 @@ export function IssuePage({ project, issue, msg, thread }: { project: string; is
   );
   // A card (an issue on a board) has its worker in front (#1520); a plain issue, the chief of staff.
   const worker = card ? workerOf(card.row, card.view.board.id) : null;
+  // Beside a card, its board's cards; beside a plain issue, the project's open issues (Arugula #2467); until the boards are read, it isn't known which.
+  const beside = phone ? undefined : card ? <CardSiblings view={card.view} issue={issue} /> : card === null ? <IssueSiblings project={p.id} issue={issue} /> : <WorkList label="Cards" items={null} go={follow} />;
   return (
-    <WorkFrame class="issue-place" data-card-place={card ? issue : undefined} agent={<AgentColumn project={p.id} charge={worker} />}>
+    <WorkFrame class="issue-place" data-card-place={card ? issue : undefined} list={beside} agent={<AgentColumn project={p.id} charge={worker} />}>
       {view}
     </WorkFrame>
   );
@@ -70,9 +76,9 @@ interface Card {
   again: () => void;
 }
 
-/** The issue's row on one of the project's open boards, read with the rest of them (`boards.views`): again when its board changes. Null on no board. */
-function useCard(project: string, issue: string): Card | null {
-  const [card, setCard] = useState<Omit<Card, "again"> | null>(null);
+/** The issue's row on one of the project's open boards, read with the rest of them (`boards.views`): again when its board changes. Null on no board, undefined until they're read. */
+function useCard(project: string, issue: string): Card | null | undefined {
+  const [card, setCard] = useState<Omit<Card, "again"> | null | undefined>(undefined);
   const [tick, setTick] = useState(0);
   const again = () => setTick((n) => n + 1);
   useEffect(() => {
@@ -96,7 +102,7 @@ function useCard(project: string, issue: string): Card | null {
   useEffect(() => {
     if (card) where.issueOn(issue, { board: card.view.board.id, title: card.view.board.title });
   }, [issue, card?.view.board.id, card?.view.board.title]);
-  return card && { ...card, again };
+  return card ? { ...card, again } : card;
 }
 
 function Prop({ name, children, data }: { name: string; children: preact.ComponentChildren; data: string }) {

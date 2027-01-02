@@ -25,19 +25,6 @@
 }
 
 
-/* One control height on the list pages, the button set's (UI audit #163,
-   #164): filters, the open/closed toggle and the search box beside
-   Export and New issue. */
-.issues-filter {
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--section);
-  color: var(--ink);
-  white-space: nowrap;
-}
-
 .issues-states {
   display: flex;
 }

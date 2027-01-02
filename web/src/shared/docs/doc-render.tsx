@@ -370,6 +370,10 @@ function PrototypeDoc({ id, s, proto, share, titleView, docKey, foot }: { id: Pa
     const watch = new ResizeObserver(size);
     watch.observe(box);
     watch.observe(head.current);
+    // Stacked under a list that fills in after it (a work section's, Arugula
+    // #2467), the Doc moves down without changing size: the frame around it grows.
+    const frame = box.closest("[data-work-frame]");
+    if (frame) watch.observe(frame);
     return () => watch.disconnect();
   }, []);
   return (

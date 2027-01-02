@@ -35,8 +35,9 @@ import "./doc-comments.css";
 const BLOCKS = "p, li, blockquote, pre, td, th, h3, h4, h5, h6, dd, dt";
 /** What a click on isn't a comment's: the Doc's own controls and frames. */
 const NOT_TEXT = "a, button, input, textarea, select, label, summary, iframe, svg, canvas, [role=tab], [data-doc-proto]";
-/** Under this the page has no room for a margin. */
-const NARROW = 720;
+/** Under this the page has no room for a margin (236) beside a paper of at
+ * least 68 characters (Arugula #2467). */
+const NARROW = 758;
 /** The least room between two comments in the margin. */
 const GAP = 8;
 

@@ -3371,28 +3371,6 @@ button.agent-image {
   font-weight: 400;
 }
 
-/* #326: a machine's join and the device that came to approve it, side by
- * side, approved together. */
-.control-both {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-  gap: 10px;
-  margin: 8px 0;
-}
-
-.control-both-card {
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.control-both-kind {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
 /* What a screen isn't for, and where that is (#326). */
 .control-aside {
   margin-top: 14px;
@@ -8199,16 +8177,6 @@ button.thread-quote:hover {
     --card-tint: oklch(from var(--c) 0.955 min(calc(c * 0.4), 0.05) h);
   }
 }
-
-.control-older {
-  margin: 8px 0;
-}
-
-.control-older summary {
-  cursor: pointer;
-  color: var(--ink-dim);
-}
-
 
 .prompt-backdrop:has(.agent-dialog) { padding-top: 16px; }
 .prompt.agent-dialog { box-sizing: border-box; max-height: calc(var(--app-height, 100dvh) - 32px); overflow-y: auto; }

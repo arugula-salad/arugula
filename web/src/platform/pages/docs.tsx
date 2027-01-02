@@ -29,7 +29,7 @@ import { usePlatformApi } from "../../shared/platform-api";
 import { placeLayouts, seenTab } from "../../shared/place-layout";
 import { reloadInbox, useProjectInbox } from "../inbox";
 import { BlockLoading, EmptyLine, EmptyState } from "../../shared/ui/block-states";
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { BoardOfDoc, ChatAgent, ProjectDoc, ProjectDocTrash, ProjectDocTrashed, ProjectDocView } from "../../shared/proto";
 import { chat } from "../../shared/chat-store";
 import { DocError, projectDocs } from "../../shared/docs/store";
@@ -37,7 +37,8 @@ import { TITLE_MAX, titleRefusal } from "../../shared/docs/doc-title.ts";
 import { boards } from "../../shared/boards/store";
 import { onBoardWords } from "../../shared/boards/text";
 import { makerLabel } from "../../shared/issues/text";
-import { useMedia, useSubscribe } from "../../shared/ui/hooks";
+import { useMedia, usePhone, useSubscribe } from "../../shared/ui/hooks";
+import { DocSiblings } from "./work-lists";
 import { Modal } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
 import { DocBlock } from "../../shared/docs/doc-render";
@@ -367,7 +368,28 @@ function useSeenDoc(project: string, doc: string, on: boolean) {
   }, [doc, waiting.map((i) => i.id).join()]);
 }
 
-export function DocPage({ project, doc, more, pane }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean }) {
+/** The least width of a Doc's column that keeps its contents' rail (230)
+ * beside it, with room for the comments' margin and a paper of at least 68
+ * characters too (Arugula #2467): under it, the rail goes in the ⋯, and the
+ * margin comes first. */
+const TOC_ROOM = 1036;
+
+/** Whether `el` is narrower than `px`, as it's resized; false with none. */
+function useNarrowerThan(el: HTMLElement | null, px: number): boolean {
+  const [narrower, setNarrower] = useState(false);
+  useLayoutEffect(() => {
+    if (!el) return setNarrower(false);
+    const read = () => setNarrower(el.getBoundingClientRect().width < px);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [el, px]);
+  return narrower;
+}
+
+/** `listed`: on its own page, the project's Docs beside it (Arugula #2467); not in a board's or the Overview's pane, maximised or not. */
+export function DocPage({ project, doc, more, pane, listed }: { project: string; doc: string; more?: MenuItem[]; pane?: boolean; listed?: boolean }) {
   useSubscribe((fn) => session.subscribe(fn));
   // Chat says when the Doc's thread's object changed.
   useSubscribe((fn) => chat.subscribe(fn));
@@ -440,7 +462,14 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const images = useProjectImages(project, doc);
   const reader = useRef<HTMLElement>(null);
   // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
-  const narrow = useMedia("(max-width: 1100px)");
+  // A phone has its own way between Docs: no list beside it.
+  const phone = usePhone();
+  // And where the Doc's own column is too narrow for the rail beside a
+  // readable page (the Docs' list and the agent column beside it, Arugula
+  // #2467): its paper keeps at least 68 characters, whatever the window.
+  const [workEl, setWorkEl] = useState<HTMLElement | null>(null);
+  const cramped = useNarrowerThan(pane ? null : workEl, TOC_ROOM);
+  const narrow = useMedia("(max-width: 1100px)") || cramped;
   const { NeedsYou } = usePlatformApi();
   useSeenDoc(project, doc, !pane);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
@@ -477,7 +506,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;
   const work = (
-    <div class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined}>
+    <div ref={setWorkEl} class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined} data-toc-away={narrow && !pane ? "" : undefined}>
       <section class="project-doc" ref={reader}>
         {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in. */}
         {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
@@ -505,7 +534,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
         {view && !pane && <PublicLinkBar project={project} view={view} reload={again} />}
         {view && writer && !pane && <DocWriter project={project} view={view} wrote={show} />}
       </section>
-      {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
+      {view && !pane && !narrow && <DocToc sections={sections} reader={reader} linked={linked} />}
     </div>
   );
   const data = { "data-doc-page": doc, "data-writer": view ? String(writer) : undefined };
@@ -517,7 +546,7 @@ export function DocPage({ project, doc, more, pane }: { project: string; doc: st
       </div>
     );
   return (
-    <WorkFrame class="doc-place" {...data} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
+    <WorkFrame class="doc-place" {...data} list={phone || !listed ? undefined : <DocSiblings project={project} doc={doc} />} agent={<AgentColumn project={project} charge={author} current={tab?.doc === doc ? tab.key : undefined} onPick={(key) => setTab({ doc, key })} folded />}>
       {work}
     </WorkFrame>
   );
