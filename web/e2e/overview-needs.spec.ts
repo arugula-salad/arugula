@@ -1,10 +1,10 @@
 // The Overview's Needs you (Lift 4, #1480), this project's slice of the
-// Inbox, as kit NeedRows in the right third: a row expands in place and
+// Inbox, as kit NeedRows, the canvas's first panel (Arugula #2475): a row expands in place and
 // answers there (a pane's permission or gate on its machine, an approval and a
 // to-do through the Inbox), then shows a receipt for a few seconds and leaves (#1827); a teammate's asks fold
 // into "N asks for Jo"; To do follows the asks, its how in a well and a note;
 // alerts aren't here; the keys j k e y x D n ↵ move, expand, answer and
-// open; moving to a pane's ask peeks its session in the panel. A question
+// open; the panel stays the chief of staff's alone. A question
 // with options takes your own words too, through "Something else…" (#2048).
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -531,7 +531,7 @@ test.describe("on a computer", () => {
     await expect(r).toContainText(/Done by you .* · swapped to PETG/);
   });
 
-  test("the keys: j and k move and open, a answers, Enter opens it where it is (e and n are unbound, #1534)", async ({ page }) => {
+  test("the keys: j and k move and open, n is the next ask (Arugula #2475), a answers, Enter opens it where it is (e is unbound, #1534)", async ({ page }) => {
     await overview(page);
     const second = item("prp_close", "approval", "Close two sessions?", { answer: { via: "card", options: ["Approve", "Deny"] }, since: Date.now() - 3 * 60_000 });
     await say(page, [APPROVAL, second, TODO]);
@@ -541,9 +541,12 @@ test.describe("on a computer", () => {
     await page.keyboard.press("j");
     await expect(row(page, APPROVAL.id)).toHaveAttribute("data-selected", "true");
     await expect(row(page, APPROVAL.id).locator("button[aria-expanded]").first()).toHaveAttribute("aria-expanded", "true");
-    // e and n do nothing by default; j moves on, k back.
+    // e does nothing by default; n is the next ask; j moves on, k back.
     await page.keyboard.press("e");
+    await expect(row(page, APPROVAL.id)).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("n");
+    await expect(row(page, second.id)).toHaveAttribute("data-selected", "true");
+    await page.keyboard.press("k");
     await expect(row(page, APPROVAL.id)).toHaveAttribute("data-selected", "true");
     await page.keyboard.press("j");
     await expect(row(page, second.id)).toHaveAttribute("data-selected", "true");
@@ -655,14 +658,15 @@ test.describe("on a computer", () => {
     }
   });
 
-  test("moving to a pane's ask peeks its session in the panel", async ({ page }) => {
+  test("moving to a pane's ask leaves the chief of staff alone in the panel: the column is its own (Arugula #2475)", async ({ page }) => {
     const { term, agent } = await overview(page);
     const host = await page.evaluate((t) => (window as unknown as { __app: { fleet: { panes: { id: number; host: string }[] } } }).__app.fleet.panes.find((p) => p.id === t)!.host, term);
     // The agent's block on #12 asks (as the Inbox says).
     await say(page, [{ ...paneItem(host, agent), title: "Which colour?" }]);
     await row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first().click();
-    await expect(page.locator('[data-kit=panel] [data-tab^="agent:"]')).toHaveAttribute("aria-selected", "true");
-    await expect(page.locator("[data-kit=panel] [data-panel-terminal]")).toBeVisible({ timeout: 20_000 });
+    await expect(row(page, `${host}.${agent}:1`).locator("button[aria-expanded]").first()).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator('[data-kit=panel] [data-tab^="agent:"]')).toHaveCount(0);
+    await expect(page.locator("[data-kit=panel] [data-tab]")).toHaveCount(1);
   });
 });
 

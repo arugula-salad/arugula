@@ -130,12 +130,12 @@ for (const size of PHONES)
 test.describe("a desktop at 1440×900", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("unchanged: the tabs over the panes, Needs you and the panel beside them, no phone views", async ({ page }, info) => {
+  test("the canvas: no tabs, Needs you on it and the chief of staff alone beside it, no phone views (Arugula #2475)", async ({ page }, info) => {
     await open(page);
-    await expect(page.locator("[data-ov-tabs] [role=tab]")).toHaveCount(1 + PLACED.length);
-    await expect(page.locator("[data-ov-tabs] [role=tab]").first()).toHaveText("Overview1");
+    await expect(page.locator("[data-ov-tabs], [data-place-tabs]")).toHaveCount(0);
     await expect(page.locator("[data-ov-views]")).toHaveCount(0);
-    await expect(page.locator("[data-ov-side] [data-need-item=fy_standup]")).toBeVisible();
+    await expect(page.locator("[data-ov-main] [data-need-item=fy_standup]")).toBeVisible();
+    await expect(page.locator("[data-ov-side] [data-needs-list]")).toHaveCount(0);
     await expect(page.locator("[data-ov-side] [data-kit=panel]")).toBeVisible();
     await expect(page.locator('[data-ov-default="boards"]')).toBeVisible();
     expect(Math.round((await page.locator("[data-ov-side]").boundingBox())!.width)).toBe(420);

@@ -18,7 +18,10 @@
 // the row, and peek its asker where the screen has a panel), `e` expands,
 // `a` `x` answer, `D` is a to-do's Done (in the open row, focused: #1593),
 // `n` the next thing that needs you, `↵` opens it where it lives (through
-// the back stack: `esc` comes back).
+// the back stack: `esc` comes back). On the Overview's canvas (`below`,
+// Arugula #2475) `j` past the last row goes on into what's under the list
+// (its boards), `k` from the top of those comes back up, and `n` is the
+// next ask (work.need's key, as in a work section).
 
 import type { ComponentChildren, JSX } from "preact";
 import { useContext, useEffect, useRef, useState } from "preact/hooks";
@@ -367,6 +370,20 @@ export const opens = (i: InboxItem) => !!whereOf(i);
 export interface Tabbed {
   n: number;
   go: () => void;
+  /** What its row's kind says, where the page shows no numbered tabs (the Overview, Arugula #2475); default `tab N`. */
+  word?: string;
+}
+
+/** What's under the list on the Overview's canvas (Arugula #2475): its
+ * boards, which `j` goes on into past the last row, and `k` comes back up
+ * from. */
+export interface Below {
+  /** Focus is down there now: the list's `j` `k` are its. */
+  on: () => boolean;
+  /** Focus is on its first row: `k` comes back up into the list. */
+  atTop: () => boolean;
+  /** Go down into it; whether there was anything to go to. */
+  enter: () => boolean;
 }
 
 /** How long an answered row shows its ✓ before it leaves the list. */
@@ -376,7 +393,7 @@ const RECEIPT_MS = 3000;
  * told of the row the keys move to; `goes`, the footer shows `↵`'s chip
  * (where going there is the point: the Inbox). Give `order` the rows as
  * they're drawn, every render. */
-export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined }) {
+export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, refOf, below }: { me: string | null | undefined; fleet: Fleet | null; toast: (text: string) => void; peek?: (i: InboxItem) => void; goes?: boolean; tabOf?: (i: InboxItem) => Tabbed | null; keyed?: boolean; refOf?: (i: InboxItem) => string | undefined; below?: Below }) {
   const api = usePlatformApi();
   const here = useContext(ReviewHere);
   // Answered rows stay where they were, as receipts, for a few seconds, then leave (Arugula #1827).
@@ -421,13 +438,16 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     // Focused, so its answer's keys are pressed in it, not wherever focus was left:
     // at once, so a quick `j a` answers it (#1593's rule reads focus), and again
     // once it has drawn open, in case the row was drawn anew.
-    const focus = () => {
+    const focus = (again: boolean) => {
+      // Again, only where focus stayed in a list of needs: a quick `j` may already have gone on (into the Overview's boards).
+      const at = document.activeElement;
+      if (again && at && at !== document.body && !at.closest("[data-need-item]")) return;
       const el = document.querySelector(`[data-need-item="${CSS.escape(i.id)}"]`);
       el?.scrollIntoView({ block: "nearest" });
       el?.querySelector<HTMLElement>(":scope > .k-row-line")?.focus({ preventScroll: true });
     };
-    focus();
-    requestAnimationFrame(focus);
+    focus(false);
+    requestAnimationFrame(() => focus(true));
   };
 
   async function answer(i: InboxItem, a: Answering, o: NeedOption, note?: string) {
@@ -488,8 +508,8 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   }
 
   // The keys read the list as it is now.
-  const now = useRef({ rows: [] as InboxItem[], selected, open, receipts, peek, tabOf });
-  now.current = { ...now.current, selected, open, receipts, peek, tabOf };
+  const now = useRef({ rows: [] as InboxItem[], selected, open, receipts, peek, tabOf, below });
+  now.current = { ...now.current, selected, open, receipts, peek, tabOf, below };
   /** Open it: a tab an agent put it in, on this page (Lift 9), else where it is. */
   const goTo = (i: InboxItem) => {
     const t = now.current.tabOf?.(i);
@@ -509,13 +529,23 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
   const press = (n: number) => answerable()?.querySelector<HTMLButtonElement>(`[data-answer="${n}"]`)?.click();
   const step = (by: number) => {
     const r = now.current.rows;
-    if (!r.length) return;
     const i = at();
+    // Past the last row, on into what's under the list.
+    if (by > 0 && (!r.length || i === r.length - 1) && now.current.below?.enter()) return;
+    if (!r.length) return;
     pick(r[i === -1 ? (by > 0 ? 0 : r.length - 1) : Math.min(r.length - 1, Math.max(0, i + by))]);
   };
+  const under = () => !!now.current.below?.on();
+  /** The next ask that decides something, after the one the keys are on. */
+  const nextAsk = () => {
+    const r = now.current.rows.filter((i) => decides(i) && !forTeammate(i, me) && !now.current.receipts.has(i.id));
+    const i = r.findIndex((x) => x.id === now.current.selected);
+    pick(r[(i + 1) % Math.max(1, r.length)]);
+  };
   const keys: Binding[] = [
-    { ...control("needs-down"), run: () => step(1) },
-    { ...control("needs-up"), run: () => step(-1) },
+    { ...control("needs-down"), when: () => !under(), run: () => step(1) },
+    // From the top of what's under the list, back up to its last row.
+    { ...control("needs-up"), when: () => !under() || now.current.below!.atTop(), run: () => (under() ? pick(now.current.rows.at(-1)) : step(-1)) },
     {
       ...control("needs-expand"),
       when: () => !!now.current.selected,
@@ -524,14 +554,9 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     { ...control("needs-yes"), when: () => !!answerable(), run: () => press(0) },
     { ...control("needs-no"), when: () => !!answerable(), run: () => press(1) },
     { ...control("needs-done"), when: () => find(now.current.selected)?.kind === "todo" && !!answerable(), run: () => press(0) },
-    {
-      ...control("needs-next"),
-      run: () => {
-        const r = now.current.rows.filter((i) => decides(i) && !forTeammate(i, me) && !now.current.receipts.has(i.id));
-        const i = r.findIndex((x) => x.id === now.current.selected);
-        pick(r[(i + 1) % Math.max(1, r.length)]);
-      },
-    },
+    { ...control("needs-next"), run: nextAsk },
+    // The canvas's `n`, as a work section's (P9).
+    ...(below ? [{ ...control("work.need"), chip: "next ask", run: nextAsk }] : []),
     {
       ...control("needs-open"),
       ...(goes ? {} : { chip: undefined }),
@@ -590,7 +615,7 @@ export function useNeeds({ me, fleet, toast, peek, goes, tabOf, keyed = true, re
     const tab = tabOf?.(i);
     // A guided session's card says its summary and rows in its body, and
     // answers there: no lines above it, and no kind's default answers.
-    const need = guided ? { ...drawn, kind: "findings", lines: [], why: undefined } : tab ? { ...drawn, kind: `tab ${tab.n}` } : drawn;
+    const need = guided ? { ...drawn, kind: "findings", lines: [], why: undefined } : tab ? { ...drawn, kind: tab.word ?? `tab ${tab.n}` } : drawn;
     const from = i.from.name ?? i.from.agent;
     const review = !tab && reviews(i) && api.openForge;
     return (

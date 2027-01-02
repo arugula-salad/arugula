@@ -4,8 +4,10 @@
 // you, those moving, the open ones with nothing moving (never folded), and
 // those closed this week, dimmed, with the questions still open on them.
 // A row says its lead, its phases, done of total, what's going on now and
-// when it last moved; its chevron, or Enter or Space on the row, opens its goal,
-// phases and live items in place. Beside an opened pane (`compact`) a row
+// when it last moved; its chevron, or Space on the row, opens its goal,
+// phases and live items in place. On the canvas (Arugula #2475) `j` `k`
+// come down into the rows from Needs you (`boardsBelow`) and move along
+// them, and `↵` on a row opens its board, whose Esc comes back. Beside an opened pane (`compact`) a row
 // drops its lead and phases. A board's done count going up wins its row,
 // and its bar grows and the count rolls in (kit/news.ts); reaching all of it
 // wins its title and bar (kit/win.ts). A working board's bar has a sheen.
@@ -21,7 +23,10 @@ import { win } from "../shared/kit/win";
 import { ChevronIcon, IconButton, StarIcon } from "../shared/ui/icons";
 import { ago, day } from "../shared/time";
 import { STATE_WORD, type OvBoard, type OvCard } from "../shell/fleet-overview";
-import { follow, pathOf } from "../platform/router";
+import { follow, go, pathOf } from "../platform/router";
+import { control } from "../shared/controls";
+import { useBindings } from "../shared/keys";
+import type { Below } from "./needs";
 import { names } from "../platform/links";
 import { IdChip } from "../shared/kit/avatar";
 
@@ -34,6 +39,24 @@ export interface ClosedBoard {
   total: number;
   asks: { count: number; who: string } | null;
 }
+
+/** The rows the keys move along: every board's, open or closed. */
+const ROWS = "[data-ov-ledger] .ov-row[tabindex]";
+const rows = () => [...document.querySelectorAll<HTMLElement>(ROWS)];
+/** The row focus is in (on it, or on its pin or chevron). */
+const rowAt = () => (document.activeElement?.closest?.(ROWS) as HTMLElement | null) ?? null;
+const focusRow = (r: HTMLElement | undefined) => {
+  r?.focus();
+  r?.scrollIntoView({ block: "nearest" });
+  return !!r;
+};
+
+/** The ledger under Needs you on the canvas (Arugula #2475): `j` past the last ask comes down into it, `k` from its first row goes back up. */
+export const boardsBelow: Below = {
+  on: () => !!rowAt(),
+  atTop: () => !!rowAt() && rowAt() === rows()[0],
+  enter: () => focusRow(rows()[0]),
+};
 
 /** How long a closed board stays in Boards. */
 export const CLOSED_FOR_MS = 7 * 24 * 3600_000;
@@ -203,6 +226,25 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
   const pinnedClosed = closed.filter((c) => isPinned(c.id));
   const closedFree = closed.filter((c) => !isPinned(c.id)).sort((a, b) => b.closedAt - a.closedAt);
   useBoardWins(boards);
+  // Along the rows, and into a board: Needs you's `j` `k` while focus isn't here.
+  const along = (by: number) => {
+    const all = rows();
+    const at = all.indexOf(rowAt()!);
+    focusRow(all[Math.max(0, Math.min(all.length - 1, at + by))]);
+  };
+  useBindings(
+    [
+      { ...control("ov.board-next"), when: () => !!rowAt(), run: () => along(1) },
+      { ...control("ov.board-prev"), when: () => !!rowAt() && rowAt() !== rows()[0], run: () => along(-1) },
+      {
+        ...control("ov.board-open"),
+        // On the row itself: its link and buttons take Enter as theirs.
+        when: () => !!document.activeElement?.matches(ROWS),
+        run: () => go(pathOf({ page: "board", project, board: (document.activeElement as HTMLElement).dataset.ovBoard! }, names)),
+      },
+    ],
+    [project],
+  );
 
   // Without pins the cell stays, so the columns line up.
   const pinButton = (id: string, title: string) =>
@@ -230,8 +272,8 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
         tabIndex={0}
         aria-expanded={expanded}
         onKeyDown={(e) => {
-          // Enter or Space on the row itself (not its link or buttons) opens it; no key of the Overview's own (#1534).
-          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+          // Space on the row itself (not its link or buttons) opens it in place; Enter opens its board (ov.board-open).
+          if (e.target !== e.currentTarget || e.key !== " ") return;
           e.preventDefault();
           toggle(b.id);
         }}
@@ -270,7 +312,7 @@ export function BoardsLedger({ project, boards, closed, pinned, pin, markOf, bus
   const closedRow = (c: ClosedBoard) => {
     const to = pathOf({ page: "board", project, board: c.id }, names);
     return (
-      <div key={c.id} role="listitem" class="ov-row" data-ov-board={c.id} data-closed>
+      <div key={c.id} role="listitem" class="ov-row" data-ov-board={c.id} data-closed tabIndex={0}>
         <div class="ov-row-line">
           {pinButton(c.id, c.title)}
           <a class="ov-board-title" href={to} onClick={(e) => follow(e, to)} data-ov-board-title>

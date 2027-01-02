@@ -72,7 +72,7 @@ test("a board closed this week keeps a dimmed row with its open questions; one c
   await expect(row(page, OLD)).toHaveCount(0);
 });
 
-test("a row opens in place to its goal and phases, by its chevron or Enter or Space on the row, never e, and axe passes the ledger", async ({ page }) => {
+test("a row opens in place to its goal and phases, by its chevron or Space on the row, never e, and axe passes the ledger; Enter opens its board (Arugula #2475)", async ({ page }) => {
   await fakeLayouts(page, PLACE);
   await overview(page);
   const launch = row(page, B);
@@ -81,15 +81,19 @@ test("a row opens in place to its goal and phases, by its chevron or Enter or Sp
   await expect(launch.locator("[data-ov-board-more]")).toContainText("No goal written.");
   await expect(launch.locator("[data-ov-expand]")).toHaveAttribute("aria-expanded", "true");
   await launch.focus();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press(" ");
   await expect(launch.locator("[data-ov-board-more]")).toHaveCount(0);
   await page.keyboard.press(" ");
   await expect(launch.locator("[data-ov-board-more]")).toBeVisible();
-  await page.keyboard.press("Enter");
+  await page.keyboard.press(" ");
   await page.keyboard.press("e");
   await expect(launch.locator("[data-ov-board-more]")).toHaveCount(0);
   const r = await new AxeBuilder({ page }).include("[data-ov-ledger]").analyze();
   expect(r.violations).toEqual([]);
+  // Enter on the row: its board, on its page.
+  await launch.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/boards?/${B}`));
 });
 
 // An opened row (#1720): its goal clamped to two lines without its Doc id,

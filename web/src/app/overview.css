@@ -1,13 +1,11 @@
-/* The project's Overview (./overview.tsx, Lifts 4 and 9): the work, and the
-   agent panel's column beside it, as wide as the panel (the kit's Panel: 420
-   by default), a quarter while panes are open beside tab 1. The left is a
-   section: the tabs, then tab 1's title line over its panes, Boards as cards
-   (the quiet ones folded into one; a list while panes are open) and the
-   Running line. The right holds Needs you, To do and a teammate's asks
-   (./overview-needs.tsx) over the panel, which reaches the window's foot.
-   On a narrow window or a phone, one column: Needs you, then the rest, the
-   panel at its own height. Kit parts draw the surfaces, rows, tabs, panes
-   and the panel; this lays them out. */
+/* The project's Overview (./overview.tsx, Lifts 4 and 9; One layout,
+   Arugula #2475): the chief of staff's canvas, and its conversation beside
+   it, 420 px, alone. The canvas is a section: the title line, Needs you,
+   tab 1's panes (Boards as a ledger, Your work, what the chief of staff
+   opened beside them) and the Running line; the keybar runs under both.
+   On a narrow window or a phone, one column, the panel at its own height.
+   Kit parts draw the surfaces, rows, panes and the panel; this lays them
+   out. */
 
 .ov {
   display: grid;
@@ -299,7 +297,7 @@
   color: var(--ink-faint);
 }
 
-/* The right: Needs you over the panel, held in the window. */
+/* The right: the chief of staff's conversation, held in the window. */
 .ov-side {
   min-width: 0;
 }
@@ -307,7 +305,7 @@
    reaches its foot, the work scrolls on its own if it's longer, and the
    page doesn't scroll. */
 @media (min-width: 1001px) {
-  /* The Overview's panel keeps its own width (Arugula #2465: its shape is #2475's). */
+  /* The chief of staff's column keeps today's panel width, at any window (P10: the Overview's own shape). */
   .ov-side > .k-panel-col {
     width: 420px;
   }
@@ -316,8 +314,10 @@
   .ov:not(.phone) > .ov-side {
     height: 100%;
   }
+  /* The column never narrows for what opens on the canvas beside Boards. */
   .ov:not(.phone) {
-    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) 420px;
+    grid-template-rows: minmax(0, 1fr) auto;
   }
   /* The page's own section is no frame around it (#1588): the work's
      section and the panel are the page's, on the board's and the card's
@@ -336,15 +336,29 @@
 .ov-main:focus {
   outline: 0;
 }
-/* The tabs, then "↺ N closed overnight" (the next-morning tidy) at the strip's end. */
-.ov-tabs {
+/* A tab the chief of staff placed, shown on the canvas: the way back, its name and its ×. */
+.ov-tab-back {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
 }
-.ov-overnight {
-  margin-left: auto;
-  white-space: nowrap;
+.ov-tab-back > .link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink-dim);
+}
+.ov .ov-tab-back > h2 {
+  flex: 1;
+  margin: 0;
+  font: 600 var(--text-body) var(--font-title);
+  letter-spacing: normal;
+  color: var(--ink);
+}
+/* The keybar, under the canvas and the column both. */
+.ov > .k-foot {
+  grid-column: 1 / -1;
+  margin-top: calc(-1 * var(--gap) / 2);
 }
 /* The empty space's invitation: what the chief of staff can put here, as asks. */
 .ov-invite {
