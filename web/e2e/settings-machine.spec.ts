@@ -60,12 +60,8 @@ async function open(page: Page, path: string, renames: boolean) {
 const row = (page: Page, id: string) => page.locator(`[data-settings-row="${id}"]`);
 /** A row's line: a click opens it, or closes it where it's open. */
 const line = (page: Page, id: string) => row(page, id).locator(":scope > button[aria-expanded]");
-/** Another section, with one open: from the list of its sections beside it (Arugula #2467), where the rest of the rows are hidden; at a stacked window's width (the suite's 1000) the list is its strip, opened first. */
-async function pick(page: Page, id: string) {
-  const strip = page.locator('[data-work-list-of="settings"] [data-work-strip]');
-  if (await strip.isVisible()) await strip.click();
-  await page.locator(`[data-work-list-of="settings"] [data-work-row="${id}"] > .k-row-line`).click();
-}
+/** Another section, with one open: from the list of its sections beside it (Arugula #2467), where the rest of the rows are hidden. */
+const pick = (page: Page, id: string) => page.locator(`[data-work-list-of="settings"] [data-work-row="${id}"] > .k-row-line`).click();
 /** What a row says is set. */
 const said = (page: Page, id: string) => expect(row(page, id));
 const section = (page: Page, id: string) => page.locator(`[data-settings-section="${id}"]`);
