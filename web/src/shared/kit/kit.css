@@ -1209,6 +1209,7 @@ a.k-ref:hover {
   }
   /* The list over the thing, a few rows high, until #2469's folds. */
   .k-work-list { width: auto; max-height: 240px; }
+  .k-work-list-rows { flex: 0 1 auto; }
   .k-work-strip { flex-direction: row; justify-content: center; height: auto; }
 }
 .k-tabs,

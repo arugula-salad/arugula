@@ -42,8 +42,11 @@ const VIEW = {
   docs: [],
 };
 const QUIET = { board: board(B2, "Quiet board", 9), zones: [], groups: [], docs: [] };
-const doc = (id: string, title: string, at: number) => ({ id, project: P, title, author: "acct_a", agent: null, sections: 1, written: 1, rev: 1, created_at: at, updated_at: at });
-const DOCS = [doc("pdc_0001", "Old plan", 1), doc("pdc_0002", "Launch plan", 9)];
+const doc = (id: string, title: string, at: number, layout?: string) => ({ id, project: P, title, author: "acct_a", agent: null, sections: 1, written: 1, rev: 1, created_at: at, updated_at: at, ...(layout ? { layout } : {}) });
+const DOCS = [doc("pdc_0001", "Old plan", 1), doc("pdc_0002", "Launch plan", 9), doc("pdc_0003", "Layout prototype", 5, "prototype")];
+const PROTO_ORIGIN = "http://proto.work-list.test";
+/** A prototype Doc's one section: its line, then the frame that fills the page. */
+const PROTO = "A timer that counts down.\n\n```prototype Timer\n<p>3:00</p>\n```";
 
 async function open(page: Page, path: string) {
   await reset(page);
@@ -104,11 +107,15 @@ test("beside a board, the project's open boards, the one with a row that wants y
 async function openDoc(page: Page, path: string) {
   const json = (r: Route, body: unknown, status = 200) => r.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await page.route(/\/api\//, (r) => json(r, { error: "not here" }, 404));
-  await page.route(/\/api\/projects$/, (r) => json(r, { me: { account: "acct_a", login: "sam", name: "Sam" }, projects: [{ id: P, name: "Site", owner: { kind: "personal" }, team: null }], hosted: false }));
+  // Where a prototype runs: a stand-in origin, an empty page (the frame's box is what's measured).
+  await page.route(/\/api\/projects$/, (r) =>
+    r.fulfill({ contentType: "application/json", headers: { "x-arugula-proto": PROTO_ORIGIN }, body: JSON.stringify({ me: { account: "acct_a", login: "sam", name: "Sam" }, projects: [{ id: P, name: "Site", owner: { kind: "personal" }, team: null }], hosted: false }) }),
+  );
+  await page.route(`${PROTO_ORIGIN}/**`, (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>runner</title>" }));
   await page.route(/\/api\/projects\/[^/]+\/docs$/, (r) => json(r, { project: P, docs: DOCS, writer: true }));
   await page.route(/\/api\/projects\/[^/]+\/docs\/(pdc_[0-9a-f]+)$/, (r) => {
     const d = DOCS.find((x) => r.request().url().endsWith(x.id));
-    return d ? json(r, { doc: d, sections: [{ id: "s1", heading: "Why", intent: "", body: `What ${d.title} is for.`, rev: 1 }], assets: [], writer: true, deleter: true, link: null }) : json(r, { error: "not here" }, 404);
+    return d ? json(r, { doc: d, sections: [{ id: "s1", heading: "Why", intent: "", body: d.layout === "prototype" ? PROTO : `What ${d.title} is for.`, rev: 1 }], assets: [], writer: true, deleter: true, link: null }) : json(r, { error: "not here" }, 404);
   });
   const body = await fixturePage("./move-to-project-page.tsx");
   await page.route(/\/p\/prj_/, (r) => (r.request().resourceType() === "document" ? r.fulfill({ contentType: "text/html", body }) : r.fallback()));
@@ -123,6 +130,21 @@ test("beside a Doc, the project's Docs, the newest first", async ({ page }) => {
   await expect(list(page).locator('[data-work-row="pdc_0001"]')).toHaveClass(/is-selected/);
   await rows(page).nth(0).locator(".k-row-line").click();
   await expect(page.locator('[data-doc-page="pdc_0002"]')).toBeVisible();
+});
+
+test("a prototype Doc fills the page to the window's foot with the Docs' list folded over it, stacked at 1000×640", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1000, height: 640 });
+  await openDoc(page, `/p/${P}/docs/pdc_0003`);
+  // Stacked, the list over the Doc is its strip, so the Doc keeps the window's height.
+  await expect(page.locator("[data-work-strip]")).toBeVisible();
+  const frame = page.locator("[data-prototype-frame]");
+  await expect(frame).toBeVisible();
+  const room = await page.evaluate(() => innerHeight);
+  const box = await frame.evaluate((f) => f.getBoundingClientRect().toJSON() as DOMRect);
+  await page.screenshot({ path: info.outputPath("prototype-1000x640.png") });
+  expect(box.height).toBeGreaterThan(Math.min(360, room / 2));
+  expect(box.bottom).toBeLessThanOrEqual(room);
+  expect(room - box.bottom, "the frame reaches the foot of the window").toBeLessThan(40);
 });
 
 test("the list folds to a strip, and a click on the strip or Esc opens it again", async ({ page }, info) => {

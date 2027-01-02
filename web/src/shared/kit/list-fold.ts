@@ -4,7 +4,7 @@
 // opens it again. What folds it is someone else's: `↵` on a row (zoom,
 // #2468) and a window too narrow for all four parts (#2469) call
 // `foldList`, each with its reason, so one can undo its own fold and leave
-// the other's.
+// the other's. A stacked window (1000 px or under) folds it for now.
 //
 // No Preact here, so the node tests read it; ./work.tsx has the hook.
 
@@ -36,6 +36,18 @@ export const openList = (reason?: FoldReason) => {
 export function onListFold(fn: () => void): () => void {
   listeners.add(fn);
   return () => void listeners.delete(fn);
+}
+
+/** Where the frame stacks its parts (kit.css): the list over the thing
+ * folds to its strip, so the thing keeps the window's height (a prototype
+ * Doc's frame, #2467). The first of the width's folds; #2469 has the rest. */
+export const STACKED = "(max-width: 1000px)";
+
+if (typeof matchMedia === "function") {
+  const stacked = matchMedia(STACKED);
+  const follow = () => (stacked.matches ? foldList("width") : openList("width"));
+  follow();
+  stacked.addEventListener?.("change", follow);
 }
 
 // For the e2e specs: nothing in the page folds it yet on its own.
