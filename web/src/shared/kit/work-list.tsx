@@ -3,7 +3,8 @@
 // and the ones that want you first (P9). It folds to a strip (./list-fold:
 // `↵` and the window's width fold it, #2468 and #2469), and a click on the
 // strip or Esc opens it again. Its rows are the ladder's (./ladder): `j` `k`
-// and `↵` in it, `[` `]` and `n` beside it.
+// and `↵` in it, `[` `]` and `n` beside it. Under 900 px, open, it's the one
+// part on screen (./width), and a row's click folds it to show the thing.
 
 import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -11,25 +12,36 @@ import { keysChanged } from "../keys";
 import { ChevronIcon } from "../ui/icons";
 import { Kbd } from "./kbd";
 import { focusList, listRows, takeFocus } from "./ladder";
-import { listFolded, onListFold, openList, type FoldReason } from "./list-fold";
+import { useFrameFold } from "./frame-fold";
+import { foldList, listFolded, onListFold, openList, type FoldReason } from "./list-fold";
 import { Row } from "./row";
 import { inGroups, type Sibling } from "./siblings";
 import { Surface } from "./surface";
+import { widthFoldsList } from "./width";
 import "./kit.css";
 
 export type { Sibling } from "./siblings";
 
-/** Why the list is folded, or null, kept current. `keepOpen`: the window's
- * width never folds this one (Settings, the Inbox: at mid widths ✦ folds,
- * not their list, P11), only a zoom does. */
-export function useListFolded(keepOpen = false): FoldReason | null {
+/** Why the frame's list is folded, or null, kept current; and whether,
+ * open, it flies over the thing. At mid widths the width's fold is only the
+ * list's when someone other than ✦ is in the agent column (P11): with ✦
+ * there, or no column, ✦ folds and the list stays (Settings, a plain issue,
+ * a Doc nobody writes, an ask from ✦). Opened over that fold (its strip,
+ * Esc), it goes over the thing, as the folded column does, and the thing
+ * keeps its width. */
+export function useListFold(): { folded: FoldReason | null; flies: boolean } {
+  const { fold, column } = useFrameFold();
   const [folded, setFolded] = useState(listFolded);
   useEffect(() => {
     setFolded(listFolded());
     return onListFold(() => setFolded(listFolded()));
   }, []);
-  return keepOpen && folded === "width" ? null : folded;
+  const width = widthFoldsList(fold, column);
+  return { folded: folded === "width" && !width ? null : folded, flies: fold === "mid" && width && folded === null };
 }
+
+/** Why the frame's list is folded, or null (`useListFold`). */
+export const useListFolded = () => useListFold().folded;
 
 /** The list column: a head naming the siblings (a link to their own page),
  * then a row each. `go` follows a row's link without a reload. */
@@ -40,11 +52,8 @@ export function WorkList({
   current,
   empty,
   go,
-  keepOpen,
   ...data
 }: {
-  /** The window's width doesn't fold it (`useListFolded`). */
-  keepOpen?: boolean;
   /** What the rows are: "Boards", "Docs", "Open issues". */
   label: string;
   /** The siblings' own page, the head's link. */
@@ -57,8 +66,16 @@ export function WorkList({
   empty?: string;
   go: (e: MouseEvent, href: string) => void;
 } & { [d: `data-${string}`]: unknown }) {
-  const folded = useListFolded(keepOpen);
+  const { folded, flies } = useListFold();
+  const { fold } = useFrameFold();
   const body = useRef<HTMLDivElement>(null);
+  // Over the thing, a click anywhere else folds it again.
+  useEffect(() => {
+    if (!flies) return;
+    const away = (e: PointerEvent) => !body.current?.closest("[data-work-list]")?.contains(e.target as Node) && foldList("width");
+    addEventListener("pointerdown", away, true);
+    return () => removeEventListener("pointerdown", away, true);
+  }, [flies]);
   const groups = items ? inGroups(items) : null;
   const rows = groups?.flatMap((g) => g.rows) ?? null;
   const needs = rows?.filter((r) => r.need).length ?? 0;
@@ -134,7 +151,11 @@ export function WorkList({
                     title={r.title}
                     meta={r.meta}
                     href={r.href}
-                    onClick={(e) => (r.onOpen ? r.onOpen(e) : go(e, r.href))}
+                    onClick={(e) => {
+                      // One part at a time, or over the thing: the row opens in the thing, the list folded.
+                      if (fold === "one" || flies) foldList("width");
+                      return r.onOpen ? r.onOpen(e) : go(e, r.href);
+                    }}
                     data-work-row={r.key}
                     data-work-need={r.need || undefined}
                   />

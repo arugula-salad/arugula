@@ -1,5 +1,6 @@
-// The Inbox on a phone, either way up, and at mid widths (Arugula #1618,
-// the #1550 audit's I1–I3): one column, the list at the page's width and
+// The Inbox on a phone, either way up (Arugula #1618, the #1550 audit's
+// I1–I3; wider, it folds as every work section does, width-folds.spec,
+// #2469): one column, the list at the page's width and
 // never squeezed by the agent panel, which keeps a height of its own under
 // it; the empty line inside the list's section. On the app frame's fixture
 // page (app-frame-page.tsx), whose `/api/inbox` is the spec's.
@@ -31,7 +32,6 @@ async function openInbox(page: Page, items: InboxItem[]) {
 const SIZES = [
   { name: "a phone at 390×844", viewport: { width: 390, height: 844 }, touch: true },
   { name: "a phone at 844×390", viewport: { width: 844, height: 390 }, touch: true },
-  { name: "a window 900 wide", viewport: { width: 900, height: 800 }, touch: false },
 ];
 
 for (const size of SIZES)

@@ -9,6 +9,7 @@
 // No Preact here, so the node tests read it.
 
 import type { Sibling } from "./siblings";
+import { openAgent } from "./width.ts";
 
 /** The step of the ladder focus is on: null outside a work section. */
 export type Rung = "list" | "thing" | "agent";
@@ -137,9 +138,16 @@ export function openRow(key: string): boolean {
   return true;
 }
 
-/** Focus the agent column's panel: the frame's, or a board desk's own. */
+const COLUMN = ":scope > [data-agent-column], :scope > .k-work-thing .board-desk-side > [data-agent-column]";
+
+/** Focus the agent column's panel: the frame's, or a board desk's own. A
+ * column folded by the width (./width) opens over the thing first. */
 export function focusAgent(): boolean {
-  const p = frameAt()?.querySelector<HTMLElement>(":scope > [data-agent-column] [data-kit=panel], :scope > .k-work-thing .board-desk-side [data-kit=panel]");
+  const frame = frameAt();
+  const col = frame?.querySelector<HTMLElement>(COLUMN);
+  // It focuses its panel as it opens.
+  if (col?.dataset.agentFold === "strip") return (openAgent(), true);
+  const p = frame?.querySelector<HTMLElement>(":scope > [data-agent-column] [data-kit=panel], :scope > .k-work-thing .board-desk-side [data-kit=panel]");
   p?.focus();
   return !!p;
 }

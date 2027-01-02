@@ -4,9 +4,13 @@
 // opens it again. What folds it is someone else's: `↵` on a row (zoom,
 // #2468) and a window too narrow for all four parts (#2469) call
 // `foldList`, each with its reason, so one can undo its own fold and leave
-// the other's. A stacked window (1000 px or under) folds it for now.
+// the other's. Under 1200 px the width folds it (./width): at mid widths a
+// frame whose agent column is ✦'s draws it open all the same (✦ folds
+// instead), and under 900 it's the first of the one part at a time.
 //
-// No Preact here, so the node tests read it; ./work.tsx has the hook.
+// No Preact here, so the node tests read it; ./work-list has the hook.
+
+import { foldNow, onFold } from "./width.ts";
 
 /** Why the list is folded: a zoom into the thing, or the window's width. */
 export type FoldReason = "zoom" | "width";
@@ -38,17 +42,14 @@ export function onListFold(fn: () => void): () => void {
   return () => void listeners.delete(fn);
 }
 
-/** Where the frame stacks its parts (kit.css): the list over the thing
- * folds to its strip, so the thing keeps the window's height (a prototype
- * Doc's frame, #2467). The first of the width's folds; #2469 has the rest. */
-export const STACKED = "(max-width: 1000px)";
-
+// The width's fold follows the window: folded under 1200 px, open from it.
+// Each change of fold folds it again, so the one part at a time starts on
+// the thing whatever the list was at mid widths.
 if (typeof matchMedia === "function") {
-  const stacked = matchMedia(STACKED);
-  const follow = () => (stacked.matches ? foldList("width") : openList("width"));
+  const follow = () => (foldNow() === "four" ? openList("width") : foldList("width"));
   follow();
-  stacked.addEventListener?.("change", follow);
+  onFold(follow);
 }
 
-// For the e2e specs: nothing in the page folds it yet on its own.
+// For the e2e specs: a fold of their own, as a zoom's.
 if (typeof window !== "undefined") (window as unknown as { __arugulaListFold: unknown }).__arugulaListFold = { fold: foldList, open: openList, folded: listFolded };
