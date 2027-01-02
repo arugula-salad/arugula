@@ -89,8 +89,8 @@ anyone, and only while it still fits the talk (#2218, `Talker.fit`):
 all of it, in order (#2319: Aaron holds whole conversations by voice,
 driving, with nothing to read), after a short lead-in (`LATE_LEAD`) if
 people talked on while the talk is still on it; none once it has moved on,
-or once it was said on the call, as the thread has it: then `HELD`'s line
-says it came in, and a short "read it" says it whole (#2358). It's weighed
+or once it was said on the call, as the thread has it. One the talk moved
+on from gets `HELD`'s line, and a short "read it" says it whole (#2358). It's weighed
 against the hand-off it answers, `talker.say`'s `for`. Several waiting at
 one gap are said as one catch-up. Talking over it stops it, as any line. A person's turn that
 waited behind another reply while people talked on is answered short, or
@@ -271,19 +271,18 @@ LATER_WAIT_S = 120.0
 # "Since yesterday morning, I did five things." and none of them). If the
 # talk has moved on, it isn't said: the session already put it in the
 # thread, and it's held (`HELD`). Nor is one that was said on the call
-# since it was asked (`LATE_SAID` of its words), late or not.
+# since it was asked (`LATE_SAID` of its words), late or not: nor its line.
 LATE_RECENT = 2
 LATE_SHARED = 2
 LATE_SAID = 0.7
 LATE_LEAD = "{name}, on your earlier question:"
-# A session's answer it doesn't say, as the talk moved on or it was said
-# (#2358: on Aaron's call of 2027-01-01, "why is option B a big build?" was
-# answered in the thread and never said, and he asked again): it says this
-# instead, and holds the answer, so a short "read it" (`read_it`) within
-# `HELD_S` says it whole.
+# A session's answer it doesn't say as the talk moved on (#2358: on Aaron's
+# call of 2027-01-01, "why is option B a big build?" was answered in the
+# thread and never said, and he asked again): it says this instead, and
+# holds the answer, so a short "read it" (`read_it`) within `HELD_S` says it
+# whole. One said on the call already says nothing: they heard it.
 HELD = "{name}, the answer to your earlier question came in."
 HELD_MANY = "{name}, the answers to your earlier questions came in."
-HELD_SAID = "{name}, the answer to your earlier question came in, and it's what was just said."
 # After others said at the same gap.
 HELD_TOO = "Another answer came in too."
 HELD_TOO_MANY = "More answers came in too."
@@ -3320,8 +3319,7 @@ class Talker:
         theirs = [t for mine, t in since if not mine]
         news = about(w["text"], skip)
         if not w["news"] and news and len(news & about(" ".join(t for _, t in since), skip)) >= LATE_SAID * len(news):
-            log("an answer said on the call since it was asked: held")
-            w["why"] = "said"
+            log("an answer said on the call since it was asked: left to the thread")
             return None
         done, rest = sentences(unname(w["text"], self.names)[0].strip() + " ")
         said = done + ([rest.strip()] if rest.strip() else [])
@@ -3354,7 +3352,7 @@ class Talker:
                 parts.append(f[0])
             lead = f[0]
             parts += f[1]
-        held = [w for w, f in zip(waiting, fits) if f is None and w.get("why")]
+        held = [w for w, f in zip(waiting, fits) if f is None and w.get("why") == "moved"]
         if held:
             parts += [self.hold(held, bool(parts)), HELD_ASK]
         if parts:
@@ -3364,7 +3362,7 @@ class Talker:
                 self.gate.answered(w["asked"]["who"])  # their "read it" is for it
 
     def hold(self, held, after=False):
-        """Keep the answers `fit` didn't say (#2358), each for a "read it"
+        """Keep the answers `fit` didn't say as the talk moved on (#2358), each for a "read it"
         within `HELD_S` (`read_held`), and in the call so far, so its LLM
         knows them: the line it says for them, `HELD_TOO`'s `after` others
         said at this gap."""
@@ -3381,7 +3379,7 @@ class Talker:
             return HELD_TOO_MANY if len(held) > 1 else HELD_TOO
         names = {(w["asked"]["name"] or "").split()[0] if (w["asked"]["name"] or "").split() else "" for w in held}
         first = names.pop() if len(names) == 1 else ""
-        form = HELD_MANY if len(held) > 1 else HELD_SAID if held[0]["why"] == "said" else HELD
+        form = HELD_MANY if len(held) > 1 else HELD
         return form.format(name=first) if first else form.split(", ", 1)[1].replace("your", "the", 1).capitalize()
 
     async def read_held(self, who, name, text):
@@ -7593,14 +7591,14 @@ def _late_tests():
             "for this one? Second, Freight gantries has a new design question."
         ], lines(n)
 
-        # Said on the call since it was asked: not said again, but the
-        # call hears it came in (#2358).
+        # Said on the call since it was asked: never said again, nor that
+        # it came in (#2358): they heard it.
         t = call()
         await ask(t, "Chief, when does the Android release go out?", 44)
         await talk(t, (jake, "Aaron, the Android release goes out Thursday, I checked."), (aaron, "Great."))
         n = len(said)
         assert await answer(t, "The Android release goes out Thursday.") is False
-        assert lines(n) == [f"{HELD_SAID.format(name='Aaron')} {HELD_ASK}"], lines(n)
+        assert lines(n) == [] and t.held is None, lines(n)
 
         # Three asked, then two minutes of talk while all three came in:
         # at the pause, one catch-up of those the talk is still on, each
