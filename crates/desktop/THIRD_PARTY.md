@@ -18,7 +18,7 @@ Arugula is MIT OR Apache-2.0. Its binaries include the software below.
   Some of those icons derive from Feather, MIT, Copyright (c) 2013-present Cole Bemis. Both licences are below.
 - **Rust crates**, by license:
 
-- Apache License 2.0 (303)
+- Apache License 2.0 (304)
 - MIT License (110)
 - ISC License (19)
 - Unicode License v3 (19)
@@ -8442,6 +8442,7 @@ Used by:
 - [miniz_oxide 0.9.1](https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide)
 - [num-conv 0.2.2](https://github.com/jhpratt/num-conv)
 - [objc2-app-kit 0.3.2](https://github.com/madsmtm/objc2)
+- [objc2-authentication-services 0.3.2](https://github.com/madsmtm/objc2)
 - [objc2-cloud-kit 0.3.2](https://github.com/madsmtm/objc2)
 - [objc2-core-data 0.3.2](https://github.com/madsmtm/objc2)
 - [objc2-core-foundation 0.3.2](https://github.com/madsmtm/objc2)

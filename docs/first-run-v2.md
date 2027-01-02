@@ -98,6 +98,64 @@ There is one check for the new flow's pieces to gate on:
 - **In a test:** fake the app as `control-dropped.spec.ts` does:
   `page.addInitScript(() => Object.assign(window, { __arugulaApp: { name: "Arugula app on test-mac", firstRunV2: true } }))`.
 
+## The account, made in the app (#2449)
+
+The new first run's first screen (`FirstRunV2`) has one button,
+**Continue with GitHub**. Signing up and signing in are the same step there:
+control makes the account on a first GitHub sign-in. Nothing goes through
+the person's browser.
+
+1. The daemon's page starts the machine's join (`setup.control`, as Getting
+   started's Sign in does). It hands the join's link to the app's
+   `first_run_signin`, or hands over the control if the machine is in
+   already.
+2. The app (`crates/desktop/src/signin_window.rs`) checks that the daemon
+   names that control (`GET /api/setup`). It makes a nonce it keeps, and
+   asks control for a sign-in ticket (`cloud::ticket`) with
+   `auto: {nonce: sha256(nonce), join: CODE}`. It opens control's page on
+   `…#join=CODE.SECRET&app=TICKET.NONCE`, or `#app=TICKET.NONCE`:
+   - on macOS in a sign-in sheet over the app's window
+     (`ASWebAuthenticationSession`). It's Safari's session, so GitHub's
+     passkeys work, and someone signed in to GitHub picks their account
+     once;
+   - elsewhere in a private window of the app's own, over the one that
+     asked.
+3. On control's page (`web/src/shell/trust/`):
+   - Signed out, the gate goes straight to `/auth/github` with the ticket
+     and nonce (`appSignInUrl`). The join's secret stays on the page.
+   - Control checks the nonce against the ticket and shows GitHub's account
+     picker. It then marks the session it makes as signed in for that
+     ticket.
+   - `GET /api/app-login/{id}` then answers `auto: true` and the join's
+     code, and only to that session. So the machine is added with no
+     dialog (when there's no team to pick), and the ticket is allowed with
+     no prompt.
+   - A browser signed in already goes through GitHub once for the ticket
+     (`bindAppSignIn`).
+   - Anything control doesn't vouch for asks as always: a control from
+     before, a wrong nonce, or the same link elsewhere.
+4. Allowing sends the page to the app's loopback port with the grant:
+   - The app's listener takes it (`cloud::await_grant`). Its page opens
+     `arugula://signed-in`, the sheet's callback, and that ends the sheet.
+     The window catches the navigation instead.
+   - The window that asked redeems the grant on control's page
+     (`#app-redeem=`), as the browser's hand-over does.
+   - From there it goes on to the platform page.
+
+While the sign-in runs, and for a few seconds after, the join it made
+moves no window and starts no browser sign-in (`signin_window::busy` in
+`follow_join`).
+
+What this doesn't stop is a program on the same computer. It can run this
+same flow: ask for a ticket, keep its own nonce and open a sheet. What
+stands in its way is a person's click: GitHub's account picker, and
+macOS's consent over the sheet, as the Allow prompt is for a browser
+(docs/control-e2e.md, "Page-only actions need a browser and a passkey").
+
+Outside macOS, the window can't use GitHub's passkeys or "Continue with
+Google" on GitHub's sign-in page. Google refuses sign-ins in an app's
+webview.
+
 ## The test
 
 `web/e2e/first-run-v2.spec.ts` starts a daemon at its first start and opens

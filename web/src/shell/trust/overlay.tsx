@@ -20,7 +20,7 @@ import { openPlatform, platformOrigin } from "../platform-links";
 import type { MenuItem } from "../../shared/ui/menu";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { Modal } from "../../shared/ui/modal";
-import { ADD_PASSKEY_HASH, inviteInHash, JOIN_HASH, type ControlSession } from "../control";
+import { ADD_PASSKEY_HASH, APP_HASH, appSignInInHash, inviteInHash, JOIN_HASH, type ControlSession } from "../control";
 import { SharedDocs } from "../ui/shared-docs";
 import { ACCOUNT_HASH, AccountPanel, GITHUB_LINK_HASH } from "./account";
 import { EMAIL_HASH } from "./email";
@@ -83,9 +83,9 @@ export function ControlOverlay({ s }: { s: ControlSession }) {
   if (s.passkeyToConfirm) return <ConfirmPasskey s={s} />;
   if (hash === ADD_PASSKEY_HASH) return <AddPasskeyAgain s={s} />;
   const join = JOIN_HASH.exec(hash);
-  if (join) return <JoinPrompt s={s} code={join[1]} />;
-  const appLogin = /^#app=([0-9a-f]{16,128})$/.exec(hash)?.[1];
-  if (appLogin) return <AppLoginPrompt s={s} id={appLogin} />;
+  if (join) return <JoinPrompt s={s} code={join[1]} app={appSignInInHash(hash)} />;
+  const appLogin = APP_HASH.exec(hash);
+  if (appLogin) return <AppLoginPrompt s={s} id={appLogin[1]} app={appSignInInHash(hash)} />;
   if (hash === "#app-done") return <AppLoginDone />;
   // M218: a deploy's approval, from the platform page's Approve or Deny.
   // The phone app's web sheet adds `&app` (Arugula #604): back to it after.

@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import { Modal } from "../../shared/ui/modal";
-import { type AppLogin, type ControlSession, type ShareOffer, type Team } from "../control";
+import { bindAppSignIn, type AppLogin, type ControlSession, type ShareOffer, type Team } from "../control";
 import type { TeamRole } from "../e2e/team.ts";
 import { roleAs, roleLabel } from "../ui/roles";
 import { when } from "../../shared/time";
@@ -26,16 +26,44 @@ import { AddedAt, clearHash, dropHash } from "./common";
  * what it is (Arugula #2312): whatever listens on that computer's port
  * gets what this page has, so it's a program there that says it's the
  * app. */
-export function AppLoginPrompt({ s, id }: { s: ControlSession; id: string }) {
+export function AppLoginPrompt({ s, id, app }: { s: ControlSession; id: string; app?: { id: string; nonce: string } | null }) {
   const [a, setA] = useState<AppLogin | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    s.showAppLogin(id).then(setA, (e: Error) => setErr(e.message));
+    s.showAppLogin(id).then(
+      (a) => {
+        // First run v2 (Arugula #2449): signed in already, not for this
+        // ticket: sign in for it, once; then it asks as always.
+        if (app && !a.auto && !a.allowed && a.kind === "app" && bindAppSignIn(app)) return;
+        setA(a);
+      },
+      (e: Error) => setErr(e.message),
+    );
   }, [id]);
   const cli = a?.kind === "cli";
   const native = a?.kind === "native";
   const desktop = a?.kind === "app";
+  // First run v2's sign-in (Arugula #2449): control says this session
+  // signed in with GitHub for this ticket, from the nonce only the app
+  // that asked holds, past GitHub's account picker. Then that was the yes.
+  // Anywhere else, or from a control before, it asks.
+  const own = a?.kind === "app" && !a.allowed && a.auto === true;
+  useEffect(() => {
+    if (!own) return;
+    s.allowAppLogin(id, "app").then(
+      (to) => void (location.href = to),
+      (e: Error) => setErr(e.message),
+    );
+  }, [own]);
+  if (own && !err)
+    return (
+      <Modal close={clearHash}>
+        <p class="dim" data-app-login-own>
+          Signing the app in…
+        </p>
+      </Modal>
+    );
   return (
     <Modal close={clearHash}>
       <h2 data-app-login-kind={a?.kind ?? ""}>{cli ? "Sign in the CLI?" : desktop ? "Sign in a program on this computer?" : "Sign in the app?"}</h2>

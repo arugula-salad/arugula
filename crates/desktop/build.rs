@@ -11,6 +11,9 @@ fn main() {
         "cloud_status",
         "cloud_signin",
         "cloud_local",
+        // The daemon's page, for First run v2's sign-in window
+        // (signin_window.rs, Arugula #2449).
+        "first_run_signin",
         // Control's page, for the app's notifications (notices.rs).
         "notices_keys",
         "notices_start",

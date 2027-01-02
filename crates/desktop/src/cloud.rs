@@ -557,44 +557,17 @@ pub struct Started {
 /// redeem it once the person's browser hands over the grant.
 #[tauri::command]
 pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow) -> Result<Started, String> {
-    use sha2::{Digest, Sha256};
     let control = control().ok_or("this machine isn't joined to Arugula cloud")?;
-    let mut secret = [0u8; 32];
-    getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
-    let verifier = hex(&secret);
-    let challenge = hex(&Sha256::digest(verifier.as_bytes()));
-    let listener =
-        std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen for the sign-in: {e}"))?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
     let c = control.clone();
-    let t: Value = tauri::async_runtime::spawn_blocking(move || {
-        let mut r = agent()
-            .post(&format!("{c}/auth/app"))
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .send_json(ask)
-            .map_err(|e| format!("can't reach {c}: {e}"))?;
-        let ok = r.status().is_success();
-        let v = r.body_mut().read_json::<Value>().map_err(|e| e.to_string())?;
-        if !ok {
-            return Err(v["error"].as_str().unwrap_or("control refused the sign-in").to_owned());
-        }
-        Ok(v)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    let get = |k: &str| t[k].as_str().map(str::to_owned).ok_or(format!("control's answer has no {k}"));
-    let (id, url) = (get("ticket")?, get("url")?);
-    let code = t["code"].as_str().map(str::to_owned);
+    let Ticket { id, url, code, verifier, listener } =
+        tauri::async_runtime::spawn_blocking(move || ticket(&c, None)).await.map_err(|e| e.to_string())??;
     if let Ok(u) = url.parse::<tauri::Url>() {
         crate::open_outside(&u);
     }
     let label = window.label().to_owned();
     std::thread::spawn(move || {
         let Some(grant) = await_grant(&listener, &id) else { return };
-        let redeem: tauri::Url = format!("{control}/#app-redeem={id}.{grant}.{verifier}").parse().unwrap();
+        let redeem = redeem_url(&control, &id, &grant, &verifier);
         set_signed_in(&app, &control, true);
         set_local_only(&app, None);
         let a = app.clone();
@@ -608,7 +581,57 @@ pub async fn cloud_signin(app: AppHandle, window: tauri::WebviewWindow) -> Resul
     Ok(Started { code, url })
 }
 
-fn hex(b: &[u8]) -> String {
+/// A sign-in ticket from control, and what the app keeps for it.
+pub struct Ticket {
+    pub id: String,
+    /// Control's page for it, in the person's browser (`/#app=<id>`).
+    pub url: String,
+    /// A control from before #758 still has the person compare a code.
+    pub code: Option<String>,
+    /// What redeems the grant; only the app holds it.
+    pub verifier: String,
+    /// The loopback port the grant is handed to.
+    pub listener: std::net::TcpListener,
+}
+
+/// Ask `control` for a ticket: a verifier and a loopback port, its
+/// challenge and port sent, and `auto` when First run v2's sign-in asks
+/// (`signin_window.rs`). Blocks on the network.
+pub fn ticket(control: &str, auto: Option<Value>) -> Result<Ticket, String> {
+    use sha2::{Digest, Sha256};
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret).map_err(|e| e.to_string())?;
+    let verifier = hex(&secret);
+    let challenge = hex(&Sha256::digest(verifier.as_bytes()));
+    let listener =
+        std::net::TcpListener::bind("127.0.0.1:0").map_err(|e| format!("can't listen for the sign-in: {e}"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let mut ask = json!({ "name": device_name(), "challenge": challenge, "port": port, "features": ["no-code"] });
+    if let Some(a) = auto {
+        ask["auto"] = a;
+    }
+    let mut r = agent()
+        .post(&format!("{control}/auth/app"))
+        .config()
+        .http_status_as_error(false)
+        .build()
+        .send_json(ask)
+        .map_err(|e| format!("can't reach {control}: {e}"))?;
+    let ok = r.status().is_success();
+    let t = r.body_mut().read_json::<Value>().map_err(|e| e.to_string())?;
+    if !ok {
+        return Err(t["error"].as_str().unwrap_or("control refused the sign-in").to_owned());
+    }
+    let get = |k: &str| t[k].as_str().map(str::to_owned).ok_or(format!("control's answer has no {k}"));
+    Ok(Ticket { id: get("ticket")?, url: get("url")?, code: t["code"].as_str().map(str::to_owned), verifier, listener })
+}
+
+/// Where the window redeems a grant: control's page, which signs it in.
+pub fn redeem_url(control: &str, id: &str, grant: &str, verifier: &str) -> tauri::Url {
+    format!("{control}/#app-redeem={id}.{grant}.{verifier}").parse().unwrap()
+}
+
+pub fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -616,7 +639,7 @@ fn hex(b: &[u8]) -> String {
 /// loopback port (`GET /arugula-signin?ticket=…&grant=…`; a certificate an
 /// older page adds is ignored); none if ten minutes pass. The browser gets
 /// `DONE_PAGE`, which brings the app forward (#2161).
-fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<String> {
+pub fn await_grant(listener: &std::net::TcpListener, id: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
     let deadline = std::time::Instant::now() + Duration::from_secs(600);
     listener.set_nonblocking(true).ok()?;

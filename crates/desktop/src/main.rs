@@ -147,6 +147,7 @@ mod screen;
 #[cfg(target_os = "macos")]
 mod service;
 mod settings;
+mod signin_window;
 mod updates;
 
 use std::{
@@ -642,6 +643,14 @@ fn follow_join(app: AppHandle) {
             continue;
         }
         eprintln!("arugula: this machine's control is now {}", now.as_deref().unwrap_or("none"));
+        // First run v2's sign-in window made this join (Arugula #2449):
+        // it signs the window in itself, so nothing moves for it.
+        if signin_window::busy() {
+            eprintln!("arugula: the app's sign-in window joined this machine");
+            allow_control(&app);
+            was = now;
+            continue;
+        }
         // Joined while the app watched: the window's sign-in, where it
         // moves, starts by itself (#2161).
         if joined {
@@ -808,6 +817,8 @@ fn allow_daemon(app: &AppHandle) {
             "allow-chat-badge",
             "allow-mic-access",
             "allow-mic-settings",
+            // First run v2's Continue with GitHub (Arugula #2449).
+            "allow-first-run-signin",
         ] {
             cap = cap.permission(p);
         }
@@ -1604,6 +1615,7 @@ fn main() {
         cloud::cloud_status,
         cloud::cloud_signin,
         cloud::cloud_local,
+        signin_window::first_run_signin,
         notices::notices_keys,
         notices::notices_start,
         notices::notices_stop,

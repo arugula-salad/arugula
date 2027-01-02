@@ -31,13 +31,13 @@ export interface Fragment {
 export const FRAGMENTS: Fragment[] = [
   // ---- secrets: never a path
   { route: "#link=", why: "A share link's machine, key and token (S16): whoever has it gets in, so no server may see it.", where: ["shell/main.tsx"] },
-  { route: "#join=", why: "A machine's join code with its secret (#760): the secret proves the Add, and control never sees it.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
+  { route: "#join=", why: "A machine's join code with its secret (#760): the secret proves the Add, and control never sees it. First run v2 adds the desktop app's ticket and nonce (`&app=`, Arugula #2449).", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#pinvite=", why: "A team invite's one-time seed (aru-060): its key admits whoever holds it.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#askinvite=", why: "An invite that asks an owner first (#762), with its seed.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#invite=", why: "An invite from before #762, with its code.", where: ["shell/control.ts", "shell/trust/overlay.tsx"] },
   { route: "#k=", why: "A Shared Doc's key (#1066), on the docs viewer: control holds the Doc as ciphertext only.", where: ["shell/doc-link.ts", "shell/doc-view.tsx"] },
   { route: "#app-redeem=", why: "The desktop app's sign-in ticket, grant and verifier (M48), handed from the app to the browser.", where: ["shell/control.ts"] },
-  { route: "#app=", why: "A desktop app asking to sign in as this account (M48): the request's id, for this page to allow.", where: ["shell/trust/overlay.tsx", "shell/control.ts"] },
+  { route: "#app=", why: "A desktop app asking to sign in as this account (M48): the request's id, for this page to allow, with First run v2's nonce for control to check (Arugula #2449).", where: ["shell/trust/overlay.tsx", "shell/control.ts"] },
   { route: "#platform-signin=", why: "The platform page's sign-in resumed after signing in here (M152): its return address, PKCE challenge and state.", where: ["shell/control.ts"] },
   { route: "#issuer-signin=", why: "A product's sign-in through the hub's issuer resumed after signing in here (M228): the /oauth/authorize, /oauth/hud or /oauth/hud/post (M237) request it came in on.", where: ["shell/control.ts"] },
   // ---- the shell's own places: one page, served by the daemon

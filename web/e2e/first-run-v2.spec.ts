@@ -62,3 +62,38 @@ for (const [name, app] of [
     await expect(page.locator("[data-first-run-v2]")).toHaveCount(0);
   });
 }
+
+// Arugula #2449: the new first run's one step is Continue with GitHub. It
+// starts the machine's join and hands its link to the app, which signs in
+// in a window of its own (crates/desktop/src/signin_window.rs); once the
+// machine's in, it hands over its control instead. The app and control are
+// faked: the join's answer and the app's command.
+for (const joined of [false, true]) {
+  test(`switch on: Continue with GitHub hands the app ${joined ? "its control, once the machine's in" : "the machine's join link"}`, async ({ page }) => {
+    const approve = "https://control.test/#join=ABCD-EFGH.JKMN-PQRS-TVWX-YZ01";
+    await page.route(/\/api\/setup(\?|$)/, async (r) => {
+      if (!new URL(r.request().url()).search.includes("part=control")) return r.fallback();
+      return r.fulfill({ json: { control: joined ? { url: "https://control.test", joined: "https://control.test/" } : { url: "https://control.test" } } });
+    });
+    const asked: unknown[] = [];
+    await page.route(/\/api\/setup\/control$/, (r) => {
+      asked.push(r.request().postDataJSON());
+      return r.fulfill({ json: { pending: { approve, code: "ABCD-EFGH", expires_ms: Date.now() + 60_000 } } });
+    });
+    await page.addInitScript(() => {
+      const calls: unknown[] = [];
+      Object.assign(window, { __calls: calls, __TAURI__: { core: { invoke: (cmd: string, args: unknown) => (calls.push([cmd, args]), Promise.resolve()) } } });
+    });
+    await at(page, { name: "Arugula app on test-mac", signedIn: false, firstRunV2: true });
+    const go = page.locator("[data-first-run-github]");
+    await expect(go).toHaveText("Continue with GitHub");
+    await go.click();
+    await expect(go).toHaveText("Open it again");
+    const calls = await page.evaluate(() => (window as unknown as { __calls: [string, unknown][] }).__calls);
+    expect(calls.filter(([cmd]) => cmd === "first_run_signin")).toEqual([
+      ["first_run_signin", { url: joined ? "https://control.test" : approve }],
+    ]);
+    expect(asked).toEqual(joined ? [] : [{ url: "https://control.test" }]);
+    await expect(page.locator("[data-first-run-error]")).toHaveCount(0);
+  });
+}
