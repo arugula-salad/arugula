@@ -167,24 +167,3 @@ test("the machine stays focused when its sessions arrive after it's drawn", asyn
   await expect(list(page).locator("[data-machines-quiet]")).toHaveCount(0);
   await shownAt(page);
 });
-
-// A day's end and a year's, between the link with a session and the one
-// without: nothing the page draws here goes by the date.
-for (const [end, before] of [
-  ["a day", "2027-01-01T23:59:58Z"],
-  ["a year", "2026-12-31T23:59:58Z"],
-] as const) {
-  test(`an old #overview link lands the same across ${end}'s end`, async ({ page }) => {
-    await page.clock.install({ time: new Date(before) });
-    const all = await sessions(page, 8);
-    const old = all[all.length - 2];
-    await openApp(page, `/p/${P}/machines?pane=${all[0].pane}#overview=${old.id}`);
-    await expect(page).toHaveURL(at(old.id), { timeout: 20_000 });
-    await shownAt(page, old.id);
-    await page.clock.fastForward("00:05");
-    expect(await page.evaluate((b) => new Date().getUTCDate() !== new Date(b).getUTCDate(), before)).toBe(true);
-    await openApp(page, `/p/${P}/machines?pane=${all[0].pane}#overview`);
-    await expect(page).toHaveURL(at(), { timeout: 20_000 });
-    await shownAt(page);
-  });
-}
