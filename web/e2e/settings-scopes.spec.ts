@@ -741,6 +741,8 @@ test("the zoom keys walk its sections (Arugula #2468): ↵ opens one and folds t
   await open(page, "/settings");
   const frame = page.locator("[data-work-frame].settings-host");
   const list = page.locator('[data-work-list-of="settings"]');
+  // Its rows once they're read (the sections say what they are as they draw).
+  await expect(list.locator("[data-work-row]").nth(2)).toBeVisible();
   const ids = await list.locator("[data-work-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.workRow!));
   expect(ids.length).toBeGreaterThan(2);
   await list.locator(`[data-work-row="${ids[1]}"] > .k-row-line`).focus();
