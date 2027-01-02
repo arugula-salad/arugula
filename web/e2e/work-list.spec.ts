@@ -136,7 +136,9 @@ test("beside a Doc, the project's Docs, the newest first", async ({ page }) => {
 async function openProto(page: Page) {
   await page.addInitScript((o) => ((window as unknown as { __protoOrigin: string }).__protoOrigin = o), PROTO_ORIGIN);
   await page.route(`${PROTO_ORIGIN}/**`, (r) => r.fulfill({ contentType: "text/html", body: "<!doctype html><title>runner</title>" }));
-  await page.route(new RegExp(`/api/projects/${P}/docs$`), (r) => r.fulfill({ json: { project: P, docs: DOCS, writer: true } }));
+  // Cloud's setup (its docs-platform :559): seven Docs in the project.
+  const seven = [...DOCS, ...[4, 5, 6, 7].map((n) => doc(`pdc_000${n}`, `Plan ${n}`, n))];
+  await page.route(new RegExp(`/api/projects/${P}/docs$`), (r) => r.fulfill({ json: { project: P, docs: seven, writer: true } }));
   const proto = DOCS.find((d) => d.layout === "prototype")!;
   await page.route(new RegExp(`/api/projects/${P}/docs/${proto.id}$`), (r) => r.fulfill({ json: { doc: proto, sections: [{ id: "s1", heading: "Why", intent: "", body: PROTO, rev: 1 }], assets: [], writer: true, deleter: true, link: null } }));
   await open(page, `/p/${P}/docs/${proto.id}`);
@@ -148,6 +150,7 @@ test("a prototype Doc fills the page to the window's foot with the Docs' list fo
   // Stacked, the list is its strip in the Doc's own row, not a row over it.
   const strip = page.locator("[data-work-strip]");
   await expect(strip).toBeVisible();
+  await expect(page.locator("[data-work-list]")).toHaveAttribute("aria-label", "Docs");
   const frame = page.locator("[data-prototype-frame]");
   await expect(frame).toBeVisible();
   const s = (await strip.boundingBox())!;
