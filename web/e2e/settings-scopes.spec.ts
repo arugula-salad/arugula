@@ -735,3 +735,25 @@ test("at a mid width (1000 px) the list of its sections stays open: the chief of
   await list.locator('[data-work-row="notifications"] > .k-row-line').click();
   await expect(page).toHaveURL(/\/settings\/you\/notifications$/);
 });
+
+test("the zoom keys walk its sections (Arugula #2468): ↵ opens one and folds the list, [ ] the ones beside it, Esc the list again", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, "/settings");
+  const frame = page.locator("[data-work-frame].settings-host");
+  const list = page.locator('[data-work-list-of="settings"]');
+  const ids = await list.locator("[data-work-row]").evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.workRow!));
+  expect(ids.length).toBeGreaterThan(2);
+  await list.locator(`[data-work-row="${ids[1]}"] > .k-row-line`).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/settings/you/${ids[1]}$`));
+  await expect(frame).toHaveAttribute("data-list", "folded");
+  await page.keyboard.press("]");
+  await expect(page).toHaveURL(new RegExp(`/settings/you/${ids[2]}$`));
+  await page.keyboard.press("[");
+  await page.keyboard.press("[");
+  await expect(page).toHaveURL(new RegExp(`/settings/you/${ids[0]}$`));
+  await expect(frame).toHaveAttribute("data-list", "folded");
+  await page.keyboard.press("Escape");
+  await expect(frame).toHaveAttribute("data-list", "open");
+  await expect(list.locator(`[data-work-row="${ids[0]}"] > .k-row-line`)).toBeFocused();
+});
