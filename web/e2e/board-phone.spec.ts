@@ -156,10 +156,10 @@ test("the board's panel has a height under the lanes, portrait and landscape, an
     const side = page.locator(".board-desk-side");
     const panel = side.locator("[data-kit=panel]");
     await panel.scrollIntoViewIfNeeded();
-    // It was a few pixels tall: now most of the screen, Needs you over it.
+    // It was a few pixels tall: now most of the screen, the board's Needs you over it (in the board, Arugula #2465).
     const box = (await panel.boundingBox())!;
     expect(box.height, size.name).toBeGreaterThan(Math.min(size.height * 0.6, 280));
-    const needs = (await side.locator("[data-needs-list]").boundingBox())!;
+    const needs = (await page.locator(".board-desk-main [data-needs-list]").boundingBox())!;
     expect(needs.y + needs.height).toBeLessThanOrEqual(box.y + 1);
     // The board's tab is in front on its channel (#1617); a tap on Agent shows its lead, and Chat its channel again (Arugula #2387).
     const tabs = panel.locator("[role=tab]");
@@ -171,13 +171,8 @@ test("the board's panel has a height under the lanes, portrait and landscape, an
     expect((await panel.boundingBox())!.height).toBeGreaterThan(Math.min(size.height * 0.6, 280));
     await panel.locator('[data-panel-view="chat"]').tap();
     await expect(panel.locator('[data-panel-view="chat"]')).toHaveAttribute("aria-pressed", "true");
-    // Collapsed, it's a bar across the column; a tap opens it again.
-    await panel.locator("[data-panel-collapse]").tap();
-    const bar = side.locator("[data-panel-open]");
-    const strip = (await bar.boundingBox())!;
-    expect(strip.width).toBeGreaterThan(size.width / 2);
-    await bar.tap();
-    await expect(panel).toBeVisible();
+    // It never folds (Arugula #2465).
+    await expect(side.locator("[data-panel-collapse], [data-panel-open]")).toHaveCount(0);
   }
 });
 

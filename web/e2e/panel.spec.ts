@@ -1,7 +1,7 @@
 // The agent panel (Lift 4, #1480) on the Overview, in the app's frame over
 // the suite's daemon (./overview-fixture.ts): the chief of staff first, a
-// peek that follows the selection in Needs you, the widths (its edge dragged, Arugula #2383; `[` `]` `\`,
-// remembered), `l` and `h` moving focus, Chat and Agent (`v`, Arugula
+// peek that follows the selection in Needs you, its width its place's (no
+// drag, fold or width keys, Arugula #2465), `l` and `h` moving focus, Chat and Agent (`v`, Arugula
 // #2387): Agent the agent itself, live in a well, as Machines draws it,
 // the floor (`f`: the body over the page; ⤢ or Esc out), an ended session
 // read only, a message's replies opening in the panel (its row: Back to
@@ -142,90 +142,15 @@ test("a picture dropped on an agent block in Agent goes with the message to the 
   await expect(block.locator(".agent-attached-file")).toHaveCount(0);
 });
 
-test("widths: 420 by default, [ narrower to 320, ] wider to 600, \\ a strip and back; kept across a reload", async ({ page }) => {
+test("no drag, no fold, no width keys (Arugula #2465): [, ] and \\ leave it as it is, and it has no edge or collapse", async ({ page }) => {
   await overview(page);
-  await expect(col(page)).toHaveAttribute("data-panel-width", "420");
   const width = async () => Math.round((await col(page).boundingBox())!.width);
   expect(await width()).toBe(420);
+  await expect(page.locator("[data-panel-edge], [data-panel-collapse], [data-panel-open]")).toHaveCount(0);
   await blur(page);
-  await page.keyboard.press("[");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "320");
-  expect(await width()).toBe(320);
-  await page.keyboard.press("[");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "320");
-  await page.keyboard.press("]");
-  await page.keyboard.press("]");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "600");
-  expect(await width()).toBe(600);
-  await page.keyboard.press("\\");
-  await expect(col(page)).toHaveAttribute("data-panel-shut", "");
-  await expect(panel(page)).toHaveCount(0);
-  expect(await width()).toBeLessThan(60);
-  await page.keyboard.press("\\");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "600");
-  // Kept for the person, across a reload.
-  await page.reload();
-  await expect(col(page)).toHaveAttribute("data-panel-width", "600", { timeout: 20_000 });
-  // The strip's button opens it too.
-  await page.locator("[data-panel-collapse]").click();
-  await page.locator("[data-panel-open]").click();
+  for (const k of ["[", "]", "\\"]) await page.keyboard.press(k);
   await expect(panel(page)).toBeVisible();
-});
-
-test("its left edge drags it (Arugula #2383): wider, held at 320, folded past it and open at 320 on the way back, without letting go; kept across a reload", async ({ page }) => {
-  await overview(page);
-  await expect(col(page)).toHaveAttribute("data-panel-width", "420");
-  const edge = page.locator("[data-panel-edge]");
-  const b = (await edge.boundingBox())!;
-  const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x - 100, y, { steps: 4 });
-  await expect(col(page)).toHaveAttribute("data-panel-width", "520");
-  await page.mouse.move(x + 180, y, { steps: 4 });
-  await expect(col(page)).toHaveAttribute("data-panel-width", "320");
-  await page.mouse.move(x + 260, y, { steps: 4 });
-  await expect(col(page)).toHaveAttribute("data-panel-shut", "");
-  await expect(panel(page)).toHaveCount(0);
-  await page.mouse.move(x + 150, y, { steps: 4 });
-  await expect(col(page)).toHaveAttribute("data-panel-width", "320");
-  await expect(panel(page)).toBeVisible();
-  await page.mouse.move(x - 50, y, { steps: 4 });
-  await page.mouse.up();
-  await expect(col(page)).toHaveAttribute("data-panel-width", "470");
-  expect(Math.round((await col(page).boundingBox())!.width)).toBe(470);
-  await page.reload();
-  await expect(col(page)).toHaveAttribute("data-panel-width", "470", { timeout: 20_000 });
-  // The keyboard: the handle's arrows resize it, Enter folds it and opens it again.
-  await page.locator("[data-panel-edge]").focus();
-  await page.keyboard.press("ArrowLeft");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "494");
-  await page.keyboard.press("Enter");
-  await expect(col(page)).toHaveAttribute("data-panel-shut", "");
-  await page.locator("[data-panel-edge]").focus();
-  await page.keyboard.press("Enter");
-  await expect(col(page)).toHaveAttribute("data-panel-width", "494");
-});
-
-test("a touch drags its edge too (Arugula #2383), and from the strip opens it", async ({ page }) => {
-  await overview(page);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
-  const touch = async (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) =>
-    cdp.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
-  const drag = async (by: number[]) => {
-    const b = (await page.locator("[data-panel-edge]").boundingBox())!;
-    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
-    await touch("touchStart", x, y);
-    for (const dx of by) await touch("touchMove", x + dx, y);
-    await touch("touchEnd", x, y);
-  };
-  await drag([-20, -60, -80]);
-  await expect(col(page)).toHaveAttribute("data-panel-width", "500");
-  await drag([100, 200, 340]);
-  await expect(col(page)).toHaveAttribute("data-panel-shut", "");
-  await drag([-100, -200, -320]);
-  await expect(col(page)).toHaveAttribute("data-panel-width", "356");
+  expect(await width()).toBe(420);
 });
 
 test("Needs you against the panel (Arugula #2384): the divider sets its share and Minimize folds it to a line, both kept in the account's prefs", async ({ page }) => {
@@ -279,8 +204,8 @@ test("l focuses the panel; h is unbound by default (#1534)", async ({ page }) =>
   await expect(panel(page)).toBeFocused();
   // Every one of the panel's bound keys is in the table, so `?` lists it.
   const ids = await page.evaluate(() => (window as unknown as { __arugulaKeys: () => string[] }).__arugulaKeys());
-  for (const id of ["panel-focus", "panel-staff", "panel-view", "panel-floor", "panel-narrow", "panel-wide", "panel-collapse", "panel-back"]) expect(ids).toContain(id);
-  expect(ids).not.toContain("panel-work");
+  for (const id of ["panel-focus", "panel-staff", "panel-view", "panel-floor", "panel-back"]) expect(ids).toContain(id);
+  for (const id of ["panel-work", "panel-narrow", "panel-wide", "panel-collapse"]) expect(ids).not.toContain(id);
 });
 
 test("a peeked terminal opens on Agent, its screen live in a well (#1617, Arugula #2388); v flips to Chat and back", async ({ page }) => {

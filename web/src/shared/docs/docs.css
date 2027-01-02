@@ -3,9 +3,10 @@
    Doc block's renderer, with its styles (../style.css's .doc); this is the
    page around it and the writer's form. It fits a phone. */
 
-/* A Doc's page (Lift 6b): the work column (its paper, the comments' margin
-   beside it, and the contents), then the agent panel with its author,
-   folded. The work column scrolls; the contents stay in view. */
+/* A Doc's page (Lift 6b), in the work sections' frame (kit/work-frame.tsx,
+   Arugula #2465): the thing (its paper, the comments' margin beside it, and
+   the contents), then the agent column with its writer. The thing scrolls;
+   the contents stay in view. */
 .platform-main:has(> .doc-place) {
   display: flex;
   flex-direction: column;
@@ -14,7 +15,7 @@
 
 .doc-place {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--gap);
   flex: 1;
   min-height: 0;
@@ -27,6 +28,10 @@
   grid-template-columns: minmax(0, 1fr) 230px;
   align-items: start;
   min-height: 0;
+}
+
+/* In a pane, the Doc scrolls itself; on its page, the frame's thing does. */
+.doc-place-pane .doc-place-work {
   overflow-y: auto;
 }
 
@@ -144,19 +149,8 @@
   }
 }
 
-/* Under it the work fills, the folded panel a bar at its foot (#1548). */
+/* Under it the agent column goes under the Doc (#1548; kit.css). */
 @media (max-width: 1000px) {
-  .doc-place {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
-  }
-  .doc-place > .k-panel-col.is-shut {
-    width: auto;
-    height: auto;
-  }
-  .doc-place .k-panel-strip svg {
-    transform: rotate(90deg);
-  }
   .doc-place .doc-head-row {
     display: block;
   }

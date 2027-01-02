@@ -36,12 +36,12 @@ test("a screen's key beats the panel's, which beats one that's everywhere: one r
     { id: "panel-floor", key: "key:f", context: "panel" },
     { id: "board.find", key: "key:f" },
     { id: "look", key: "key:s", context: "everywhere" },
-    { id: "panel-collapse", key: "key:s", context: "panel" },
+    { id: "panel-staff", key: "key:s", context: "panel" },
   ]);
   assert.equal(press(key("l"), false), true);
   assert.equal(press(key("f"), false), true);
   assert.equal(press(key("s"), false), true);
-  assert.deepEqual(ran, ["board.lead", "board.find", "panel-collapse"]);
+  assert.deepEqual(ran, ["board.lead", "board.find", "panel-staff"]);
   off();
 });
 

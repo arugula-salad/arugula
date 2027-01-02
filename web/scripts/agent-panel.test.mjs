@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { agentName, rungOf } from "../src/shared/agent-name.ts";
-import { chiefTarget, panelKey } from "../src/shared/kit/panel-key.ts";
+import { CHIEF_KEY, chiefTarget, frontOf, panelKey } from "../src/shared/kit/panel-key.ts";
 import { lastLines, partsOf } from "../src/shared/transcript.ts";
 
 test("an agent is named by its work, else its session, else its machine; the chief of staff always by its rung", () => {
@@ -100,22 +100,12 @@ test("the project's chief of staff, by its session, its pane's or its title, is 
   assert.ok(!chiefTarget({ kind: "thread", room: "dm_staff", title: cos }, "prj_1"));
 });
 
-test("the panel's edge (Arugula #2383): follows the pointer from 320 to 760, folds 120 past the least, and opens at the least on the way back", async () => {
-  const { dragged, sizeOf, stepped, clampWidth } = await import("../src/shared/kit/panel-width.ts");
-  assert.deepEqual(dragged(420, -100), { w: 520, shut: false }, "left widens");
-  assert.deepEqual(dragged(420, 60), { w: 360, shut: false });
-  assert.deepEqual(dragged(420, 200), { w: 320, shut: false }, "held at the least");
-  assert.deepEqual(dragged(420, 230), { w: 320, shut: true }, "past it by 120, folded");
-  assert.deepEqual(dragged(420, 210), { w: 320, shut: false }, "back again, open at the least");
-  assert.deepEqual(dragged(420, -1000), { w: 760, shut: false });
-  assert.deepEqual(dragged(420, -1000, 1000), { w: 520, shut: false }, "the page keeps 480");
-  // From the strip (36 wide): it opens once the edge would be 200 in.
-  assert.equal(dragged(36, -100).shut, true);
-  assert.deepEqual(dragged(36, -170), { w: 320, shut: false });
-  assert.deepEqual(dragged(36, -400), { w: 436, shut: false });
-  assert.deepEqual([stepped(420, -1), stepped(320, -1), stepped(320, 1), stepped(500, 1), stepped(700, 1), stepped(700, -1)], [320, 320, 420, 600, 700, 600]);
-  assert.deepEqual(sizeOf({ w: 9000, shut: 1 }), { w: 760, shut: true });
-  assert.equal(sizeOf({ w: "wide" }), null);
-  assert.equal(sizeOf(null), null);
-  assert.equal(clampWidth(10), 320);
+test("a work section's agent column (Arugula #2465): the place's pick, else a visitor, else whoever is in charge, else the chief of staff", () => {
+  const lead = { kind: "thread", room: "brd_1", title: "# Launch", agent: { kind: "agent", role: "lead", machine: "m1", session: "launch-lead" } };
+  const worker = { kind: "agent", role: "worker", machine: "m1", pane: 7 };
+  assert.equal(frontOf(null, null), undefined, "nobody in charge: ✦");
+  assert.equal(frontOf(lead, null), panelKey(lead));
+  assert.equal(frontOf(lead, worker), panelKey(worker), "a peeked worker comes to the front");
+  assert.equal(frontOf(lead, worker, CHIEF_KEY), CHIEF_KEY, "the place's pick wins");
+  assert.equal(frontOf(undefined, undefined, panelKey(lead)), panelKey(lead));
 });

@@ -128,9 +128,6 @@ export const CONTROLS = {
   "panel-staff": { label: "The chief of staff, and back", where: "panel", verb: "staff", core: true, keys: both("key:s") },
   "panel-view": { label: "Agent, and back to Chat, in the panel", where: "panel", verb: "view", keys: both("key:v") },
   "panel-floor": { label: "The panel's transcript, chat or terminal full screen, and back", where: "panel", verb: "floor", keys: both("key:f") },
-  "panel-narrow": { label: "Narrower panel", where: "panel", verb: "narrower", keys: both("key:[") },
-  "panel-wide": { label: "Wider panel", where: "panel", verb: "wider", keys: both("key:]") },
-  "panel-collapse": { label: "Collapse the panel to a strip, and back", where: "panel", verb: "collapse", keys: both("key:\\") },
   // From a field too (the floor's composer), but never a terminal's.
   "panel-back": { label: "Leave the floor, or a thread in the panel", where: "panel", verb: "back", keys: both("*+key:escape"), hint: range("esc") },
   // In an agent's composer, its field empty (Arugula #2279): the newest message you queued goes now, its turn stopped for it.

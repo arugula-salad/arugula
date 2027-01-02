@@ -5,12 +5,18 @@
 // the address (../paths.ts), so a link opens a section; an old link's
 // `#section` lands on it too. A machine's are a scope too, Machine (Arugula
 // #2186): a machine's menu's Settings… opens it at the machine shown.
+//
+// Beside it, the work sections' agent column (../../shared/kit/work-frame,
+// Arugula #2465): nobody is in charge of a setting, so it's the chief of
+// staff, of the project shown or else the one you're in.
 
 import { Tabs } from "../../shared/kit/tabs";
+import { AgentColumn, WorkFrame } from "../../shared/kit/work-frame";
 import { useSubscribe } from "../../shared/ui/hooks";
 import { SettingsList } from "../../shared/ui/settings-list";
 import { names } from "../links";
 import { go, pathOf, type SettingsRoute } from "../router";
+import { currentProject } from "../current-project";
 import { session } from "../session";
 import { choicesOf, scopeRoute, SCOPE_KEYS, SCOPES, type SettingsScope } from "../settings/scopes";
 import { useMachines } from "./machine-settings";
@@ -19,8 +25,9 @@ export function SettingsPage({ r }: { r: SettingsRoute }) {
   useSubscribe((fn) => session.subscribe(fn));
   const scope = SCOPES[r.scope] as SettingsScope;
   const at = (s: string | null): string => pathOf({ ...r, section: s ?? undefined, ...(r.scope === "project" && s !== "repos" ? { link: undefined } : {}) } as SettingsRoute, names);
+  const project = r.scope === "project" ? r.project : currentProject();
   return (
-    <div class="settings-host" data-settings-page={r.scope} {...hooksOf(r)}>
+    <WorkFrame class="settings-host" data-settings-page={r.scope} {...hooksOf(r)} agent={project ? <AgentColumn project={project} /> : null}>
       <SettingsList
         label="Settings"
         section={r.section}
@@ -46,7 +53,7 @@ export function SettingsPage({ r }: { r: SettingsRoute }) {
       >
         {(scope.sections as (r: SettingsRoute) => preact.ComponentChildren)(r)}
       </SettingsList>
-    </div>
+    </WorkFrame>
   );
 }
 

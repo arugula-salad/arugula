@@ -1,12 +1,12 @@
 // The board's desk (Lift 5a, plan §3.3; "desk" is the code's word, never
 // the screen's): what the Boards page draws around a board's lanes. On the
-// left two thirds, the tabs (`1`–`6`: the board's own, then those opened
+// left, the tabs (`1`–`6`: the board's own, then those opened
 // beside it, Lift 5b's ./arranged.tsx), the red alert strip, the open PRs folded one row each, and the
-// title block and progress (its lead is the panel's, #1571). On the right third, the
-// board's Needs you as NeedRows (its asks, and the agents' asks and to-dos
-// on its issues from the project's Inbox, Arugula #1469; a teammate's
-// folded under one neutral row each),
-// then the agent panel (#1520, #1522's shape): ✦ the chief of staff, and
+// title block and progress (its lead is the panel's, #1571), with the
+// board's Needs you over its panes as NeedRows (its asks, and the agents'
+// asks and to-dos on its issues from the project's Inbox, Arugula #1469; a
+// teammate's folded under one neutral row each). On the right, the work
+// sections' agent column (#1520, #1522's shape; Arugula #2465): ✦ the chief of staff, and
 // the board's one tab, which flips between its lead (Lead 🔒, the private
 // conversation) and its channel (# the board, its thread). A page without
 // the agent panel (no machines) keeps the board's thread alone. A tile
@@ -25,6 +25,7 @@ import { CallBar, CallButton, CallLive, useInCall } from "../chat/call-bar";
 import { useSubscribe } from "../ui/hooks";
 import { Avatar } from "../kit/avatar";
 import { CHIEF_KEY, Panel, panelKey, usePanel, type AgentTarget, type PanelTarget } from "../kit/panel";
+import { AgentColumn } from "../kit/work-frame";
 import { PrMark, prMarkOf } from "../kit/pr-mark";
 import { Row } from "../kit/row";
 import { StateMark } from "../kit/state-mark";
@@ -209,8 +210,8 @@ export function workerOf(r: BoardRow, board: string): PanelTarget | null {
   return { kind: "agent", role: "worker", machine: w.machine, pane: Number.isFinite(pane) ? pane : undefined, board, row: r.id, title: r.live && "number" in r.live ? `#${r.live.number}` : w.name, room };
 }
 
-/** The board's right third under Needs you (#1520): the agent panel, with the chief of staff and the board's tab (its channel in Chat, its lead in Agent; Arugula #2387), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
-export function BoardSide({ view, id, phone, above, peek, onPeekClose, write }: { view: BoardView; id: string; phone: boolean; above: ComponentChildren; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
+/** The board's agent column (#1520; the work sections' one, Arugula #2465): the chief of staff and the board's tab, whoever is in charge of it (its channel in Chat, its lead in Agent; Arugula #2387), and `peek` (a card's worker, `j`/`k`) as a visitor; the board's thread alone where the page has no agent panel. */
+export function BoardSide({ view, id, phone, peek, onPeekClose, write }: { view: BoardView; id: string; phone: boolean; peek?: PanelTarget | null; onPeekClose?: () => void; write?: boolean }) {
   const AgentPanel = usePanel();
   const b = view.board;
   const lead = b.lead;
@@ -234,19 +235,14 @@ export function BoardSide({ view, id, phone, above, peek, onPeekClose, write }: 
   // A worker peeked comes to the front; let go, the board's tab is.
   const peekKey = peek ? panelKey(peek) : undefined;
   useEffect(() => setFront(peekKey ?? boardKey), [peekKey]);
-  if (!AgentPanel) return (
-    <>
-      {above}
-      <LeadPanel view={view} id={id} phone={phone} write={write} />
-    </>
-  );
+  if (!AgentPanel) return <LeadPanel view={view} id={id} phone={phone} write={write} />;
   const shown = front === undefined || front === boardKey || front === peekKey ? front : boardKey;
   return (
-    <AgentPanel
+    <AgentColumn
       project={b.project}
-      above={above}
-      targets={[board, ...(peek ? [peek] : [])]}
-      current={shown}
+      charge={board}
+      visitor={peek}
+      current={shown ?? CHIEF_KEY}
       onPick={(k) => setFront(k === CHIEF_KEY ? undefined : k)}
       onClose={peek ? (k) => k === peekKey && onPeekClose?.() : undefined}
     />

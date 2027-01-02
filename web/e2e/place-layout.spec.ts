@@ -112,7 +112,7 @@ test("Review on a board's PR pane opens the review block beside it on the board,
   await expect(p).toBeVisible();
 });
 
-test("the board is its tab's default pane; a PR from the fold opens beside it, yours and focused, and the right column narrows to a quarter", async ({ page }, info) => {
+test("the board is its tab's default pane; a PR from the fold opens beside it, yours and focused, and the agent column keeps its width (Arugula #2465)", async ({ page }, info) => {
   const l = await openBoard(page);
   await expect(tabs(page)).toHaveText(["Product improvements1"]);
   // The board is quiet: its own heading, no title row.
@@ -131,9 +131,7 @@ test("the board is its tab's default pane; a PR from the fold opens beside it, y
   // The board compacts beside it.
   await expect(page.locator('[data-board-default="lanes"]')).toHaveAttribute("data-pane-compact", "");
   await expect(page.locator(`[data-board-desk="${B}"]`)).toHaveAttribute("data-board-beside", "");
-  const desk = (await page.locator(`[data-board-desk="${B}"]`).boundingBox())!.width;
-  await expect.poll(side).toBeLessThan(wide);
-  expect(await side()).toBeLessThan(desk * 0.27);
+  expect(Math.abs((await side()) - wide)).toBeLessThan(1);
   // "changed by you · Reset", while it differs from the default.
   await expect(page.locator("[data-board-changed]")).toContainText("changed by you");
   await page.screenshot({ path: info.outputPath("board-pr-beside.png") });
