@@ -114,15 +114,17 @@ export function AgentColumn({ project, charge, visitor, current, onPick, onClose
 
 /** A work section: its list (a `WorkList`), the thing, then its agent
  * column. Esc opens a folded list, after anything open on the page had it
- * (a menu, a dialog, a field, the page's own) and before the back stack. */
-export function WorkFrame({ list, agent, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
+ * (a menu, a dialog, a field, the page's own) and before the back stack.
+ * `ownFocus`: the thing keeps its own (a board's desk, whose panes say
+ * which has the keys), so the frame's thing takes none of a click's. */
+export function WorkFrame({ list, agent, ownFocus, class: cls, children, ...data }: { list?: ComponentChildren; agent: ComponentChildren; ownFocus?: boolean; class?: string; children: ComponentChildren } & { [d: `data-${string}`]: unknown }) {
   const folded = useListFolded();
   const on = !!list && !!folded;
   useBindings([{ ...control("work.list-open"), when: (e) => on && !escapeTaken(e) && !dialogUp(), run: () => openList() }], [on]);
   return (
     <div class={["k-work", list ? "has-list" : "", cls].filter(Boolean).join(" ")} data-work-frame data-list={list ? (folded ? "folded" : "open") : undefined} {...data}>
       {list}
-      <div class="k-work-thing" data-work tabIndex={-1}>
+      <div class="k-work-thing" data-work={ownFocus ? undefined : true} tabIndex={ownFocus ? undefined : -1}>
         {children}
       </div>
       {agent}

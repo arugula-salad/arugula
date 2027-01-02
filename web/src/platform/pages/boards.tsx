@@ -556,7 +556,7 @@ function BoardDesk({ p, id }: { p: PlatformProject; id: string }) {
   // The project's boards beside it (Arugula #2467); its lead is in the desk's own column.
   const phone = usePhone();
   return (
-    <WorkFrame class="boards-work" list={phone ? undefined : <BoardSiblings project={p.id} board={id} />} agent={null}>
+    <WorkFrame class="boards-work" ownFocus list={phone ? undefined : <BoardSiblings project={p.id} board={id} />} agent={null}>
       <div class="boards-board" data-board-page={id}>
         <BoardPanel
           placement="desk"

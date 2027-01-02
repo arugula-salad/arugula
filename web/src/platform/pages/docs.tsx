@@ -39,6 +39,7 @@ import { onBoardWords } from "../../shared/boards/text";
 import { makerLabel } from "../../shared/issues/text";
 import { useMedia, usePhone, useSubscribe } from "../../shared/ui/hooks";
 import { DocSiblings } from "./work-lists";
+import { useListFolded } from "../../shared/kit/work-list";
 import { Modal } from "../../shared/ui/modal";
 import { Time } from "../../shared/ui/time";
 import { DocBlock } from "../../shared/docs/doc-render";
@@ -442,9 +443,13 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
   const images = useProjectImages(project, doc);
   const reader = useRef<HTMLElement>(null);
   // Where the contents' rail folds away (docs.css), they're in the ⋯ (Arugula #1548).
-  const narrow = useMedia("(max-width: 1100px)");
   // A phone has its own way between Docs: no list beside it.
   const phone = usePhone();
+  // With the Docs beside it (Arugula #2467), under 1440 the contents go in the ⋯ too, so the comments' margin keeps its room.
+  const listFolded = useListFolded();
+  const small = useMedia("(max-width: 1100px)");
+  const under1440 = useMedia("(max-width: 1439px)");
+  const narrow = small || (under1440 && !!listed && !phone && !listFolded);
   const { NeedsYou } = usePlatformApi();
   useSeenDoc(project, doc, !pane);
   if (!p) return <Missing what="That project isn't one of yours (or it's gone)." />;
@@ -481,7 +486,7 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
   const byChief = !!agent && chiefProject(agent.session) === project;
   const author = agent && !byChief ? authorOf(agent) : null;
   const work = (
-    <div class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined}>
+    <div class="doc-place-work" data-work={pane ? "" : undefined} tabIndex={pane ? -1 : undefined} data-toc-away={narrow && !pane ? "" : undefined}>
       <section class="project-doc" ref={reader}>
         {/* Needs you, the one list (Arugula #1654), over the Doc and folded to its line, so the Doc isn't pushed down: its rail is too narrow to answer in. */}
         {NeedsYou && !pane && <NeedsYou project={project} folded here={{ label: "On this Doc", has: (i) => i.subject.type === "doc" && i.subject.id === doc }} />}
@@ -509,7 +514,7 @@ export function DocPage({ project, doc, more, pane, listed }: { project: string;
         {view && !pane && <PublicLinkBar project={project} view={view} reload={again} />}
         {view && writer && !pane && <DocWriter project={project} view={view} wrote={show} />}
       </section>
-      {view && !pane && <DocToc sections={sections} reader={reader} linked={linked} />}
+      {view && !pane && !narrow && <DocToc sections={sections} reader={reader} linked={linked} />}
     </div>
   );
   const data = { "data-doc-page": doc, "data-writer": view ? String(writer) : undefined };

@@ -140,6 +140,9 @@
 }
 
 /* Narrow: the contents fold away; the panel goes under the work. */
+/* Its contents in the ⋯ (beside the Docs' list under 1440, Arugula #2467): the work one column. */
+.doc-place-work[data-toc-away] { grid-template-columns: minmax(0, 1fr); }
+
 @media (max-width: 1100px) {
   .doc-place-work {
     grid-template-columns: minmax(0, 1fr);
