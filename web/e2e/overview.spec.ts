@@ -23,7 +23,7 @@ test.use({ permissions: ["local-network-access"] });
 test.describe("on a computer", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("two thirds and one third: the title line, Boards as a ledger with the still ones in view, Running; Needs you over the panel on the right", async ({ page }, info) => {
+  test("the canvas and its column: the title line, Needs you, Boards as a ledger with the still ones in view, Running; the chief of staff alone on the right", async ({ page }, info) => {
     const { term } = await overview(page);
     const main = page.locator("[data-ov-main]");
     await expect(main.locator("h1")).toHaveText("Arugula");
@@ -55,11 +55,13 @@ test.describe("on a computer", () => {
     const last = launch.locator("[data-ov-board-last]");
     await expect(last).toHaveText(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
     expect(await last.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-    // The right: Needs you above the panel, as wide as the panel (420 by default).
+    // The right: the chief of staff's panel alone, 420 px (Arugula #2475); Needs you is on the canvas, under the title.
     const [m, side] = await Promise.all([main.boundingBox(), page.locator("[data-ov-side]").boundingBox()]);
     expect(side!.x).toBeGreaterThan(m!.x + m!.width);
     expect(Math.round(side!.width)).toBe(420);
-    await expect(page.locator("[data-ov-side] [data-panel-col] > [data-needs-list] + [data-panel-split] + [data-kit=panel]")).toHaveCount(1);
+    await expect(page.locator("[data-ov-side] [data-needs-list]")).toHaveCount(0);
+    await expect(page.locator("[data-ov-side] [data-kit=panel]")).toHaveCount(1);
+    await expect(main.locator("[data-ov-title] + [data-needs-list]")).toHaveCount(1);
     // Nothing of the old Overview: no zoom pill, no divider, no briefing, no Not on a card.
     await expect(page.locator("[data-ov-levels], [data-ov-split], [data-ov-briefing], [data-ov-loose]")).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("overview.png") });
@@ -929,13 +931,11 @@ test.describe("on a computer", () => {
       const m = await page.evaluate(() => {
         const box = (s: string) => document.querySelector(s)!.getBoundingClientRect();
         const kit = parseFloat(getComputedStyle(document.querySelector(".ov")!).rowGap);
-        const tabs = box("[data-ov-main] .ov-tabs"), title = box("[data-ov-main] .ov-title");
-        const needs = box("[data-ov-side] .k-needs-list"), panel = box("[data-ov-side] .k-panel");
-        return { kit, gutter: box("[data-ov-side]").left - box("[data-ov-main]").right, work: title.top - tabs.bottom, side: panel.top - needs.bottom };
+        const title = box("[data-ov-main] .ov-title"), needs = box("[data-ov-main] .k-needs-list");
+        return { kit, gutter: box("[data-ov-side]").left - box("[data-ov-main]").right, work: needs.top - title.bottom };
       });
       expect(m.kit).toBe(12);
       expect(m.work).toBe(m.kit);
-      expect(m.side).toBe(m.kit);
       expect(m.gutter).toBeGreaterThan(m.kit);
     });
   }

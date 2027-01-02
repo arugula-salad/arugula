@@ -11,10 +11,10 @@ import { both, type Binding, type Context, type Group, type Os } from "./keys.ts
 
 /** Where a control applies: one page, the agent panel (on any page that
  * has one), the machine's workspace, the desktop app, a field (any, on any
- * page), a work section (./kit/work-frame's) and its list while focus is
+ * page), the Overview's canvas, a work section (./kit/work-frame's) and its list while focus is
  * in it, or everywhere. A page's key beats an everywhere one, and the
  * list's beats the page's; two in one place may not share one. */
-export type Where = "everywhere" | "field" | "panel" | "needs" | "board" | "docs" | "chat" | "workspace" | "app" | "work" | "list";
+export type Where = "everywhere" | "field" | "panel" | "needs" | "overview" | "board" | "docs" | "chat" | "workspace" | "app" | "work" | "list";
 
 export interface Control {
   label: string;
@@ -82,6 +82,12 @@ export const CONTROLS = {
   "needs-next": { label: "Next thing that needs you", where: "needs", group: "needs", keys: none },
   "needs-open": { label: "Open it where it is", where: "needs", verb: "open", group: "needs", chip: "go there", keys: both("Enter"), hint: range("↵") },
 
+  // The Overview's canvas (One layout, P9 and P10, Arugula #2475): `j` `k` go on from Needs you into its boards, `↵` opens one; `n` is work.need's.
+  "ov.board-next": { label: "The next board on the Overview", where: "overview", verb: "next", keys: both("key:j") },
+  "ov.board-prev": { label: "The board before, or back up into Needs you", where: "overview", verb: "prev", keys: both("key:k") },
+  "ov.board-open": { label: "Open the board", where: "overview", verb: "open", chip: "open", keys: both("Enter"), hint: range("↵") },
+  "ov.back": { label: "Back to the canvas, from a tab the chief of staff placed", where: "overview", verb: "back", chip: "Overview", keys: both("key:escape"), hint: range("esc") },
+
   // Docs
   "docs.next": { label: "The next Doc", where: "docs", verb: "next", chip: "move", keys: both("key:j", "ArrowDown"), hint: jk },
   "docs.prev": { label: "The Doc before", where: "docs", verb: "prev", keys: both("key:k", "ArrowUp") },
@@ -89,7 +95,7 @@ export const CONTROLS = {
   "docs.mine": { label: "Mine or all", where: "docs", verb: "mine", chip: "mine", keys: both("key:m") },
 
   // A board
-  "board.tab": { label: "A tab of the board or the Overview", where: "board", chip: "tabs", keys: both("Digit1", "Digit2", "Digit3", "Digit4"), hint: range("1–4") },
+  "board.tab": { label: "A tab of the board", where: "board", chip: "tabs", keys: both("Digit1", "Digit2", "Digit3", "Digit4"), hint: range("1–4") },
   "board.pane.back": { label: "Back from a maximised pane", where: "board", verb: "back", group: "panes", keys: both("key:escape"), hint: range("esc") },
   "board.next": { label: "The next row", where: "board", verb: "next", chip: "move", keys: both("key:j"), hint: jk },
   "board.prev": { label: "The row before", where: "board", verb: "prev", keys: both("key:k") },

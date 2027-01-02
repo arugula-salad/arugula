@@ -45,7 +45,7 @@ import { asksFor, byTeammate, forTeammate, memberName, useInbox } from "../platf
 import { owners } from "../platform/owners";
 import { session } from "../platform/session";
 import { toast } from "../platform/toast";
-import { ALERTS, opens, paneOfItem, paneTarget, reviews, useNeeds, whereOf } from "./needs";
+import { ALERTS, askerOf, opens, paneOfItem, paneTarget, reviews, useNeeds, whereOf } from "./needs";
 import { WorkList } from "../shared/kit/work-list";
 import type { Sibling } from "../shared/kit/siblings";
 import { follow } from "../platform/router";
@@ -109,8 +109,10 @@ export function InboxPlace({ fleet }: { fleet: Fleet | null }) {
   // one you're in), its asker's tab, and the tab in front (none: the chief of staff).
   const [peeked, setPeeked] = useState<{ project?: string; target?: PanelTarget; current?: string }>({});
   const peek = (i: InboxItem) => {
-    const pane = fleet && paneOfItem(fleet, i);
-    const target = fleet && pane ? paneTarget(fleet, pane, "agent") : undefined;
+    // A to-do's asker too, its block's pane or, ended, its transcript read only (as the Overview's panel peeked it before its column was the chief of staff's alone, Arugula #2475).
+    const asker = fleet ? askerOf(fleet, i) : {};
+    const pane = (fleet && paneOfItem(fleet, i)) ?? asker.pane;
+    const target = fleet && pane ? paneTarget(fleet, pane, "agent") : asker.target;
     setPeeked((was) => {
       // Another project's asker: its own panel; this one's: a tab beside the last.
       const project = i.subject.project ?? was.project;

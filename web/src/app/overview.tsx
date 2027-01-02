@@ -1,21 +1,25 @@
-// The project's Overview (Lift 4, #1480; Lift 9, #1498): the page the app
-// opens on, and the chief of staff's view. On the left, tabs of panes
-// (design lift §3.12, the board's since Lift 5b): tab 1 is the title line
-// (the project, then how many sessions work, how many cards fail, how many
-// cards were done today) over its default pane, Boards (each moving board
-// a card: its mark, title, lane bar, count and what's going on in words; the
-// quiet ones folded into one card two wide, three to a row as brand v2 drew
-// them, #1567), and under them, on the reader's personal project, Your work
-// (Arugula #1400, #2078): the Claude Code and Codex conversations on their
-// own machines, the daemon page's list (../shell/ui/conversations.tsx), so
-// signing in never empties the screen; Continue here opens its pane on its machine's page. Under the
-// panes, Running is a footer one line high (what runs in the project and
-// its CI runs; it opens the Running drawer, #1626).
-// The chief of staff and you open Docs, PRs, runs and a blocked agent's
-// prompt beside Boards or in tabs; Boards compacts to a list while they're
-// open. The right column, on every tab, is Needs you, To do and a
-// teammate's asks (./overview-needs.tsx) above the agent panel, whose first
-// tab is the chief of staff; moving through Needs you peeks each asker there.
+// The project's Overview (Lift 4, #1480; Lift 9, #1498; One layout, P9,
+// P10 and P12, Arugula #2475): the page the app opens on, and the chief of
+// staff's canvas. It keeps a shape of its own, not a work section's frame:
+// on the left the canvas, which the chief of staff arranges; on the right
+// its conversation alone (the agent panel with no other tab, 420 px), where
+// first run's conversation lands (../shared/first-run-move.ts).
+// The canvas, top to bottom: the title line (the project, then how many
+// sessions work, how many cards fail, how many cards were done today);
+// Needs you, its first panel (./needs-list.tsx: the asks, the reviews, To
+// do and a teammate's asks, the chief of staff's own among them); then tab
+// 1's panes: Boards (a ledger row per board, #1607) and, on the reader's
+// personal project, Your work (Arugula #1400, #2078: the Claude Code and
+// Codex conversations on their own machines), with what the chief of staff
+// and you open beside it (a Doc, a PR, a run, a blocked agent's prompt);
+// then Running, a footer one line high (what runs in the project and its
+// CI runs; it opens the Running drawer, #1626), and the keybar.
+// `j` `k` go down Needs you and on into the boards; `↵` opens an ask where
+// it lives and a board on its page, and Esc comes back (the back stack);
+// `n` is the next ask. The pane tabs are gone (Arugula #2475): a tab the
+// chief of staff placed (the layout record keeps them) is a view of the
+// canvas, opened from its Needs-you row or the title's ⋯, with a way back
+// and Esc.
 // On a phone, one pane at a time, the whole screen, as a machine's panes
 // are (#815; Arugula #1714): Home (./home.tsx, Arugula #1813), the chief of
 // staff (the panel), Needs you, Boards (the title line, Boards and
@@ -26,16 +30,15 @@
 //
 // Its old zoom addresses (`/p/:project/board/:board`, `…/card/:row`,
 // `…/work/:session`, Arugula #1287) still land: a board on its board, a
-// card in the board's drawer over this page, a session in the panel. A card
-// the address names (`?board=&card=`) opens the board's drawer over the
-// page, so the path and Esc climb back. The grouping is
+// card in the board's drawer over this page, a session on its machine's
+// page. A card the address names (`?board=&card=`) opens the board's
+// drawer over the page, so the path and Esc climb back. The grouping is
 // ../shell/fleet-overview.ts; the machines are the machine page's
 // (./machine-page), booted once.
 
 import "./overview.css";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { BoardRow, BoardView, InboxItem, LayoutNewPane, LayoutPane, ProjectBoard } from "../shared/proto";
-import { panelKey, type PanelTarget } from "../shared/kit/panel";
 import { boards, BoardError } from "../shared/boards/store";
 import { Drawer } from "../shared/boards/card";
 import { isCard, pointerLabel } from "../shared/boards/text";
@@ -46,13 +49,13 @@ import { Mark, type State } from "../shared/kit/state-mark";
 import { Surface } from "../shared/kit/surface";
 import { usePhone, useSubscribe } from "../shared/ui/hooks";
 import { markSeen, seen, seenReady, subscribeSeen, tipsOn } from "../shared/seen";
-import { ChevronIcon, IconButton, MoreIcon, PlusIcon } from "../shared/ui/icons";
-import { openMenu, type MenuItem } from "../shared/ui/menu";
-import type { TabItem } from "../shared/kit/tabs";
+import { ChevronIcon, CloseIcon, IconButton, MoreIcon } from "../shared/ui/icons";
+import { escapeTaken, openMenu, type MenuItem } from "../shared/ui/menu";
+import { dialogUp } from "../shared/ui/modal";
 import { InViewsRow } from "../shared/kit/frame/views-row";
 import { attachSwipe } from "../shared/ui/swipe";
 import { PlaceDragGhost, TreePanes, type PaneItem } from "../shared/kit/panes/tree";
-import { addPane, ChangedLine, PlaceTabs, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
+import { addPane, ChangedLine, layoutItems, PaneBody, paneItem, retargetPane, paneMeta, PromptAsk, tabTitle, useNextMorningTidy, usePlaceDesk } from "../shared/boards/arranged";
 import { AddPaneSheet } from "../shared/boards/add-pane";
 import { openOnChannel } from "../shared/boards/phone-channel";
 import { EmptyLine, Shapes } from "../shared/ui/block-states";
@@ -64,11 +67,11 @@ import { control } from "../shared/controls";
 import { useBindings } from "../shared/keys";
 import type { Fleet } from "../shell/fleet";
 import { kindOf, live as livePane } from "../shell/fleet-model";
-import { asksOf, boardSays, overviewOf, type OvBoard, type OvSession, type Standing } from "../shell/fleet-overview";
-import { BoardsLedger, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
+import { asksOf, boardSays, overviewOf, type OvBoard, type Standing } from "../shell/fleet-overview";
+import { BoardsLedger, boardsBelow, CLOSED_FOR_MS, moving, type ClosedBoard } from "./overview-ledger";
 import { NeedsYou } from "./needs-list";
-import { askerOf, needsCount, paneOfItem, paneTarget } from "./needs";
-import { AgentPanel, CHIEF, ovPane } from "./panel";
+import { needsCount } from "./needs";
+import { AgentPanel, ovPane } from "./panel";
 import { Ideas, PhoneHome, useIdeas } from "./home";
 import { blockedBoards, type NeedKind } from "../shared/needs-kinds";
 import { useProjectInbox } from "../platform/inbox";
@@ -85,6 +88,7 @@ import { PERSONAL, ownerKey } from "../platform/owners";
 import { isStaffRoom } from "../shared/chat/agent-rooms";
 import { where } from "../platform/where";
 import { boot } from "./machine-page";
+import { Keybar } from "../shared/kit/frame/footer";
 import { YourWork } from "../shell/ui/conversations";
 import { yourWorkHosts } from "./machine-list";
 import type { AppSession } from "./session";
@@ -103,51 +107,6 @@ export function OverviewPlace({ project, board, card, zoom, session }: { project
       </p>
     );
   return <OverviewBody project={project} board={board} card={card} zoom={zoom} fleet={b.machines.fleet} session={session} />;
-}
-
-/** The panel's tabs on this project's Overview, besides the chief of
- * staff's, and the one in front; kept for the browser tab. */
-const TABS_MAX = 5;
-function usePanelTabs(project: string) {
-  const store = `arugula.ov-panel:${project}`;
-  const [s, setS] = useState<{ targets: PanelTarget[]; current?: string }>(() => {
-    try {
-      const v = JSON.parse(sessionStorage.getItem(store) ?? "null") as { targets?: PanelTarget[]; current?: string } | null;
-      if (v && Array.isArray(v.targets)) return { targets: v.targets.filter((t) => t && (t.kind === "agent" || t.kind === "thread")), current: v.current };
-    } catch {
-      // Unreadable: start empty.
-    }
-    return { targets: [] };
-  });
-  const put = (change: (was: typeof s) => typeof s) =>
-    setS((was) => {
-      const next = change(was);
-      try {
-        sessionStorage.setItem(store, JSON.stringify(next));
-      } catch {
-        // Not kept: it holds for this page.
-      }
-      return next;
-    });
-  return {
-    ...s,
-    /** Open a tab (or bring the one on the same thing to the front). */
-    open: (t: PanelTarget) =>
-      put(({ targets }) => {
-        const k = panelKey(t);
-        if (targets.some((x) => panelKey(x) === k)) return { targets: targets.map((x) => (panelKey(x) === k ? t : x)), current: k };
-        return { targets: [...targets, t].slice(-TABS_MAX), current: k };
-      }),
-    close: (k: string) =>
-      put(({ targets, current }) => {
-        const i = targets.findIndex((x) => panelKey(x) === k);
-        const left = targets.filter((x) => panelKey(x) !== k);
-        // Closing the one in front brings its neighbour, else the chief of staff.
-        const next = current !== k ? current : left.length ? panelKey(left[Math.min(i, left.length - 1)]!) : undefined;
-        return { targets: left, current: next };
-      }),
-    pick: (k: string) => put((was) => ({ ...was, current: k === CHIEF ? undefined : k })),
-  };
 }
 
 /** A card's words in a list and the path: `#983 · Its title`. */
@@ -485,47 +444,20 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     }
   };
 
-  // The panel's tabs: the chief of staff's first (the panel's own), then the agents and rooms opened here.
-  const panelTabs = usePanelTabs(project);
   const ovCards = o.boards.flatMap((b) => [...b.doing, ...b.review]);
   const sessions = [...ovCards.flatMap((c) => c.sessions), ...o.loose];
   const leads = o.boards.flatMap((b) => (b.lead ? [b.lead.peek] : []));
-  /** A session's rung: a board's lead, a worker on a card, or an agent. */
-  const roleOf = (paneKey: string): "lead" | "worker" | "agent" =>
-    leads.some((l) => l.panes.some((x) => x.key === paneKey)) ? "lead" : o.cardOf.get(paneKey) ? "worker" : "agent";
-  /** A session's tab: its agent's pane (else the pane it opens), or a cloud workspace's session. */
-  const targetOf = (s: OvSession): PanelTarget | null => {
-    const ov = s.panes.find((x) => x.agent) ?? s.lead;
-    const fp = ov && fleet.panes.find((x) => x.key === ov.key);
-    if (fp) return paneTarget(fleet, fp, roleOf(fp.key), s.name);
-    return s.hosted ? { kind: "agent", role: "worker", machine: "cloud", session: s.hosted, title: s.name } : null;
-  };
 
-  // A session by its old address (`/work/:session`, #1287, by its tile's key or the hub's id, #1380): in the panel.
+  // A session by its old address (`/work/:session`, #1287, by its tile's key or the hub's id, #1380): its pane on its machine's page, the column being the chief of staff's alone (Arugula #2475).
   const zoomKey = zoom && "session" in zoom ? zoom.session : undefined;
   const zoomed = zoomKey ? [...sessions, ...leads].find((s) => s.key.slice(s.key.indexOf("|") + 1) === zoomKey || s.hub === zoomKey) : undefined;
   useEffect(() => {
-    const t = zoomed && targetOf(zoomed);
-    if (!t) return;
-    panelTabs.open(t);
-    go(pathOf({ page: "project", project }, names), true);
+    const ov = zoomed && (zoomed.panes.find((x) => x.agent) ?? zoomed.lead);
+    const fp = ov && fleet.panes.find((x) => x.key === ov.key);
+    if (!zoomed) return;
+    const machine = fp && fleet.host(fp.host)?.id;
+    go(pathOf(fp ? { page: "machines", project, at: machine ? { at: "machine", machine, pane: fp.id } : { at: "machines", name: fp.host, pane: fp.id } } : { page: "project", project }, names), true);
   }, [zoomed?.key]);
-
-  // Moving through Needs you peeks the asker: its pane's session (a to-do's
-  // block, ended too, #1468), or the chief of staff for the staff room's.
-  // The chief of staff's own is its tab, the room's lead now, never the
-  // block that asked (#1856).
-  const peek = (i: InboxItem) => {
-    if (i.from.name?.startsWith("Chief of staff")) {
-      panelTabs.pick(CHIEF);
-      return;
-    }
-    const asker = askerOf(fleet, i);
-    const pane = paneOfItem(fleet, i) ?? asker.pane;
-    if (pane) panelTabs.open(paneTarget(fleet, pane, roleOf(pane.key), sessions.find((x) => x.panes.some((y) => y.key === pane.key))?.name));
-    else if (asker.target) panelTabs.open(asker.target);
-    else if (i.subject.room && i.subject.room === staffRoom?.id) panelTabs.pick(CHIEF);
-  };
 
   const moved = o.boards.filter(moving);
   // The closed rows wait for the open ones, so the list draws in one step (Arugula #2043).
@@ -644,29 +576,28 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   }, [phone]);
   const [focused, setFocused] = useState<string | null>(null);
   const [max, setMax] = useState<string | null>(null);
-  /** Tabs you've looked at since they opened: their dot goes. */
-  const [looked, setLooked] = useState<ReadonlySet<string>>(new Set());
   const tabNow = layout.tabs.find((t) => t.id === tab) ?? layout.tabs[0]!;
   useEffect(() => {
     if (tabNow.id !== tab) setTabNow(HOME);
-    setLooked((s) => (s.has(tabNow.id) ? s : new Set([...s, tabNow.id])));
     // A tab that waited on you, looked at: its Needs you item goes (Arugula #1680).
     if (tabNow.for_you) void seenTab(place, tabNow.id);
   }, [tabNow.id]);
   // A link's tab (a Needs you row's, Arugula #1882): shown, its pane focused.
   useNamedTab(arranged, (t, pane) => (setTab(t), pane && setFocused(pane)));
-  // Its tabs and panes work as Machines' do (#1589): drag a pane to an edge or a tab, drag a divider, rename and order the tabs.
+  // Its panes work as Machines' do (#1589): drag a pane to an edge, drag a divider.
   const placeDesk = usePlaceDesk(arranged, tabNow, { defaults: [BOARDS], title: (t) => tabTitle(t, "Overview"), setTab });
-  // A tab's count is its number key; a phone has none (as a board's, Arugula #1619).
-  const tabs: TabItem[] = layout.tabs.map((t, i) => ({ id: t.id, title: tabTitle(t, "Overview"), count: phone ? undefined : i + 1, closes: t.id !== HOME, dot: t.id !== tab && ((t.for_you && !looked.has(t.id)) || t.panes.some((x) => arranged.quiet.has(x.id))), ...placeDesk.tabExtra(t) }));
+  /** The tabs the chief of staff placed (Arugula #2475: no strip), each a view of the canvas. */
+  const placed = layout.tabs.slice(1);
+  const closeTab = (t: string) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME));
   useBindings(
     phone
       ? []
       : [
-          { ...control("board.tab"), run: (e) => { const t = tabs[Number(e.code.slice(5)) - 1]; if (t) setTab(t.id); } },
           { ...control("board.pane.back"), when: () => !!max, run: () => setMax(null) },
+          // A placed tab's Esc: back to the canvas, once nothing in it took the key.
+          { ...control("ov.back"), when: (e) => !max && tabNow.id !== HOME && !escapeTaken(e) && !dialogUp() && !document.activeElement?.closest("[data-kit=panel]"), bar: () => tabNow.id !== HOME, run: () => setTab(HOME) },
         ],
-    [phone, tabs.map((t) => t.id).join(), max],
+    [phone, max, tabNow.id],
   );
   const closePane = (pane: string) => {
     void arranged.change({ op: "close", pane });
@@ -702,7 +633,6 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       dot: arranged.quiet.has(x.id),
       mine: !x.opened_by.machine,
       agent: CHIEF_WORD,
-      move: tabNow.id === HOME ? () => void arranged.change({ op: "move", pane: x.id, tab: null, index: null }) : undefined,
       max: () => maxPane(x.id, false),
       close: () => closePane(x.id),
       restore: x.in_place_of ? { name: defaultTitle(x.in_place_of), run: () => closePane(x.id) } : undefined,
@@ -722,14 +652,22 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   const { overnight, reopen } = useNextMorningTidy(arranged, place, inbox?.items ?? null, !phone, refocus);
 
   const intro = useFirstVisit(PROJECT_INTRO);
+  // The title's ⋯: Reset and what was closed, what the tidy closed overnight, and the tabs the chief of staff placed (no strip, Arugula #2475).
+  const more: MenuItem[] = phone
+    ? []
+    : [
+        ...layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane })),
+        ...(overnight.length ? ["separator" as const, ...overnight.map((x) => ({ label: `Reopen ${x.title}`, detail: "closed overnight", run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } }))] : []),
+        ...(placed.length ? ["separator" as const, ...placed.map((t) => ({ label: `Open ${tabTitle(t, "Overview")}`, detail: t.for_you ? "for you" : undefined, run: () => setTab(t.id), attrs: { "data-ov-open-tab": t.id } }))] : []),
+      ].filter((x, i, all) => x !== "separator" || (i > 0 && all[i - 1] !== "separator"));
   const title = (
     <header class="ov-title" data-ov-title>
       <h1>{p?.name ?? "Overview"}</h1>
       <span class="ov-title-end">
         {chat.on && p?.team && <Faces p={p} />}
         {!phone && <ChangedLine layout={layout} reset={reset} agent={CHIEF_WORD} />}
-        {!phone && layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane })).length > 0 && (
-          <IconButton label="The Overview's layout" class="bar-btn sq" data-ov-more onClick={(e) => menuAt(e, layoutItems(layout, reset, (pane) => void arranged.change({ op: "reopen", pane })))}>
+        {more.length > 0 && (
+          <IconButton label="The Overview's layout" class="bar-btn sq" data-ov-more onClick={(e) => menuAt(e, more)}>
             <MoreIcon size="sm" />
           </IconButton>
         )}
@@ -844,10 +782,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     </button>
   );
   // While tab 1 has nothing beside Boards, its empty space invites you to arrange it (#1498, Jake's idea).
-  const ask = (text: string) => {
-    panelTabs.pick(CHIEF);
-    requestAnimationFrame(() => fillComposer(text));
-  };
+  const ask = (text: string) => requestAnimationFrame(() => fillComposer(text));
   const invite = !opened.length && !!staffRoom && (
     <div class="ov-invite" data-ov-invite>
       <p class="m-meta">Your chief of staff can arrange this space: ask it to put a Doc, a run or a review here.</p>
@@ -865,7 +800,13 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
   if (tabNow.id === HOME && !gone.has(BOARDS))
     items[BOARDS] = {
       id: BOARDS,
-      body: invite ? (<>{boardsPane}<div data-ov-default={INVITE}>{invite}</div></>) : boardsPane,
+      // One shape with or without the invitation, so Boards keeps its state (a row opened in place) as the staff room arrives.
+      body: (
+        <>
+          {boardsPane}
+          {invite && <div data-ov-default={INVITE}>{invite}</div>}
+        </>
+      ),
       title: defaultTitle(BOARDS),
       default: true,
       max: () => maxPane(BOARDS, true),
@@ -937,6 +878,14 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       </span>
     </div>
   );
+  // What waits on you in a tab the chief of staff placed here: its row opens it on the canvas (no numbers: there's no strip, Arugula #2475).
+  const tabOf = (i: InboxItem) => {
+    if (i.subject.place !== place || !i.subject.tab) return null;
+    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
+    return n > 0 ? { n, word: phone ? undefined : "for you", go: () => setTab(i.subject.tab!) } : null;
+  };
+  // Needs you, the canvas's first panel (P9): under the title, its keys going on into the boards.
+  const canvasNeeds = <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} tabOf={tabOf} below={boardsBelow} data-ov-needs />;
   const main = phone ? (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
       {tabNow.id === HOME && title}
@@ -945,18 +894,19 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     </Surface>
   ) : (
     <Surface kind="section" as="section" class="ov-main" aria-label="Overview" tabIndex={-1} data-ov-main data-work>
-      <div class="ov-tabs" data-ov-tabs>
-        <PlaceTabs label="The Overview's tabs" tabs={tabs} current={tabNow.id} onPick={setTab} onClose={(t) => (void arranged.change({ op: "close_tab", tab: t }), t === tab && setTab(HOME))} bar={{ "data-place-tabs": "" }} />
-        <IconButton label="Add a pane" class="bar-btn sq" aria-haspopup="dialog" data-place-add onClick={() => openSheet(null)}>
-          <PlusIcon size="sm" />
-        </IconButton>
-        {overnight.length > 0 && (
-          <button type="button" class="link m-meta ov-overnight" data-ov-overnight onClick={(e) => menuAt(e, overnight.map((x) => ({ label: `Reopen ${x.title}`, run: () => reopen(x.id), attrs: { "data-ov-reopen": x.id } })))}>
-            ↺ {overnight.length} closed overnight
+      {tabNow.id !== HOME && (
+        <div class="ov-tab-back" data-ov-tab-back={tabNow.id}>
+          <button type="button" class="link" data-ov-canvas onClick={() => setTab(HOME)}>
+            <ChevronIcon dir="left" size="xs" /> Overview
           </button>
-        )}
-      </div>
+          <h2>{tabTitle(tabNow, "Overview")}</h2>
+          <IconButton label={`Close ${tabTitle(tabNow, "Overview")}`} class="bar-btn sq" data-ov-tab-close={tabNow.id} onClick={() => closeTab(tabNow.id)}>
+            <CloseIcon size="sm" />
+          </IconButton>
+        </div>
+      )}
       {tabNow.id === HOME && title}
+      {tabNow.id === HOME && canvasNeeds}
       {placeDesk.root && (
         <TreePanes
           label={tabNow.id === HOME ? "Overview" : tabTitle(tabNow, "Overview")}
@@ -982,23 +932,17 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
       )}
       {runningLine}
       <PlaceDragGhost />
-      {paneSheet && <AddPaneSheet project={project} place={`overview:${project}`} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
+      {paneSheet && <AddPaneSheet project={project} place={`overview:${project}`} tabs={false} own={{ chat: roomChoices(project).map((c) => ({ key: typeof c.pane === "function" ? c.id : c.pane.ref, kind: "chat" as const, label: c.label, unread: c.unread, take: c.pane })) }} near={near} close={() => setPaneSheet(false)} add={(x, where) => void addPane(arranged, tabNow, x, where).then((pane) => pane && setFocused(pane))} />}
     </Surface>
   );
-  // What waits on you in a tab here: its row says which, and opens it.
-  const tabOf = (i: InboxItem) => {
-    if (i.subject.place !== place || !i.subject.tab) return null;
-    const n = layout.tabs.findIndex((t) => t.id === i.subject.tab) + 1;
-    return n > 0 ? { n, go: () => setTab(i.subject.tab!) } : null;
-  };
-  const needs = <NeedsYou project={project} keyed minimize fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} />;
+
   // Home (Arugula #1813): each row one tap to its pane or page; its long lists cut short (Arugula #2115).
   const home = phone && (
     <PhoneHome
       project={project}
       // A personal project's too (Arugula #2423): a new account has only that, and its panel offers Start with chat off.
       chief={p && (!p.team || chat.on) ? { unread: staffRoom?.unread ?? 0, open: () => showPhone(CHIEF_VIEW) } : null}
-      needs={<NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} card={{ kind: (k) => (showPhone(NEEDS_VIEW), setNeedsOnly(k)), blocked: { n: blockedBoards(views ?? []), open: () => go(pathOf({ page: "boards", project }, names)) } }} />}
+      needs={<NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} tabOf={tabOf} card={{ kind: (k) => (showPhone(NEEDS_VIEW), setNeedsOnly(k)), blocked: { n: blockedBoards(views ?? []), open: () => go(pathOf({ page: "boards", project }, names)) } }} />}
       ideas={ideas}
       allIdeas={() => showPhone(IDEAS_VIEW)}
       boards={o.boards.map((b) => tile(b, true))}
@@ -1010,9 +954,8 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
     const r = await arranged.change({ op: "show", pane, intent: "beside", tab: tabNow.id, in_place_of: null });
     if (r?.pane) (setFocused(r.pane), setTab(tabNow.id));
   };
-  const panel = (above?: typeof needs) => (
-    <AgentPanel project={project} above={above} targets={panelTabs.targets} current={panelTabs.current} onPick={panelTabs.pick} onClose={panelTabs.close} fleet={fleet} session={session} />
-  );
+  // The chief of staff's conversation, alone (P10): no other tab, nothing over it.
+  const panel = () => <AgentPanel project={project} targets={[]} fleet={fleet} session={session} />;
   return (
     <ReviewHere.Provider value={showHere}>
       <div class={["ov", phone && "phone", beside && "is-beside"].filter(Boolean).join(" ")} data-overview={project} data-ov-beside={beside || undefined} style={{ "--ov-bar-bottom": `${phone ? 0 : barBottom}px` }}>
@@ -1023,7 +966,7 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
               {phoneView === HOME_VIEW ? (
                 home
               ) : phoneView === NEEDS_VIEW ? (
-                <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} peek={peek} tabOf={tabOf} only={needsOnly && { kind: needsOnly, clear: () => setNeedsOnly(null) }} />
+                <NeedsYou project={project} keyed fleet={fleet} toast={(t) => api.toast(t)} tabOf={tabOf} only={needsOnly && { kind: needsOnly, clear: () => setNeedsOnly(null) }} />
               ) : phoneView === IDEAS_VIEW ? (
                 <div class="ov-main" data-ideas-page>
                   <Ideas project={project} ideas={ideas} />
@@ -1040,8 +983,9 @@ function OverviewBody({ project, board, card, zoom, fleet, session }: { project:
           <>
             {main}
             <div class="ov-side" data-ov-side>
-              {panel(needs)}
+              {panel()}
             </div>
+            <Keybar />
           </>
         )}
         {cardOpen && shownView && (

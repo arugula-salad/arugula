@@ -1,5 +1,6 @@
 // The agent panel's boxes (Arugula #1555, #1556), on a board (its lead) and
-// on the Overview (a peeked worker): in Agent only the terminal's own
+// in the Inbox's agent column (a peeked worker; the Overview's panel is the
+// chief of staff's alone, Arugula #2475): in Agent only the terminal's own
 // scrollback scrolls, not the page, the panel's body or the terminal's
 // slot; the terminal fits its slot, its pane taking that size (Arugula
 // #2388); Chat fills the same box; and the tab row never scrolls.
@@ -120,14 +121,17 @@ for (const width of [1440, 1200]) {
     await oneScroller(page, panel, pane, info.outputPath(`board-${width}.png`));
   });
 
-  test(`the Overview's peek at ${width}×900: one scroller, the terminal fitted; no scrollbar in the tab row`, async ({ page }, info) => {
+  test(`the Inbox's peek at ${width}×900: one scroller, the terminal fitted; no scrollbar in the tab row`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 900 });
     await suiteIsListed(page);
     const { term } = await overview(page);
     const host = await suiteHost(page);
     await say(page, [{ ...paneItem(host, term), title: "Run the migration?" }]);
+    await page.locator("[data-rail] [data-open-inbox]").click();
     await page.locator(`[data-need-item="${host}.${term}:1"] button[aria-expanded]`).first().click();
-    await oneScroller(page, page.locator("[data-kit=panel]"), term, info.outputPath(`overview-${width}.png`));
+    const panel = page.locator("[data-inbox-side] [data-kit=panel]");
+    await expect(panel.locator('[data-tab^="agent:"]')).toHaveAttribute("aria-selected", "true");
+    await oneScroller(page, panel, term, info.outputPath(`inbox-${width}.png`));
   });
 }
 

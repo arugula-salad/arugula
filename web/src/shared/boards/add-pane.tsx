@@ -16,7 +16,7 @@ export type Where = { beside: string | null; edge: LayoutEdge } | { tab: "new" }
 
 type Place = "right" | "below" | "tab";
 
-export function AddPaneSheet({ project, own, here, place: at, near, close, add }: { project: string; own?: Own; /** The board it's on, not offered. */ here?: string; /** The place's layout key: a shell started here is its (Arugula #1863). */ place: string; near: { id: string; title: string } | null; close: () => void; add: (pane: LayoutNewPane, where: Where) => void }) {
+export function AddPaneSheet({ project, own, here, place: at, near, close, add, tabs = true }: { project: string; own?: Own; /** The board it's on, not offered. */ here?: string; /** The place's layout key: a shell started here is its (Arugula #1863). */ place: string; near: { id: string; title: string } | null; close: () => void; add: (pane: LayoutNewPane, where: Where) => void; /** Whether it offers a tab of its own: not on a computer's Overview, which shows no tabs (Arugula #2475). */ tabs?: boolean }) {
   const [place, setPlace] = useState<Place>("right");
   const sources = usePlaceSources(project, own, here, at);
   const pick = (pane: LayoutNewPane) => {
@@ -27,7 +27,7 @@ export function AddPaneSheet({ project, own, here, place: at, near, close, add }
   const places = [
     { id: "right" as const, label: near ? `Right of ${near.title}` : "Right" },
     { id: "below" as const, label: near ? `Below ${near.title}` : "Below" },
-    { id: "tab" as const, label: "A tab of its own" },
+    ...(tabs ? [{ id: "tab" as const, label: "A tab of its own" }] : []),
   ];
   return (
     <SideSheet title="Add a pane" subtitle={place === "tab" ? "In a tab of its own" : where} close={close} class="add-pane-sheet" root={{ "data-add-pane-sheet": true }}>

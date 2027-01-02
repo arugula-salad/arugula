@@ -9,8 +9,10 @@
 // back; Reset puts tab 1 back; a closed default pane stays closed; an
 // agent's prompt waits in a tab of its own, answered there; the next
 // morning yesterday's panes go to the closed list; and an empty tab 1
-// invites you to ask the chief of staff for something. Its panes and tabs
-// drag as Machines' do (Arugula #1897). On the
+// invites you to ask the chief of staff for something. Its panes drag as
+// Machines' do (Arugula #1897). There is no tab strip (Arugula #2475): a
+// tab the chief of staff placed is a view of the canvas, opened from its
+// Needs-you row or the title's ⋯, with its way back and Esc. On the
 // Overview's fixture (./overview-fixture.ts), with the platform's layouts
 // made up here (./place-layout-fake.ts).
 import AxeBuilder from "@axe-core/playwright";
@@ -38,7 +40,16 @@ async function open(page: Page, before?: (l: FakeLayouts) => void): Promise<Fake
   return l;
 }
 
-const tabs = (page: Page) => page.locator("[data-ov-tabs] [role=tab]");
+/** No tab strip on the Overview (Arugula #2475). */
+const strip = (page: Page) => page.locator("[data-ov-tabs], [data-place-tabs]");
+/** A tab the chief of staff placed, opened from the title's ⋯. */
+async function openTab(page: Page, tab: string) {
+  await page.locator("[data-ov-more]").click();
+  await page.locator(`[data-ov-open-tab="${tab}"]`).click();
+  await expect(page.locator(`[data-ov-tab-back="${tab}"]`)).toBeVisible();
+}
+/** Add a pane: the + on Boards' head, now the tab strip's gone. */
+const addPane = (page: Page) => page.locator('[data-ov-default="boards"] [data-pane-split]').click();
 const pane = (page: Page, title: string) => page.locator(`[data-layout-pane]`, { has: page.locator(".k-pane-title", { hasText: title }) });
 const side = async (page: Page) => (await page.locator("[data-ov-side]").boundingBox())!.width;
 /** Long enough since the last key or click that the person isn't busy. */
@@ -48,7 +59,7 @@ const say = (page: Page, items: unknown[]) => page.evaluate((items) => (window a
 
 test("tab 1 is the title line over Boards, quiet, with Running a one-line footer under the panes: no title rows, the right column as wide as the panel", async ({ page }, info) => {
   await open(page);
-  await expect(tabs(page)).toHaveText(["Overview1"]);
+  await expect(strip(page)).toHaveCount(0);
   await expect(page.locator("[data-ov-title] h1")).toHaveText("Arugula");
   await expect(page.locator('[data-ov-default="boards"] [data-ov-boards]')).not.toHaveAttribute("data-compact", "");
   // Running isn't a pane (#1626): one line under the panes, across the main column.
@@ -65,7 +76,7 @@ test("tab 1 is the title line over Boards, quiet, with Running a one-line footer
   await page.screenshot({ path: info.outputPath("overview-layout-default.png") });
 });
 
-test("the chief of staff opens a Doc beside Boards without taking the focus; Boards compacts, the side narrows, the header says who changed it", async ({ page }, info) => {
+test("the chief of staff opens a Doc beside Boards without taking the focus; Boards compacts, its own column keeps its width, the header says who changed it", async ({ page }, info) => {
   const l = await open(page);
   await idle(page);
   const before = await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80));
@@ -79,8 +90,8 @@ test("the chief of staff opens a Doc beside Boards without taking the focus; Boa
   expect(await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 80))).toBe(before);
   await expect(page.locator("[data-ov-boards]")).toHaveAttribute("data-compact", "");
   await expect(page.locator("[data-board-changed]")).toContainText("changed by chief of staff");
-  await expect(tabs(page)).toHaveCount(1);
-  expect(await side(page)).toBeLessThan(420);
+  await expect(strip(page)).toHaveCount(0);
+  expect(Math.round(await side(page))).toBe(420);
   await page.screenshot({ path: info.outputPath("overview-layout-doc.png") });
 });
 
@@ -127,27 +138,32 @@ test("busy in the last 4 seconds, the chief of staff's pane arrives quietly with
   await expect(d.locator("[data-pane-dot]")).toHaveCount(0);
 });
 
-test("a review moves to a tab of its own, never current, with a Needs-you row that opens it; tab 1 goes back to its default", async ({ page }, info) => {
+test("a review moves to a tab of its own, off the canvas, with a Needs-you row that opens it there; Esc comes back, and ⋯ keeps it", async ({ page }, info) => {
   const l = await open(page);
   const r = await l.lead(STANDUP, "for_you");
   await say(page, [forYou("fy_review", "Review: Needs you on boards", r.tab)]);
-  await expect(tabs(page)).toHaveCount(2);
-  await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
-  await expect(tabs(page).nth(1).locator("[data-tab-dot]")).toBeVisible();
   await expect(page.locator("[data-ov-boards]")).not.toHaveAttribute("data-compact", "");
+  await expect(pane(page, "Needs you on boards")).toHaveCount(0);
+  await expect(strip(page)).toHaveCount(0);
   const row = page.locator('[data-needs-list] [data-need-item="fy_review"]');
   await expect(row).toContainText("Review: Needs you on boards");
-  await expect(row).toContainText("tab 2");
+  await expect(row).toContainText("for you");
   await page.screenshot({ path: info.outputPath("overview-layout-review-tab.png") });
   await row.locator(".k-row-line").click();
   await row.getByRole("button", { name: /Open/ }).click();
-  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator(`[data-ov-tab-back="${r.tab}"]`)).toBeVisible();
   await expect(pane(page, "Needs you on boards")).toBeVisible();
-  await expect(page.locator("[data-ov-title]")).toHaveCount(0);
+  await expect(page.locator("[data-ov-title], [data-ov-main] [data-needs-list]")).toHaveCount(0);
   // Opened, it's seen (Arugula #1680): its Needs you row goes, and its tab stays where it was put.
   expect(l.posted).toContainEqual({ op: "seen", tab: r.tab });
+  await page.locator("[data-ov-title], [data-ov-tab-back] h2").first().click();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-ov-title]")).toBeVisible();
+  await expect(page.locator("[data-ov-tab-back]")).toHaveCount(0);
   await expect(row).toHaveCount(0);
-  await expect(tabs(page)).toHaveCount(2);
+  await openTab(page, r.tab);
+  await page.locator("[data-ov-canvas]").click();
+  await expect(page.locator("[data-ov-title]")).toBeVisible();
 });
 
 test("a fourth pane closes the oldest the chief of staff opened and you haven't touched", async ({ page }) => {
@@ -198,12 +214,10 @@ test("a blocked agent's prompt waits in a tab of its own while you're away, and 
   const l = await open(page);
   const r = await l.lead({ kind: "prompt", ref: "%7", title: "Allow git clone", machine: "dust" }, "for_you");
   await say(page, [forYou("fy_prompt", "Allow git clone", r.tab)]);
-  await expect(tabs(page)).toHaveCount(2);
-  await expect(tabs(page).nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-ov-title]")).toBeVisible();
   const row = page.locator('[data-needs-list] [data-need-item="fy_prompt"]');
-  await expect(row).toContainText("tab 2");
-  await page.keyboard.press("2");
-  await expect(tabs(page).nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(row).toContainText("for you");
+  await openTab(page, r.tab);
   await expect(page.locator('[data-pane-kind="prompt"]')).toBeVisible();
   await page.screenshot({ path: info.outputPath("overview-layout-prompt.png") });
   // Answered on its machine: the platform closes the pane and its tab, and the row goes.
@@ -211,12 +225,12 @@ test("a blocked agent's prompt waits in a tab of its own while you're away, and 
   l.layout.rev++;
   await l.say();
   await say(page, []);
-  await expect(tabs(page)).toHaveCount(1);
-  await expect(tabs(page).first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("[data-ov-tab-back]")).toHaveCount(0);
+  await expect(page.locator("[data-ov-title]")).toBeVisible();
   await expect(row).toHaveCount(0);
 });
 
-test("the next morning, what the chief of staff opened before today and you haven't touched goes to the closed list; a prompt's tab and today's pane stay; the strip offers them back", async ({ page }, info) => {
+test("the next morning, what the chief of staff opened before today and you haven't touched goes to the closed list; a prompt's tab and today's pane stay; ⋯ offers them back", async ({ page }, info) => {
   const yesterday = new Date(new Date().setHours(0, 0, 0, 0)).getTime() - 3 * 3_600_000;
   const cos = { account: "acct_a", machine: "mch_dust" };
   const p = (id: string, kind: "doc" | "pr" | "prompt", title: string, at: number) => ({ id, kind, ref: kind === "prompt" ? "%7" : id, title, machine: kind === "prompt" ? "dust" : null, state: null, opened_by: cos, opened_at: at, touched: false, in_place_of: null, size: null, offline: false });
@@ -231,11 +245,12 @@ test("the next morning, what the chief of staff opened before today and you have
     { op: "close", pane: "pan_old" },
     { op: "close_tab", tab: "tab_review" },
   ]);
-  await expect(tabs(page)).toHaveCount(2);
   await expect(pane(page, "Standup")).toBeVisible();
   await expect(pane(page, "Yesterday's thread")).toHaveCount(0);
-  const overnight = page.locator("[data-ov-overnight]");
-  await expect(overnight).toHaveText("↺ 2 closed overnight");
+  await page.locator("[data-ov-more]").click();
+  await expect(page.locator("[data-ov-reopen]")).toHaveCount(2);
+  await expect(page.locator('[data-ov-open-tab="tab_prompt"]')).toBeVisible();
+  await expect(page.locator('[data-ov-open-tab="tab_review"]')).toHaveCount(0);
   // The tidy is yours, but the layout is still the chief of staff's change.
   await expect(page.locator("[data-board-changed]")).toContainText("changed by chief of staff");
   await page.screenshot({ path: info.outputPath("overview-layout-next-morning.png") });
@@ -243,7 +258,9 @@ test("the next morning, what the chief of staff opened before today and you have
   await page.reload();
   await expect(pane(page, "Standup")).toBeVisible();
   expect(l.posted).toHaveLength(2);
-  await expect(page.locator("[data-ov-overnight]")).toHaveCount(0);
+  await page.locator("[data-ov-more]").click();
+  await expect(page.locator('[data-ov-open-tab="tab_prompt"]')).toBeVisible();
+  await expect(page.locator("[data-ov-reopen]")).toHaveCount(0);
 });
 
 test("while tab 1 has nothing beside Boards, an invitation's asks fill the chief of staff's composer; it goes once something opens", async ({ page }, info) => {
@@ -273,40 +290,27 @@ test("the grip over Boards is a drag with a tip, which axe passes (no name on a 
   expect(r.violations).toEqual([]);
 });
 
-test("a pane dragged onto the strip before a tab is a tab of its own there, and a tab's chip dragged onto Boards' edge joins tab 1 there, as on Machines (Arugula #1897)", async ({ page }, info) => {
+test("a pane dragged onto Boards' edge sits there, as on Machines (Arugula #1897); there's no strip to drag it to (Arugula #2475)", async ({ page }, info) => {
   const l = await open(page);
   await l.lead(doc(1));
   const two = (await l.lead(doc(2))).pane;
-  await pane(page, "Doc 1").locator("[data-pane-move]").click();
-  await expect(tabs(page)).toHaveCount(2);
+  await expect(strip(page)).toHaveCount(0);
+  await expect(page.locator("[data-pane-move]")).toHaveCount(0);
   const press = async (from: { x: number; y: number; width: number; height: number }, x: number, y: number) => {
     await page.mouse.move(from.x + Math.min(40, from.width / 2), from.y + from.height / 2);
     await page.mouse.down();
     await page.mouse.move(x, y, { steps: 8 });
   };
-  // Doc 2's title row onto the left half of Doc 1's chip: the marker before it, then a tab of its own there.
-  const chip = (await tabs(page).nth(1).boundingBox())!;
-  await press((await pane(page, "Doc 2").locator(".k-pane-head").boundingBox())!, chip.x + 6, chip.y + chip.height / 2);
-  await expect(page.locator("[data-ov-tabs] .k-tab-marker + [role=tab]")).toContainText("Doc 1");
-  await page.screenshot({ path: info.outputPath("overview-drag-pane-to-strip.png") });
-  await page.mouse.up();
-  await expect.poll(() => l.posted.slice(-2)).toMatchObject([{ op: "move", pane: two, tab: null }, { op: "move_tab", index: 1 }]);
-  await expect(tabs(page)).toHaveCount(3);
-  await expect(tabs(page).nth(1)).toContainText("Doc 2");
-  await expect(page.locator("[data-layout-pane]")).toHaveCount(0);
-  // Doc 2's chip onto Boards' bottom edge: the half it would take shows, then Doc 2 sits under Boards in tab 1, and its tab goes.
+  // Doc 2's title row onto Boards' bottom edge: the half it would take shows, then Doc 2 sits under Boards.
   const boards = page.locator('[data-ov-default="boards"]');
   const b = (await boards.boundingBox())!;
-  await press((await tabs(page).nth(1).boundingBox())!, b.x + b.width / 2, b.y + b.height - 20);
+  await press((await pane(page, "Doc 2").locator(".k-pane-head").boundingBox())!, b.x + b.width / 2, b.y + b.height - 20);
   await expect(boards.locator('[data-drop-edge="bottom"]')).toBeVisible();
-  await page.screenshot({ path: info.outputPath("overview-drag-tab-to-pane.png") });
+  await page.screenshot({ path: info.outputPath("overview-drag-pane-to-pane.png") });
   await page.mouse.up();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "place", pane: two, target: "boards", edge: "bottom" });
-  await expect(tabs(page)).toHaveCount(2);
-  await expect(tabs(page).nth(1)).toContainText("Doc 1");
   const col = page.locator('[data-tree-dir="column"]', { has: boards });
   await expect(col.locator("[data-layout-pane] .k-pane-title")).toHaveText(["Doc 2"]);
-  await expect(pane(page, "Doc 2")).toHaveAttribute("data-pane-touched", "");
 });
 
 test("Add a pane is Open anything: kinds while empty, a search across them, and axe passes it (#1602)", async ({ page }) => {
@@ -320,7 +324,7 @@ test("Add a pane is Open anything: kinds while empty, a search across them, and 
     return r.fulfill({ json: { project: P, items, next: null } });
   });
   const l = await open(page);
-  await page.locator("[data-place-add]").click();
+  await addPane(page);
   const sheet = page.locator("[data-add-pane-sheet]");
   await expect(sheet.locator('[data-open-anything-kind="doc"]')).toContainText("Release plan");
   await expect(sheet.locator('[data-open-anything-kind="issue"]')).toContainText("Open anything from Add a pane");
@@ -338,13 +342,13 @@ test("Open anything offers the project's boards and its GitHub issues, as board 
     r.fulfill({ json: { project: P, items: [{ pointer: { kind: "forge_item", id: "fi_9" }, source: "github", kind: "issue", repo: "arugula-salad/arugula", number: 9, title: "Sidebar caret", state: "open", assignees: [], updated_at: 3 }], next: null } }),
   );
   const l = await open(page);
-  await page.locator("[data-place-add]").click();
+  await addPane(page);
   const sheet = page.locator("[data-add-pane-sheet]");
   await expect(sheet.locator('[data-open-anything-kind="board"]')).toContainText("Launch");
   await sheet.locator('[data-open-anything-row="arugula-salad/arugula#9"] .k-row-line').click();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "issue", ref: "arugula-salad/arugula#9" } });
   await expect(pane(page, "#9 Sidebar caret").locator("[data-pane-open]")).toHaveAttribute("href", "https://github.com/arugula-salad/arugula/issues/9");
-  await page.locator("[data-place-add]").click();
+  await addPane(page);
   await sheet.locator("[data-open-anything-box]").fill("launch");
   await sheet.locator(`[data-open-anything-row="${B}"] .k-row-line`).click();
   await expect.poll(() => l.posted.at(-1)).toMatchObject({ op: "show", pane: { kind: "board", ref: B, title: "Launch" } });
@@ -519,7 +523,7 @@ test("An Inbox pane's repo chip comes off, and a filter nothing matches says so 
 test("Add a pane offers Inbox: one pane for the whole Inbox, whose ref is all (#1648)", async ({ page }) => {
   const l = await open(page);
   await say(page, [WEB_REVIEW, MENTION]);
-  await page.locator("[data-place-add]").click();
+  await addPane(page);
   const sheet = page.locator("[data-add-pane-sheet]");
   await expect(sheet.locator('[data-open-anything-kind="inbox"]')).toContainText("Inbox");
   await sheet.locator('[data-open-anything-row="inbox"] .k-row-line').click();
@@ -559,18 +563,27 @@ test("a terminal's shell exiting closes its pane in the Overview, as on Machines
   await expect(page.locator(`[data-layout-pane="${shown.pane}"]`)).toHaveCount(0);
 });
 
-test("closing the tab of a shell the Overview started ends the shell, as on Machines (Arugula #1863)", async ({ page }) => {
+test("closing the pane of a shell the Overview started ends the shell, as on Machines (Arugula #1863)", async ({ page }) => {
   await suiteMachine(page);
   const l = await open(page);
-  await page.locator("[data-place-add]").click();
+  await addPane(page);
   const sheet = page.locator("[data-add-pane-sheet]");
-  await sheet.getByRole("radio", { name: "A tab of its own" }).click();
   await sheet.locator('[data-open-anything-row="new:m_suite"] .k-row-line').click();
-  await expect.poll(() => l.layout.tabs.find((t) => t.panes.some((p) => p.kind === "terminal"))).toBeTruthy();
-  const tab = l.layout.tabs.find((t) => t.panes.some((p) => p.kind === "terminal"))!;
-  const shell = Number(tab.panes[0]!.ref.slice(1));
+  await expect.poll(() => l.layout.tabs[0]!.panes.find((p) => p.kind === "terminal")).toBeTruthy();
+  const p = l.layout.tabs[0]!.panes.find((x) => x.kind === "terminal")!;
+  const shell = Number(p.ref.slice(1));
   await expect.poll(() => onDaemon(page)).toContain(shell);
-  await page.locator(`[data-ov-tabs] [data-tab-x="${tab.id}"]`).click();
-  await expect.poll(() => l.posted).toContainEqual({ op: "close_tab", tab: tab.id });
+  const frame = page.locator(`[data-layout-pane="${p.id}"]`);
+  await frame.hover();
+  await frame.locator("[data-pane-close]").click();
+  await expect.poll(() => l.posted).toContainEqual({ op: "close", pane: p.id });
   await expect.poll(() => onDaemon(page)).not.toContain(shell);
+});
+
+test("Add a pane on the Overview offers no tab of its own: there are no tabs to show it in (Arugula #2475)", async ({ page }) => {
+  await open(page);
+  await addPane(page);
+  const sheet = page.locator("[data-add-pane-sheet]");
+  await expect(sheet.getByRole("radio", { name: /^Right of/ })).toBeVisible();
+  await expect(sheet.getByRole("radio", { name: "A tab of its own" })).toHaveCount(0);
 });

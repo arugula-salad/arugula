@@ -28,7 +28,7 @@ import { useSubscribe } from "../shared/ui/hooks";
 import { pref, setPref, subscribeSeen } from "../shared/seen";
 import { ABOVE_PREF, abovePct, aboveOf } from "../shared/kit/panel-above";
 import { asksFor, byTeammate, forTeammate, memberName, useProjectInbox } from "../platform/inbox";
-import { needsCount, needsOf, useNeeds } from "./needs";
+import { needsCount, needsOf, useNeeds, type Below } from "./needs";
 import { TeamInviteNeeds, useTeamInvites } from "./team-invite-needs";
 import { Chip } from "../shared/ui/state-chip";
 import { NEED_KINDS, needCounts, needKindOf, needWords, type NeedKind } from "../shared/needs-kinds";
@@ -50,7 +50,7 @@ export interface NeedsOnly {
   clear: () => void;
 }
 
-export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, minimize, fleet, toast, keyed = false, card, only }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; card?: NeedsCard; only?: NeedsOnly | null }) {
+export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, minimize, fleet, toast, keyed = false, card, only, below, ...data }: NeedsYouProps & { fleet: Fleet | null; toast: (text: string) => void; keyed?: boolean; card?: NeedsCard; only?: NeedsOnly | null; below?: Below } & { [d: `data-${string}`]: unknown }) {
   useSubscribe((fn) => platform.subscribe(fn));
   const me = platform.me?.account;
   const inbox = useProjectInbox(project);
@@ -67,7 +67,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, mi
   // Over the panel, at most the share of its column its divider keeps (kit/panel.tsx).
   const share = minimize ? aboveOf(pref(ABOVE_PREF)) : null;
   const most = share === null ? undefined : { maxHeight: abovePct(share) };
-  const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed, refOf: here?.ref });
+  const needs = useNeeds({ me, fleet, toast, peek, tabOf, keyed, refOf: here?.ref, below });
   const listed = !!open && !!inbox?.items.some((i) => i.id === open);
   // The row a link names, open and in view once the list has it.
   useEffect(() => {
@@ -157,7 +157,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, mi
   }
   if (shut && !open)
     return (
-      <div ref={box} class="k-needs-list" data-needs-list={project} data-needs-folded="">
+      <div ref={box} class="k-needs-list" data-needs-list={project} data-needs-folded="" {...data}>
         <Surface kind="section" as="section" aria-label="Needs you">
           <button type="button" class="k-needs-head k-needs-fold" aria-expanded={false} data-needs-unfold onClick={() => setShut(false)}>
             <h2>Needs you</h2>
@@ -171,7 +171,7 @@ export function NeedsYou({ project, here, tabOf, peek, open, folded: oneLine, mi
       </div>
     );
   return (
-    <div ref={box} class="k-needs-list" style={most} data-needs-list={project}>
+    <div ref={box} class="k-needs-list" style={most} data-needs-list={project} {...data}>
       <Surface kind="section" as="section" aria-label="Needs you">
         <header class="k-needs-head">
           <h2>Needs you</h2>
