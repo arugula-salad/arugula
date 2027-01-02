@@ -1,7 +1,8 @@
 // A Doc's page on a phone (Arugula #1548), 390×844 portrait: one column,
 // its head (the title, then its actions) above its body, its contents
 // folded into the ⋯ (On this page, then Linked) rather than a rail, and
-// the agent column under it, never folded (Arugula #2465), with no key chip. On a fixture page
+// the agent column a bar at its foot that opens again (Arugula #2480, until
+// the phone layout, #2477), with no key chip. On a fixture page
 // (doc-phone-page.tsx) with the app's agent panel; the platform's answers
 // are this spec's. DOC_PHONE_SHOTS=DIR keeps its pictures.
 import { expect, test, type Page, type Route } from "@playwright/test";
@@ -57,14 +58,17 @@ test("a Doc on a phone is one column: its head, then its body, its contents in t
   // Its actions under it.
   expect((await page.locator(".doc-head [data-doc-more]").boundingBox())!.y).toBeGreaterThanOrEqual(t.y + t.height);
   expect(f.width).toBeGreaterThan(300);
-  // No rail of contents, and the agent column under the Doc, never folded to a bar (Arugula #2465).
+  // No rail of contents, and the agent panel a bar at the foot, under the Doc (Arugula #2480).
   await expect(page.locator("[data-doc-toc]")).toBeHidden();
-  await expect(page.locator("[data-panel-open]")).toHaveCount(0);
-  // On a phone the column is its parts on the page (Arugula #2466): the chief of staff's strip on top, the panel under the Doc.
+  // On a phone the column is its parts on the page (Arugula #2466): the chief of staff's strip on top, the panel (here its bar) under the Doc.
   const col = page.locator("[data-agent-column]");
   await expect(col).toHaveCount(1);
-  const s = (await col.locator("> [data-panel-col]").boundingBox())!;
+  await expect(col).toHaveAttribute("data-agent-folded", "");
+  const strip = col.locator("> [data-panel-open]");
+  await expect(strip).toBeVisible();
+  const s = (await strip.boundingBox())!;
   expect(s.width).toBeGreaterThan(300);
+  expect(s.height).toBeLessThan(60);
   expect(s.y).toBeGreaterThanOrEqual(f.y + f.height);
   expect((await col.locator("> [data-chief-strip]").boundingBox())!.y).toBeLessThan(t.y);
   // No key chips on touch.
@@ -80,4 +84,20 @@ test("a Doc on a phone is one column: its head, then its body, its contents in t
   if (SHOTS) await page.screenshot({ path: `${SHOTS}/doc-phone-contents.png` });
   await items.nth(1).click();
   await expect(page.locator('[data-section="s2"] .doc-heading')).toBeInViewport();
+});
+
+test("a Doc's folded agent panel opens from its bar, and folds to it again (Arugula #2480)", async ({ page }) => {
+  await open(page);
+  const col = page.locator("[data-agent-column]");
+  await col.locator("> [data-panel-open]").tap();
+  await expect(col).not.toHaveAttribute("data-agent-folded", "");
+  const panel = col.locator("> [data-panel-col] [data-kit=panel]");
+  await panel.scrollIntoViewIfNeeded();
+  expect((await panel.boundingBox())!.height).toBeGreaterThan(300);
+  await expect(col.locator("> [data-panel-open]")).toHaveCount(0);
+  // The chief of staff's strip stays at the top of the screen.
+  await expect(col.locator("> [data-chief-strip]")).toBeInViewport();
+  await panel.locator("[data-panel-collapse]").tap();
+  await expect(col.locator("> [data-panel-open]")).toBeVisible();
+  await expect(col.locator("> [data-panel-col]")).toHaveCount(0);
 });
