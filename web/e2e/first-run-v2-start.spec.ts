@@ -184,6 +184,18 @@ test("switch on: with no Node 20+ for Claude Code's adapter, the same kind of st
   expect(f.calls).toEqual([START]);
 });
 
+test("switch on: a start the machine refuses while it doesn't know its owner yet is tried again, with no press (Arugula #2450)", async ({ page, context }) => {
+  const f: Fake = { claude: { found: true, signed_in: true }, calls: [], given: [], slow: 0 };
+  await fake(context, f);
+  // The moments after a new account's join: the machine doesn't take the page as its owner yet.
+  let refusals = 2;
+  await context.route("**/api/mcp/call", (r) => (refusals-- > 0 ? (f.calls.push(r.request().postDataJSON()), r.fulfill({ status: 403, json: { error: "only the owner can do that" } })) : r.fallback()));
+  await open(page, true);
+  await expect(whole(page).locator("[data-ov-staff-failed]")).toHaveCount(0);
+  await saysHello(page);
+  expect(f.calls).toEqual([START, START, START]);
+});
+
 test("switch on: a start the daemon says Claude Code isn't installed for shows the same step (Arugula #2450)", async ({ page, context }) => {
   const f: Fake = { claude: null, calls: [], given: [], slow: 0 };
   await fake(context, f);

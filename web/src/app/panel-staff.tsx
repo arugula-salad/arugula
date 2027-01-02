@@ -418,6 +418,14 @@ async function claudeCodeOn(fleet: Fleet, host: string): Promise<ClaudeAdapter |
 
 /** A start's failure that's Claude Code not there or not signed in, as the
  * daemon says it (#2426's and #2080's words, and #379's login). */
+/** A start the machine refused because the page isn't its owner yet: on a
+ * new account, the moments after its join, before the machine knows whose
+ * it is (authz.rs' words). It's tried again, quietly, for `OWNER_SETTLES_MS`. */
+const notOwnerYet = (why: string) => why.includes("only the owner can do that");
+const OWNER_SETTLES_MS = 60_000;
+/** Since when this page's starts of a project were refused so. */
+const refusedSince = new Map<string, number>();
+
 /** A start's failure that's no Node 20+ for the adapter (#2426's words). */
 const nodeNotReady = (why: string) => /needs Node \d+\+/.test(why);
 
@@ -507,6 +515,7 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
         const missing = spot.id ? cosMissing(have, spot.id, asksProject(project) ? project : "", roleIn(project)) : [];
         if (missing.length) await giveAll(spot.id ?? "", missing);
         const unled = await startOn(fleet, spot.name, project, true);
+        refusedSince.delete(project);
         markStart(project, Date.now(), undefined, unled);
         await chat.staffRoom(project);
       } catch (e) {
@@ -515,7 +524,10 @@ export function StaffAuto({ project, fleet, hostedIn, workspaceOf, waiting }: { 
         markStart(project, null, why);
         if (!live) return;
         // Only another start can say when it's ready now: seldom.
-        if (nodeNotReady(why)) {
+        if (notOwnerYet(why) && Date.now() - (refusedSince.get(project) ?? (refusedSince.set(project, Date.now()), Date.now())) < OWNER_SETTLES_MS) {
+          setAuto({ at: "starting" });
+          again(RECHECK_MS);
+        } else if (nodeNotReady(why)) {
           setAuto({ at: "node", has: /which has (v[\d.]+)/.exec(why)?.[1] });
           again(adapter ? RECHECK_MS : RETRY_MS);
         } else if (claudeNotReady(why)) {
