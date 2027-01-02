@@ -3,7 +3,7 @@
   "commit": "96d56059877667ef9a77c822c941e4582196ef7a",
   "branch": "main",
   "state": "red",
-  "at": "2027-01-02T03:01:19Z",
+  "at": "2027-01-02T03:04:49Z",
   "phases": {
     "lint": {
       "verdict": "pass",
@@ -153,7 +153,8 @@
           "conclusion": "success",
           "url": "https://github.com/arugula-salad/arugula/actions/runs/53231451597/job/164849986591"
         }
-      ]
+      ],
+      "culprit": "96d56059877667ef9a77c822c941e4582196ef7a"
     },
     "claims": {
       "verdict": "pass",
