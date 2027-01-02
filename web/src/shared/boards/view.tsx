@@ -731,7 +731,7 @@ export function BoardPanel({
                 <button type="button" class="secondary small" aria-pressed={filterOpen || narrows} aria-keyshortcuts="f" data-board-filter onClick={() => (filterOpen && !narrows ? setFilterOpen(false) : openFind())}>
                   Filter
                 </button>
-                <button type="button" class="secondary small" aria-keyshortcuts="a" data-board-add-row onClick={() => setAdding(true)}>
+                <button type="button" class="secondary small" aria-keyshortcuts="+" data-board-add-row onClick={() => setAdding(true)}>
                   <PlusIcon size="xs" />
                   Add row
                 </button>

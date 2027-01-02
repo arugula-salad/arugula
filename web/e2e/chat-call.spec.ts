@@ -1174,7 +1174,7 @@ test("a guided session on the call: one starts it, both see the same step, and a
   await bar(jake).locator("[data-call-leave]").click();
 });
 
-test("a guided session with a character on the call: Hold to note, by pointer or a held n, tells the worker on its own topic, and goes when nobody can log it (Arugula #2257)", async ({ browser }) => {
+test("a guided session with a character on the call: Hold to note, by pointer or a held t, tells the worker on its own topic, and goes when nobody can log it (Arugula #2257)", async ({ browser }) => {
   test.setTimeout(90_000);
   const guided = new GuidedControl();
   let on = false;
@@ -1211,7 +1211,7 @@ test("a guided session with a character on the call: Hold to note, by pointer or
 
   // Held by the pointer: lit, "Noting…", then let go.
   await expect(hold).toHaveText(/^Hold to note/);
-  await expect(hold).toHaveAttribute("aria-keyshortcuts", "n");
+  await expect(hold).toHaveAttribute("aria-keyshortcuts", "t");
   await hold.hover();
   await sam.mouse.down();
   await expect(hold).toHaveAttribute("data-guided-hold-note", "held");
@@ -1221,16 +1221,16 @@ test("a guided session with a character on the call: Hold to note, by pointer or
   await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
   await expect.poll(() => heard("notes"), { timeout: 10_000 }).toEqual(["Sam:down", "Sam:up"]);
 
-  // Held by n, from anywhere on the page: down while held, up on release.
+  // Held by t, from anywhere on the page: down while held, up on release (n is the next need's, Arugula #2468).
   await sam.locator("body").click({ position: { x: 5, y: 5 } });
-  await sam.keyboard.down("n");
+  await sam.keyboard.down("t");
   await expect(hold).toHaveAttribute("data-guided-hold-note", "held");
-  await sam.keyboard.up("n");
+  await sam.keyboard.up("t");
   await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
   await expect.poll(() => heard("notes"), { timeout: 10_000 }).toEqual(["Sam:down", "Sam:up", "Sam:down", "Sam:up"]);
-  // An n typed in the note field is a letter, and push-to-ask never heard any of it.
-  await pane.locator("[data-guided-note]").pressSequentially("no");
-  await expect(pane.locator("[data-guided-note]")).toHaveValue("no");
+  // A t typed in the note field is a letter, and push-to-ask never heard any of it.
+  await pane.locator("[data-guided-note]").pressSequentially("to");
+  await expect(pane.locator("[data-guided-note]")).toHaveValue("to");
   await expect(hold).toHaveAttribute("data-guided-hold-note", "up");
   // Long enough for a stray packet to have reached the worker.
   await sam.waitForTimeout(1_000);

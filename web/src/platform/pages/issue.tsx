@@ -60,7 +60,7 @@ export function IssuePage({ project, issue, msg, thread }: { project: string; is
   // Beside a card, its board's cards; beside a plain issue, the project's open issues (Arugula #2467); until the boards are read, it isn't known which.
   const beside = phone ? undefined : card ? <CardSiblings view={card.view} issue={issue} /> : card === null ? <IssueSiblings project={p.id} issue={issue} /> : <WorkList label="Cards" items={null} go={follow} />;
   return (
-    <WorkFrame class="issue-place" data-card-place={card ? issue : undefined} list={beside} agent={<AgentColumn project={p.id} charge={worker} />}>
+    <WorkFrame class="issue-place" enter="agent" data-card-place={card ? issue : undefined} list={beside} agent={<AgentColumn project={p.id} charge={worker} />}>
       {view}
     </WorkFrame>
   );

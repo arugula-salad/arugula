@@ -34,6 +34,7 @@ import { dialogUp } from "../ui/modal";
 import { ChevronIcon, ExpandIcon, IconButton, MoreIcon } from "../ui/icons";
 import { escapeTaken, menuBelow, openMenu, type MenuItem } from "../ui/menu";
 import { Avatar } from "./avatar";
+import { rungOf } from "./ladder";
 import { MARKS, StateMark, type State } from "./state-mark";
 import { Surface } from "./surface";
 import { Tabs, type TabItem } from "./tabs";
@@ -272,7 +273,8 @@ export function Panel({
         now.current.onView!(all[(all.indexOf(at!) + 1) % all.length]!);
       },
     },
-    { ...control("panel-floor"), when: () => now.current.floors, run: () => setFloor((f) => !f) },
+    // On a work section's keybar while focus is on its agent (the ladder, Arugula #2468).
+    { ...control("panel-floor"), chip: "full screen", bar: () => now.current.floors && rungOf(document.activeElement) === "agent", when: () => now.current.floors, run: () => setFloor((f) => !f) },
     {
       ...control("panel-back"),
       when: (e) =>

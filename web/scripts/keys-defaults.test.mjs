@@ -88,3 +88,24 @@ test("`s` is the chief of staff's alone: no board, Doc or workspace key takes it
     assert.ok(on.every(([, c]) => c.verb === "staff"), os);
   }
 });
+
+test("the zoom ladder's keys (One layout, P7, Arugula #2468): ↵ in, esc out, [ ] along, n the next need, f full screen", () => {
+  const first = (id) => norm(CONTROLS[id].keys.mac[0]);
+  assert.equal(first("list.open"), "Enter");
+  assert.equal(first("work.agent"), "Enter");
+  assert.equal(first("work.prev"), "key:[");
+  assert.equal(first("work.next"), "key:]");
+  assert.equal(first("work.need"), "key:n");
+  assert.equal(first("work.out"), "key:escape");
+  assert.equal(first("panel-floor"), "key:f");
+  // `[` `]` no longer step the panel's width, and `n` is the next need's alone.
+  for (const os of ["mac", "other"]) {
+    const on = (k) => all.filter(([, c]) => c.keys[os].map(norm).includes(k)).map(([id]) => id).sort();
+    assert.deepEqual(on("key:["), ["work.prev"], os);
+    assert.deepEqual(on("key:]"), ["work.next"], os);
+    assert.deepEqual(on("key:n"), ["work.need"], os);
+  }
+  // The list's j k are the same verbs as every other j k.
+  assert.equal(CONTROLS["list.next"].verb, "next");
+  assert.equal(CONTROLS["list.prev"].verb, "prev");
+});

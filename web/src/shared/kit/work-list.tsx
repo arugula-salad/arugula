@@ -2,12 +2,15 @@
 // ./work-frame's parts. The list is the thing's siblings, kit Rows, the open one selected
 // and the ones that want you first (P9). It folds to a strip (./list-fold:
 // `↵` and the window's width fold it, #2468 and #2469), and a click on the
-// strip or Esc opens it again.
+// strip or Esc opens it again. Its rows are the ladder's (./ladder): `j` `k`
+// and `↵` in it, `[` `]` and `n` beside it.
 
 import { Fragment } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { keysChanged } from "../keys";
 import { ChevronIcon } from "../ui/icons";
 import { Kbd } from "./kbd";
+import { focusList, listRows, takeFocus } from "./ladder";
 import { listFolded, onListFold, openList, type FoldReason } from "./list-fold";
 import { Row } from "./row";
 import { inGroups, type Sibling } from "./siblings";
@@ -59,12 +62,30 @@ export function WorkList({
   const groups = items ? inGroups(items) : null;
   const rows = groups?.flatMap((g) => g.rows) ?? null;
   const needs = rows?.filter((r) => r.need).length ?? 0;
-  // The open one in view, once the rows are there.
+  // The open one in view, once the rows are there; focus on it when Esc
+  // came up from the thing to a folded list (the ladder, #2468).
   useLayoutEffect(() => {
-    if (folded || !current) return;
+    if (folded) return;
+    if (takeFocus("list")) focusList();
+    if (!current) return;
     const el = body.current?.querySelector<HTMLElement>(`[data-work-row="${CSS.escape(current)}"]`);
     el?.scrollIntoView?.({ block: "nearest" });
   }, [folded, current, !!rows]);
+  // The rows `[` `]` and `n` walk, and how one opens.
+  const order = rows?.map((r) => `${r.key}${r.need ? "!" : ""}`).join() ?? "";
+  const now = useRef({ rows, go });
+  now.current = { rows, go };
+  useLayoutEffect(() => {
+    if (!rows) return;
+    const open = (r: Sibling) => {
+      // The row as it is now: its onOpen may have been drawn since.
+      const row = now.current.rows?.find((x) => x.key === r.key) ?? r;
+      return row.onOpen ? row.onOpen(new MouseEvent("click")) : now.current.go(new MouseEvent("click"), row.href);
+    };
+    const off = listRows({ rows, current, open });
+    keysChanged();
+    return () => (off(), keysChanged());
+  }, [order, current]);
   if (folded)
     return (
       <nav class="k-work-list is-folded" aria-label={label} data-work-list="folded" {...data}>
