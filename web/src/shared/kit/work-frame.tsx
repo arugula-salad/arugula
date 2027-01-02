@@ -1,23 +1,42 @@
 // The work sections' frame (One layout, Arugula #2465; Doc
-// pdc_890db0d03e973e15d14c5cde9f33fa4e, principles 1, 3, 5 and 8): boards,
-// cards, issues, Docs, the Inbox and Settings share one shape, left to
-// right: the list (the thing's siblings, #2467's; none yet), the thing, and
-// the agent column. The Overview, Chat and Machines keep their own.
+// pdc_890db0d03e973e15d14c5cde9f33fa4e, principles 1, 3, 4, 5 and 8):
+// boards, cards, issues, Docs, the Inbox and Settings share one shape, left
+// to right: the list (the thing's siblings, #2467's; none yet), the thing,
+// and the agent column. The Overview, Chat and Machines keep their own.
 //
 // The agent column is the same in every one of them: 360 px below a
 // 1440 px window and 420 px from 1440 up (kit.css, `--panel-w`), never
-// dragged, folded or stepped. It shows whoever is in charge of the thing
-// (a board's lead, a card's worker, a Doc's writer, an ask's asker) in
-// front, beside the chief of staff's tab, and the chief of staff (✦) when
-// nobody is. Its `top` is what sits over the panel: ✦'s strip (#2466).
-// Under 1000 px the thing and the column stack, as the panel did; how the
-// frame folds by width is #2469's.
+// dragged, folded or stepped. At its top is the chief of staff's strip
+// (Arugula #2466, `PlatformApi.ChiefStrip`): ✦'s latest line and a badge
+// when it needs you, always there, never closed. Under it the panel shows
+// whoever is in charge of the thing (a board's lead, a card's worker, a
+// Doc's writer, an ask's asker), with no ✦ tab: a click on the strip (or
+// `s`) opens ✦'s conversation in the panel, in place, and another goes
+// back. When nobody is in charge, the strip heads the column over ✦'s
+// conversation: it fills it. Under 1000 px the thing and the column stack,
+// as the panel did, and on a phone the strip goes to the top of the screen
+// (platform.css); how the frame folds by width is #2469's.
 
 import type { ComponentChildren } from "preact";
-import { frontOf, panelKey, usePanel, type PanelTarget } from "./panel";
+import { useEffect, useState } from "preact/hooks";
+import { usePlatformApi } from "../platform-api";
+import { CHIEF_KEY, frontOf, panelKey, usePanel, type PanelTarget } from "./panel";
+
+/** The chief of staff's strip (`PlatformApi.ChiefStrip`). */
+export interface ChiefStripProps {
+  project: string;
+  /** Its conversation is what the column's panel shows now. */
+  open: boolean;
+  /** Nobody else is in charge: the strip heads the column, over its conversation, with nothing to go back to. */
+  fills: boolean;
+  /** Who is in charge, as the strip says "Back to …" while it's open over them. */
+  back?: string;
+  /** A click: open it in place, or, open over whoever is in charge, back to them. */
+  onToggle: () => void;
+}
 
 export interface AgentColumnProps {
-  /** The project whose chief of staff is the column's first tab. */
+  /** The project whose chief of staff heads the column. */
   project: string;
   /** Whoever is in charge of the thing: in front. None: the chief of staff. */
   charge?: PanelTarget | null;
@@ -25,22 +44,36 @@ export interface AgentColumnProps {
   visitor?: PanelTarget | null;
   /** The tab in front when the place keeps its own (a panelKey, or CHIEF_KEY); undefined: the visitor, else whoever is in charge. */
   current?: string;
+  /** A tab picked, or the strip (CHIEF_KEY). Without it the column keeps what's in front itself. */
   onPick?: (key: string) => void;
   /** A visitor's ×. */
   onClose?: (key: string) => void;
-  /** Over the panel: ✦'s strip (#2466). */
-  top?: ComponentChildren;
 }
 
+/** What a target's tab is called, for the strip's "Back to …". */
+const nameOf = (t: PanelTarget) => (t.kind === "agent" ? (t.label ?? t.title) : t.title) || undefined;
+
 /** The agent column, where the page has an agent panel (the app's, over its machines); null where it has none. */
-export function AgentColumn({ project, charge, visitor, current, onPick, onClose, top, ...data }: AgentColumnProps & { [d: `data-${string}`]: unknown }) {
+export function AgentColumn({ project, charge, visitor, current, onPick, onClose, ...data }: AgentColumnProps & { [d: `data-${string}`]: unknown }) {
   const AgentPanel = usePanel();
+  const { ChiefStrip } = usePlatformApi();
+  // What's in front where the place keeps nothing of its own: reset as who's in charge changes.
+  const [own, setOwn] = useState<string | undefined>(undefined);
+  const chargeKey = charge ? panelKey(charge) : undefined;
+  const visitorKey = visitor ? panelKey(visitor) : undefined;
+  useEffect(() => setOwn(undefined), [chargeKey, visitorKey]);
   if (!AgentPanel) return null;
   const targets = [charge, visitor].filter((t): t is PanelTarget => !!t);
+  const pick = (key: string) => (onPick ? onPick(key) : setOwn(key));
+  const front = frontOf(charge, visitor, onPick ? current : (own ?? current));
+  const fills = targets.length === 0;
+  const open = fills || front === undefined || front === CHIEF_KEY;
+  // Back to the visitor while there is one, else whoever is in charge.
+  const backTo = visitor ?? charge;
   return (
     <div class="k-agent-col" data-agent-column data-agent-charge={charge ? panelKey(charge) : "chief"} {...data}>
-      {top}
-      <AgentPanel project={project} targets={targets} current={frontOf(charge, visitor, current)} onPick={onPick} onClose={onClose} />
+      {ChiefStrip && <ChiefStrip project={project} open={open} fills={fills} back={backTo ? nameOf(backTo) : undefined} onToggle={() => !fills && pick(open ? panelKey(backTo!) : CHIEF_KEY)} />}
+      <AgentPanel project={project} strip={!!ChiefStrip} targets={targets} current={open ? CHIEF_KEY : front} onPick={pick} onClose={onClose} />
     </div>
   );
 }

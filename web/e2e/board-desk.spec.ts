@@ -124,7 +124,7 @@ test("the agent column is the work sections' one (Arugula #2465): 420 from a 144
   await page.screenshot({ path: info.outputPath("board-column-1439.png") });
 });
 
-test("the right third is the agent panel (#1520): one tab style, ✦ Chief of staff always named, and the board's one tab, Chat its channel and Agent its lead, with what else it leads (Arugula #2387)", async ({ page }, info) => {
+test("the right third is the agent panel (#1520): ✦ Chief of staff's strip on top (Arugula #2466), and the board's one tab, Chat its channel and Agent its lead, with what else it leads (Arugula #2387)", async ({ page }, info) => {
   await openDesk(page);
   // The same lead (claude@dust on mch_dust) leads another board of the project.
   const other = { ...VIEW.board, id: "brd_0d02", title: "One Inbox" };
@@ -132,12 +132,14 @@ test("the right third is the agent panel (#1520): one tab style, ✦ Chief of st
   await page.reload();
   const side = page.locator(".board-desk-side");
   const tabs = side.locator("[data-kit=panel] [role=tab]");
-  await expect(tabs).toHaveCount(2);
-  // The chief of staff's tab is named, whatever's in front.
-  await expect(tabs.first()).toHaveText("✦Chief of staff");
+  const strip = side.locator("[data-agent-column] > [data-chief-strip]");
+  // The chief of staff is the strip over the panel, named, whatever's in front; no tab of its own.
+  await expect(strip).toHaveAttribute("data-chief-strip", "shut");
+  await expect(strip).toContainText("Chief of staff");
+  await expect(tabs).toHaveCount(1);
   // The board's tab, in front: its channel, its thread.
-  await expect(tabs.nth(1)).toHaveText("# Product improvements");
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.first()).toHaveText("# Product improvements");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   // Needs you is the board's, in the thing, not over the column (Arugula #2465).
   await expect(side.locator("[data-needs-list]")).toHaveCount(0);
   await expect(page.locator(".board-desk-main [data-needs-list]")).toBeVisible();
@@ -145,7 +147,7 @@ test("the right third is the agent panel (#1520): one tab style, ✦ Chief of st
   // No switch in the tab row; Agent is its lead, with what else it leads, and the tab stays.
   await expect(side.locator("[data-panel-toggle]")).toHaveCount(0);
   await side.locator('[data-panel-view="agent"]').click();
-  await expect(tabs.nth(1)).toHaveText("# Product improvements");
+  await expect(tabs.first()).toHaveText("# Product improvements");
   await expect(side.locator("[data-panel-note]")).toHaveText("Also leads: One Inbox");
   await page.screenshot({ path: info.outputPath("board-panel-lead.png") });
   // The ⋯ on Chat has the lead, privately: Agent.
@@ -153,11 +155,15 @@ test("the right third is the agent panel (#1520): one tab style, ✦ Chief of st
   await side.locator("[data-panel-head-more]").click();
   await page.getByRole("menuitem", { name: /^Message the lead privately/ }).click();
   await expect(side.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
-  // The chief of staff in front; the board's tab stays, with no ×, and keeps its Agent.
-  await tabs.first().click();
-  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  // The chief of staff in front, opened in place from its strip; the board's tab stays, with no ×, and keeps its Agent.
+  await strip.locator("[data-chief-strip-toggle]").click();
+  await expect(strip).toHaveAttribute("data-chief-strip", "open");
+  await expect(strip.locator("[data-chief-back]")).toHaveText("Back to # Product improvements");
+  await expect(side.locator("[data-kit=panel]")).toHaveAttribute("data-panel", "chief");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "false");
   await expect(side.locator("[data-tab-x]")).toHaveCount(0);
-  await tabs.nth(1).click();
+  await tabs.first().click();
+  await expect(strip).toHaveAttribute("data-chief-strip", "shut");
   await expect(side.locator('[data-panel-view="agent"]')).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -353,22 +359,23 @@ test("j and k move between tiles, peeking each card's worker in the panel; Enter
   await openDesk(page);
   const tabs = page.locator(".board-desk-side [data-kit=panel] [role=tab]");
   const tiles = page.locator("[data-board-row]");
-  await expect(tabs).toHaveCount(2);
+  // The board's tab alone: the chief of staff is the strip over it (Arugula #2466).
+  await expect(tabs).toHaveCount(1);
   await page.keyboard.press("j");
   await expect(tiles.first()).toBeFocused();
   // #1448's worker, a visitor in italics, in front.
   await expect(tiles.first()).toHaveAttribute("data-board-row", "row_1448");
-  await expect(tabs).toHaveCount(3);
-  await expect(tabs.nth(2)).toHaveText("#1448");
-  await expect(tabs.nth(2)).toHaveClass(/is-peek/);
-  await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(1)).toHaveText("#1448");
+  await expect(tabs.nth(1)).toHaveClass(/is-peek/);
+  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
   // The next has no worker: the board's tab is in front again.
   await page.keyboard.press("j");
   await expect(tiles.nth(1)).toBeFocused();
-  await expect(tabs).toHaveCount(2);
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("k");
-  await expect(tabs).toHaveCount(3);
+  await expect(tabs).toHaveCount(2);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/issues\/iss_1448$/);
 });

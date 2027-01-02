@@ -11,6 +11,7 @@ import type { PaneQuote } from "./chat-store";
 import type { ChiefLive } from "./chief-of-staff";
 import type { MachineAt } from "./machine-paths";
 import type { AgentPanelProps } from "./kit/panel";
+import type { ChiefStripProps } from "./kit/work-frame";
 import type { Inbox, InboxItem } from "./proto";
 
 /** Where a project's Overview is zoomed in to (Arugula #1287): a board
@@ -269,6 +270,11 @@ export interface PlatformApi {
    * `usePanel`). Where the page reaches machines itself (the app); a page
    * without it has no panel. */
   AgentPanel?: ComponentType<AgentPanelProps>;
+  /** The chief of staff's strip at the top of a work section's agent
+   * column (Arugula #2466): its latest line and a badge for its asks, which
+   * opens its conversation in the column (kit/work-frame.tsx). A page
+   * without it has a column with no strip. */
+  ChiefStrip?: ComponentType<ChiefStripProps>;
   /** First run v2 (Arugula #2451): the first conversation with `project`'s
    * chief of staff, filling the window, with nowhere else to go; `onReady`
    * when it or the person says the full app is ready. Where the page

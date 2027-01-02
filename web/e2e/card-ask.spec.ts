@@ -135,16 +135,20 @@ test("a card's page has the agent column beside it, its worker in front (#1520);
   await openCard(page, ISSUE);
   const col = page.locator(`[data-card-place="${ISSUE}"] > [data-agent-column]`);
   const tabs = col.locator("[data-kit=panel] [role=tab]");
-  await expect(tabs).toHaveCount(2);
-  await expect(tabs.nth(1)).toHaveText("#1443");
-  await expect(tabs.nth(1)).toHaveAttribute("aria-selected", "true");
+  // The worker's tab alone: the chief of staff is the strip over it (Arugula #2466).
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs.first()).toHaveText("#1443");
+  await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
+  await expect(col.locator("> [data-chief-strip]")).toHaveAttribute("data-chief-strip", "shut");
   expect(Math.round((await col.boundingBox())!.width)).toBe(420);
   await openCard(page, LOOSE);
   await expect(page.locator("[data-card-place]")).toHaveCount(0);
   const loose = page.locator("[data-work-frame] > [data-agent-column]");
   await expect(loose).toHaveAttribute("data-agent-charge", "chief");
-  await expect(loose.locator("[data-kit=panel] [role=tab]")).toHaveCount(1);
-  await expect(loose.locator("[data-kit=panel] [role=tab]").first()).toHaveAttribute("aria-selected", "true");
+  // Nobody else is in charge: the strip fills the column, over its conversation, with no tabs.
+  await expect(loose.locator("> [data-chief-strip]")).toHaveAttribute("data-chief-strip", "fill");
+  await expect(loose.locator("[data-kit=panel] [role=tab]")).toHaveCount(0);
+  await expect(loose.locator("[data-kit=panel]")).toHaveAttribute("data-panel", "chief");
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect.poll(async () => Math.round((await loose.boundingBox())!.width)).toBe(360);
 });

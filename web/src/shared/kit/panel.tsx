@@ -5,7 +5,8 @@
 // max-height; drawn in the column's gap, and none under a folded Needs
 // you), then the panel, which takes the rest. The panel is its tabs, one style
 // (the chief of staff first, a visitor in italics with its ×; Arugula
-// #2387), the agent's row under them (Chat or Agent first, then the
+// #2387; in a work section's agent column the chief of staff is the strip
+// over the panel instead, #2466), the agent's row under them (Chat or Agent first, then the
 // agent's mark, name, state, rung and machine, its buttons, its ⋯ and ⤢
 // the floor), the body (a room, with a thread drawn over it while one is
 // open, or the agent itself), and its foot (the composer, or why there is
@@ -42,8 +43,12 @@ import "./kit.css";
 export { CHIEF_KEY, chiefTarget, frontOf, panelKey, type AgentTarget, type PanelTarget } from "./panel-key";
 
 export interface AgentPanelProps {
-  /** The project's chief of staff is always the first tab, added by the panel. */
+  /** The project's chief of staff is always the first tab, added by the panel (or its strip, `strip`). */
   project: string;
+  /** The chief of staff is the strip over the panel (a work section's
+   * agent column, Arugula #2466), not a tab: no ✦ tab, and CHIEF_KEY in
+   * front is its conversation, reached from the strip. */
+  strip?: boolean;
   /** Rows over the panel (Needs you); the panel takes the rest of the column. */
   above?: ComponentChildren;
   /** The other tabs, in order. */
@@ -103,6 +108,7 @@ export function Panel({
   more,
   tools,
   floors = true,
+  chief,
   back,
   above: overPanel,
   foot,
@@ -130,6 +136,8 @@ export function Panel({
   tools?: ComponentChildren;
   /** Whether it goes full screen (`f`). */
   floors?: boolean;
+  /** The chief of staff is reached without a tab (its strip): `s` flips to it all the same. */
+  chief?: boolean;
   /** Drilled into something (a thread, which draws its own row): Esc goes back. */
   back?: () => void;
   above?: ComponentChildren;
@@ -227,15 +235,15 @@ export function Panel({
   const focusPanel = () => requestAnimationFrame(() => col.current?.querySelector<HTMLElement>("[data-kit=panel]")?.focus());
 
   // The keys read the panel as it is now.
-  const now = useRef({ floor, view, onView, views, back, floors, tabs, current, onPick });
-  now.current = { floor, view, onView, views, back, floors, tabs, current, onPick };
+  const now = useRef({ floor, view, onView, views, back, floors, tabs, current, onPick, chief });
+  now.current = { floor, view, onView, views, back, floors, tabs, current, onPick, chief };
   // The tab `s` came from, to flip back to.
   const before = useRef<string | null>(null);
   /** Where `s` goes: the chief of staff's tab, or from it back to the tab before. */
   const staffFlip = () => {
-    const { current: at, tabs: all, onPick: pick } = now.current;
+    const { current: at, tabs: all, onPick: pick, chief: strip } = now.current;
     const to = !at || at === CHIEF_KEY ? before.current : CHIEF_KEY;
-    return pick && to && all?.some((t) => t.id === to) ? to : null;
+    return pick && to && ((strip && to === CHIEF_KEY) || all?.some((t) => t.id === to)) ? to : null;
   };
   const keys: Binding[] = [
     { ...control("panel-focus"), run: focusPanel },
